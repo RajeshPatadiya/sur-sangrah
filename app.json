@@ -1,25 +1,37 @@
 {
   "expo": {
-    "name": "mobile-app",
-    "slug": "mobile-app",
+    "name": "Sur Sangrah",
+    "slug": "sur-sangrah",
     "version": "1.0.0",
-    "orientation": "portrait",
+    "orientation": "default",
     "icon": "./assets/images/icon.png",
-    "scheme": "mobileapp",
+    "scheme": "sursangrah",
     "userInterfaceStyle": "automatic",
     "newArchEnabled": true,
     "ios": {
-      "supportsTablet": true
+      "supportsTablet": true,
+      "bundleIdentifier": "com.sursangrah.app",
+      "infoPlist": {
+        "UIBackgroundModes": [
+          "audio",
+          "fetch"
+        ]
+      }
     },
     "android": {
+      "package": "com.sursangrah.app",
       "adaptiveIcon": {
-        "backgroundColor": "#E6F4FE",
+        "backgroundColor": "#1E1B4B",
         "foregroundImage": "./assets/images/android-icon-foreground.png",
         "backgroundImage": "./assets/images/android-icon-background.png",
         "monochromeImage": "./assets/images/android-icon-monochrome.png"
       },
       "edgeToEdgeEnabled": true,
-      "predictiveBackGestureEnabled": false
+      "predictiveBackGestureEnabled": false,
+      "permissions": [
+        "android.permission.RECORD_AUDIO",
+        "android.permission.WAKE_LOCK"
+      ]
     },
     "web": {
       "output": "static",
@@ -33,12 +45,35 @@
           "image": "./assets/images/splash-icon.png",
           "imageWidth": 200,
           "resizeMode": "contain",
-          "backgroundColor": "#ffffff",
+          "backgroundColor": "#1E1B4B",
           "dark": {
-            "backgroundColor": "#000000"
+            "backgroundColor": "#0B0A1A"
           }
         }
-      ]
+      ],
+      "@config-plugins/react-native-pdf",
+      "expo-sqlite",
+      "expo-secure-store",
+      [
+        "expo-audio",
+        {
+          "microphonePermission": "Sur Sangrah uses the microphone to record your Riyaz practice sessions and estimate pitch.",
+          "recordAudioAndroid": true,
+          "enableBackgroundRecording": true
+        }
+      ],
+      "expo-local-authentication",
+      "expo-notifications",
+      [
+        "expo-media-library",
+        {
+          "photosPermission": "Sur Sangrah saves exported Bhajan & Santvani posters to your photo library.",
+          "savePhotosPermission": "Sur Sangrah saves exported Bhajan & Santvani posters to your photo library."
+        }
+      ],
+      "expo-background-task",
+      "expo-localization",
+      "expo-asset"
     ],
     "experiments": {
       "typedRoutes": true,

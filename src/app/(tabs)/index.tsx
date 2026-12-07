@@ -1,0 +1,537 @@
+import React, { useCallback, useEffect, useState } from 'react';
+import {
+  Pressable,
+  RefreshControl,
+  ScrollView,
+  StyleSheet,
+  Text,
+  View,
+  useWindowDimensions,
+} from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
+import { Ionicons } from '@expo/vector-icons';
+import { LinearGradient } from 'expo-linear-gradient';
+import { router } from 'expo-router';
+import { Card, SectionTitle } from '@/components/ui';
+import { bhajanRepo } from '@/db/repositories/bhajanRepo';
+import { musicRepo } from '@/db/repositories/musicRepo';
+import { pdfRepo } from '@/db/repositories/pdfRepo';
+import { performanceRepo } from '@/db/repositories/performanceRepo';
+import { raagRepo } from '@/db/repositories/raagRepo';
+import { riyazRepo } from '@/db/repositories/riyazRepo';
+import { settingsRepo } from '@/db/repositories/settingsRepo';
+import { syncRepo, type SyncDashboardSummary } from '@/db/repositories/syncRepo';
+import { getCurrentPraharSnapshot, type PraharSnapshot } from '@/services/praharEngine';
+import { describeStorageMode } from '@/services/storageBackends/backendRegistry';
+import { syncEngine } from '@/services/syncEngine';
+import { getAppDisplayName, useAppStore } from '@/stores/useAppStore';
+import { useTheme } from '@/theme/ThemeProvider';
+import type { Bhajan, DriveAccount, MusicTrack, PDFBook, PerformanceList, Raag, RiyazSession } from '@/types/models';
+import { formatDuration, safeJsonParse } from '@/utils/format';
+
+interface ShortcutMeta {
+  key: string;
+  label: string;
+  gujLabel: string;
+  icon: keyof typeof Ionicons.glyphMap;
+  color: string;
+  route: string;
+}
+
+const SHORTCUT_CATALOG: Record<string, ShortcutMeta> = {
+  bhajan_library: { key: 'bhajan_library', label: 'Bhajan Library', gujLabel: 'ભજન સંગ્રહ', icon: 'musical-notes', color: '#D97706', route: '/(tabs)/library' },
+  santvani_library: { key: 'santvani_library', label: 'Santvani Library', gujLabel: 'સંતવાણી', icon: 'flame', color: '#EA580C', route: '/(tabs)/library?type=santvani' },
+  pdf_books: { key: 'pdf_books', label: 'PDF Books', gujLabel: 'પુસ્તકો', icon: 'document-text', color: '#B45309', route: '/pdf' },
+  performance_lists: { key: 'performance_lists', label: 'Performance Lists', gujLabel: 'કાર્યક્રમ', icon: 'mic', color: '#4338CA', route: '/(tabs)/performance' },
+  music_library: { key: 'music_library', label: 'Music Library', gujLabel: 'સંગીત', icon: 'disc', color: '#0F766E', route: '/music' },
+  raag_database: { key: 'raag_database', label: 'Raag Database', gujLabel: 'રાગ જ્ઞાન', icon: 'sparkles', color: '#7C3AED', route: '/raag' },
+  riyaz_studio: { key: 'riyaz_studio', label: 'Riyaz Studio', gujLabel: 'રિયાઝ', icon: 'school', color: '#0284C7', route: '/riyaz/studio' },
+  tanpura: { key: 'tanpura', label: 'Tanpura', gujLabel: 'તાનપુરા', icon: 'radio', color: '#EA580C', route: '/riyaz/tanpura' },
+  metronome: { key: 'metronome', label: 'Metronome', gujLabel: 'તાલ / લય', icon: 'speedometer', color: '#DC2626', route: '/riyaz/metronome' },
+  favorites: { key: 'favorites', label: 'Favorites', gujLabel: 'પસંદગી', icon: 'heart', color: '#E11D48', route: '/favorites' },
+  poster_studio: { key: 'poster_studio', label: 'Poster Studio', gujLabel: 'પોસ્ટર', icon: 'image', color: '#9333EA', route: '/poster' },
+  recent_activity: { key: 'recent_activity', label: 'Recent Activity', gujLabel: 'પ્રવૃત્તિ', icon: 'time', color: '#475569', route: '/settings/logs' },
+};
+
+export default function HomeDashboardScreen() {
+  const { colors, gujaratiFontBold, gujaratiFontRegular } = useTheme();
+  const { width } = useWindowDimensions();
+  const settings = useAppStore((s) => s.settings);
+  const dataRevision = useAppStore((s) => s.dataRevision);
+  const refreshSettings = useAppStore((s) => s.refreshSettings);
+
+  const [refreshing, setRefreshing] = useState(false);
+  const [prahar, setPrahar] = useState<PraharSnapshot | null>(null);
+  const [driveAccount, setDriveAccount] = useState<DriveAccount | null>(null);
+  const [syncSummary, setSyncSummary] = useState<SyncDashboardSummary | null>(null);
+  const [recentBhajans, setRecentBhajans] = useState<Bhajan[]>([]);
+  const [recentBooks, setRecentBooks] = useState<PDFBook[]>([]);
+  const [recentMusic, setRecentMusic] = useState<MusicTrack[]>([]);
+  const [recentLists, setRecentLists] = useState<PerformanceList[]>([]);
+  const [favoriteRaags, setFavoriteRaags] = useState<Raag[]>([]);
+  const [recentRiyaz, setRecentRiyaz] = useState<RiyazSession[]>([]);
+  const [reorderingShortcuts, setReorderingShortcuts] = useState(false);
+
+  const loadAll = useCallback(async () => {
+    const [pSnap, acc, sSum, bhajans, books, tracks, lists, raags, sessions] = await Promise.all([
+      getCurrentPraharSnapshot(),
+      syncRepo.getDriveAccount(),
+      syncRepo.getDashboardSummary(),
+      bhajanRepo.list({ limit: 5 }),
+      pdfRepo.listBooks(),
+      musicRepo.listTracks(),
+      performanceRepo.listLists(),
+      raagRepo.listRaags({ favoritesOnly: true }),
+      riyazRepo.listSessions(4),
+    ]);
+    setPrahar(pSnap);
+    setDriveAccount(acc);
+    setSyncSummary(sSum);
+    setRecentBhajans(bhajans);
+    setRecentBooks(books.slice(0, 4));
+    setRecentMusic(tracks.slice(0, 4));
+    setRecentLists(lists.slice(0, 4));
+    setFavoriteRaags(raags.slice(0, 5));
+    setRecentRiyaz(sessions);
+  }, []);
+
+  useEffect(() => {
+    loadAll();
+    const timer = setInterval(() => {
+      getCurrentPraharSnapshot().then(setPrahar).catch(() => undefined);
+    }, 30000);
+    return () => clearInterval(timer);
+  }, [loadAll, dataRevision]);
+
+  const onRefresh = async () => {
+    setRefreshing(true);
+    await syncEngine.runSyncNow().catch(() => undefined);
+    await loadAll();
+    setRefreshing(false);
+  };
+
+  const shortcutKeys = safeJsonParse<string[]>(
+    settings?.shortcutOrderJson,
+    Object.keys(SHORTCUT_CATALOG)
+  );
+  const shortcuts = shortcutKeys
+    .map((k) => SHORTCUT_CATALOG[k])
+    .filter((item): item is ShortcutMeta => Boolean(item));
+
+  const moveShortcut = async (index: number, delta: -1 | 1) => {
+    const target = index + delta;
+    if (target < 0 || target >= shortcutKeys.length) return;
+    const copy = [...shortcutKeys];
+    const [item] = copy.splice(index, 1);
+    copy.splice(target, 0, item);
+    await settingsRepo.updateSettings({ shortcutOrderJson: JSON.stringify(copy) });
+    await refreshSettings();
+  };
+
+  const hour = new Date().getHours();
+  const greeting =
+    hour < 12 ? 'શુભ પ્રભાત • Good Morning' : hour < 17 ? 'નમસ્તે • Good Afternoon' : 'શુભ સંધ્યા • Good Evening';
+
+  const columns = width >= 720 ? 4 : 3;
+  const tileWidthPct = `${Math.floor(100 / columns) - 2}%` as `${number}%`;
+
+  return (
+    <SafeAreaView style={{ flex: 1, backgroundColor: colors.background }} edges={['top']}>
+      <ScrollView
+        contentContainerStyle={styles.scrollContent}
+        refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={colors.primary} />}
+      >
+        {/* Top Studio Bar */}
+        <View style={styles.topRow}>
+          <View style={styles.brandRow}>
+            <View style={[styles.logoBadge, { backgroundColor: colors.indigo, borderColor: colors.gold }]}>
+              <Ionicons name="musical-notes" size={22} color={colors.gold} />
+            </View>
+            <View>
+              <Text style={[styles.appName, { color: colors.text, fontFamily: gujaratiFontBold }]}>
+                {getAppDisplayName(settings)}
+              </Text>
+              <Text style={[styles.greeting, { color: colors.textSecondary, fontFamily: gujaratiFontRegular }]}>
+                {greeting}
+              </Text>
+            </View>
+          </View>
+
+          <View style={styles.topActions}>
+            <Pressable
+              onPress={() => router.push('/search')}
+              style={[styles.roundBtn, { backgroundColor: colors.surface, borderColor: colors.border }]}
+              accessibilityLabel="Global Search"
+            >
+              <Ionicons name="search" size={19} color={colors.text} />
+            </Pressable>
+            <Pressable
+              onPress={() => router.push('/drive')}
+              style={[styles.roundBtn, { backgroundColor: colors.surface, borderColor: colors.border }]}
+              accessibilityLabel="Google Drive & Sync"
+            >
+              <Ionicons
+                name={driveAccount ? 'cloud-done' : 'cloud-offline'}
+                size={19}
+                color={driveAccount ? colors.success : colors.textMuted}
+              />
+            </Pressable>
+            <Pressable
+              onPress={() => router.push('/settings')}
+              style={[styles.roundBtn, { backgroundColor: colors.surface, borderColor: colors.border }]}
+              accessibilityLabel="Settings"
+            >
+              <Ionicons name="settings-outline" size={19} color={colors.text} />
+            </Pressable>
+          </View>
+        </View>
+
+        {/* Drive & Sync Status Pill */}
+        <Pressable
+          onPress={() => router.push('/drive')}
+          style={[styles.syncStrip, { backgroundColor: colors.surface, borderColor: colors.border }]}
+        >
+          <View style={styles.syncStripLeft}>
+            <Ionicons
+              name={syncSummary && syncSummary.pendingUploads > 0 ? 'sync-circle' : 'checkmark-circle'}
+              size={18}
+              color={syncSummary && syncSummary.pendingUploads > 0 ? colors.warning : colors.success}
+            />
+            <Text numberOfLines={1} style={{ color: colors.text, fontSize: 12, fontWeight: '600', flex: 1 }}>
+              {settings?.structuredDatabaseBackend === 'local_sqlite_only' && settings?.mediaStorageBackend === 'local_only'
+                ? 'Local SQLite Only • Individual Offline DB'
+                : driveAccount
+                  ? `${describeStorageMode(settings)} • ${syncSummary?.pendingUploads ?? 0} pending`
+                  : `${describeStorageMode(settings)} • ${syncSummary?.pendingUploads ?? 0} queued`}
+            </Text>
+          </View>
+          <Text style={{ color: colors.primary, fontSize: 12, fontWeight: '700' }}>
+            {prahar ? `${prahar.formattedDate} • ${prahar.formattedTime}` : ''}
+          </Text>
+        </Pressable>
+
+        {/* Current Prahar & Raag Recommendation Card */}
+        {prahar?.currentPrahar ? (
+          <LinearGradient
+            colors={['#1E1B4B', '#312E81', '#7C2D12']}
+            start={{ x: 0, y: 0 }}
+            end={{ x: 1, y: 1 }}
+            style={styles.praharCard}
+          >
+            <View style={styles.praharHeader}>
+              <View style={styles.praharBadge}>
+                <Ionicons name="sunny" size={15} color="#FCD34D" />
+                <Text style={styles.praharBadgeText}>CURRENT PRAHAR • {prahar.timezone}</Text>
+              </View>
+              <Pressable onPress={() => router.push('/raag/timetable')}>
+                <Text style={styles.configureLink}>Configure</Text>
+              </Pressable>
+            </View>
+
+            <Text style={[styles.praharTitle, { fontFamily: gujaratiFontBold }]}>
+              {prahar.currentPrahar.gujaratiName}
+            </Text>
+            <Text style={styles.praharSubtitle}>
+              {prahar.currentPrahar.name} ({prahar.currentPrahar.startTime24} – {prahar.currentPrahar.endTime24}) •{' '}
+              {prahar.formattedTime}
+            </Text>
+
+            <View style={styles.praharGrid}>
+              <View style={styles.praharBox}>
+                <Text style={styles.praharBoxLabel}>Recommended Raags</Text>
+                <Text numberOfLines={2} style={styles.praharBoxValue}>
+                  {prahar.recommendedRaags.length > 0
+                    ? prahar.recommendedRaags.map((r) => `${r.name} (${r.gujaratiName})`).join(', ')
+                    : 'Configure Raags for this Prahar'}
+                </Text>
+              </View>
+              <View style={styles.praharBox}>
+                <Text style={styles.praharBoxLabel}>Next Prahar in {prahar.remainingFormatted}</Text>
+                <Text numberOfLines={2} style={styles.praharBoxValue}>
+                  {prahar.nextPrahar?.name}:{' '}
+                  {prahar.nextRecommendedRaags.map((r) => r.name).join(', ') || 'Custom'}
+                </Text>
+              </View>
+            </View>
+
+            <View style={styles.praharQuickBtns}>
+              <Pressable
+                onPress={() => router.push('/raag')}
+                style={styles.praharActionPill}
+              >
+                <Ionicons name="musical-notes" size={14} color="#1E1B4B" />
+                <Text style={styles.praharActionText}>Explore Raags</Text>
+              </Pressable>
+              <Pressable
+                onPress={() => router.push('/toolkit')}
+                style={[styles.praharActionPill, { backgroundColor: 'rgba(255,255,255,0.16)' }]}
+              >
+                <Ionicons name="mic" size={14} color="#FFFFFF" />
+                <Text style={[styles.praharActionText, { color: '#FFFFFF' }]}>Artist Toolkit</Text>
+              </Pressable>
+            </View>
+          </LinearGradient>
+        ) : null}
+
+        {/* Main Shortcuts Grid */}
+        <SectionTitle
+          title="Quick Studio Access"
+          actionLabel={reorderingShortcuts ? 'Done' : 'Customize Order'}
+          onAction={() => setReorderingShortcuts((v) => !v)}
+        />
+        <View style={styles.shortcutGrid}>
+          {shortcuts.map((sc, idx) => (
+            <Pressable
+              key={sc.key}
+              onPress={() => !reorderingShortcuts && router.push(sc.route as never)}
+              style={[
+                styles.shortcutTile,
+                {
+                  width: tileWidthPct,
+                  backgroundColor: colors.surface,
+                  borderColor: colors.border,
+                },
+              ]}
+            >
+              <View style={[styles.shortcutIconWrap, { backgroundColor: `${sc.color}18` }]}>
+                <Ionicons name={sc.icon} size={22} color={sc.color} />
+              </View>
+              <Text numberOfLines={1} style={[styles.shortcutGuj, { color: colors.text, fontFamily: gujaratiFontBold }]}>
+                {sc.gujLabel}
+              </Text>
+              <Text numberOfLines={1} style={[styles.shortcutLabel, { color: colors.textSecondary }]}>
+                {sc.label}
+              </Text>
+              {reorderingShortcuts ? (
+                <View style={styles.reorderBtns}>
+                  <Pressable onPress={() => moveShortcut(idx, -1)} style={styles.miniArrow}>
+                    <Ionicons name="chevron-back" size={14} color={colors.primary} />
+                  </Pressable>
+                  <Pressable onPress={() => moveShortcut(idx, 1)} style={styles.miniArrow}>
+                    <Ionicons name="chevron-forward" size={14} color={colors.primary} />
+                  </Pressable>
+                </View>
+              ) : null}
+            </Pressable>
+          ))}
+        </View>
+
+        {/* Home Recommendations */}
+        <SectionTitle
+          title="Recently Opened Bhajans"
+          actionLabel="See All"
+          onAction={() => router.push('/(tabs)/library')}
+        />
+        {recentBhajans.map((b) => (
+          <Card key={b.id} onPress={() => router.push(`/bhajan/${b.id}` as never)}>
+            <View style={styles.itemRow}>
+              <View style={{ flex: 1 }}>
+                <Text numberOfLines={1} style={[styles.itemTitle, { color: colors.text, fontFamily: gujaratiFontBold }]}>
+                  {b.title}
+                </Text>
+                <Text numberOfLines={1} style={{ color: colors.textSecondary, fontSize: 12, marginTop: 2 }}>
+                  {b.poetWriter || 'Traditional'} • {b.raagName || 'Free Form'} • {b.scaleSur || 'Any Scale'}
+                </Text>
+              </View>
+              <Ionicons
+                name={b.musicTrackId ? 'musical-notes' : 'musical-notes-outline'}
+                size={18}
+                color={b.musicTrackId ? colors.primary : colors.textMuted}
+              />
+            </View>
+          </Card>
+        ))}
+
+        {recentLists.length > 0 ? (
+          <>
+            <SectionTitle
+              title="Recent Performance Lists"
+              actionLabel="Open Stage"
+              onAction={() => router.push('/(tabs)/performance')}
+            />
+            {recentLists.map((pl) => (
+              <Card key={pl.id} onPress={() => router.push(`/performance/${pl.id}` as never)}>
+                <View style={styles.itemRow}>
+                  <View style={[styles.colorDot, { backgroundColor: pl.coverColor }]} />
+                  <View style={{ flex: 1 }}>
+                    <Text numberOfLines={1} style={[styles.itemTitle, { color: colors.text, fontFamily: gujaratiFontBold }]}>
+                      {pl.title}
+                    </Text>
+                    <Text style={{ color: colors.textSecondary, fontSize: 12 }}>
+                      {pl.categoryName} • ~{pl.estimatedMinutes} min
+                    </Text>
+                  </View>
+                  <Ionicons name="chevron-forward" size={18} color={colors.textMuted} />
+                </View>
+              </Card>
+            ))}
+          </>
+        ) : null}
+
+        {recentBooks.length > 0 ? (
+          <>
+            <SectionTitle title="Recently Opened PDF Books" actionLabel="PDF Books" onAction={() => router.push('/pdf')} />
+            {recentBooks.map((book) => (
+              <Card key={book.id} onPress={() => router.push(`/pdf/${book.id}?page=${book.lastOpenedPage}` as never)}>
+                <View style={styles.itemRow}>
+                  <Ionicons name="document-text" size={22} color={colors.saffron} />
+                  <View style={{ flex: 1 }}>
+                    <Text numberOfLines={1} style={[styles.itemTitle, { color: colors.text }]}>{book.title}</Text>
+                    <Text style={{ color: colors.textSecondary, fontSize: 12 }}>
+                      Page {book.lastOpenedPage}{book.pageCount ? ` of ${book.pageCount}` : ''} • {book.isDownloaded ? 'Offline Ready' : 'Cloud'}
+                    </Text>
+                  </View>
+                </View>
+              </Card>
+            ))}
+          </>
+        ) : null}
+
+        {recentMusic.length > 0 ? (
+          <>
+            <SectionTitle title="Master Music Tracks" actionLabel="Music Library" onAction={() => router.push('/music')} />
+            {recentMusic.map((t) => (
+              <Card key={t.id} onPress={() => router.push('/music')}>
+                <View style={styles.itemRow}>
+                  <Ionicons name="disc" size={20} color={colors.primary} />
+                  <View style={{ flex: 1 }}>
+                    <Text numberOfLines={1} style={[styles.itemTitle, { color: colors.text }]}>{t.title}</Text>
+                    <Text style={{ color: colors.textSecondary, fontSize: 12 }}>
+                      {t.singer || t.category} {t.raagName ? `• ${t.raagName}` : ''}
+                    </Text>
+                  </View>
+                </View>
+              </Card>
+            ))}
+          </>
+        ) : null}
+
+        {favoriteRaags.length > 0 ? (
+          <>
+            <SectionTitle title="Favorite Raags" actionLabel="All Raags" onAction={() => router.push('/raag')} />
+            <ScrollView horizontal showsHorizontalScrollIndicator={false}>
+              {favoriteRaags.map((r) => (
+                <Pressable
+                  key={r.id}
+                  onPress={() => router.push(`/raag/${r.id}` as never)}
+                  style={[styles.raagPill, { backgroundColor: colors.surface, borderColor: colors.border }]}
+                >
+                  <Text style={[styles.raagPillName, { color: colors.text }]}>{r.name}</Text>
+                  <Text style={{ color: colors.primary, fontSize: 12, fontFamily: gujaratiFontRegular }}>
+                    {r.gujaratiName} • {r.thaat}
+                  </Text>
+                </Pressable>
+              ))}
+            </ScrollView>
+          </>
+        ) : null}
+
+        {recentRiyaz.length > 0 ? (
+          <>
+            <SectionTitle title="Recently Practiced" actionLabel="Riyaz Studio" onAction={() => router.push('/riyaz/studio')} />
+            {recentRiyaz.map((s) => (
+              <Card key={s.id}>
+                <View style={styles.itemRow}>
+                  <Ionicons name="checkmark-done-circle" size={20} color={colors.success} />
+                  <View style={{ flex: 1 }}>
+                    <Text style={[styles.itemTitle, { color: colors.text }]}>{s.title}</Text>
+                    <Text style={{ color: colors.textSecondary, fontSize: 12 }}>
+                      {formatDuration(s.durationSeconds)} • Sa: {s.tanpuraNote}
+                    </Text>
+                  </View>
+                </View>
+              </Card>
+            ))}
+          </>
+        ) : null}
+      </ScrollView>
+    </SafeAreaView>
+  );
+}
+
+const styles = StyleSheet.create({
+  scrollContent: { padding: 16, paddingBottom: 40 },
+  topRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 12 },
+  brandRow: { flexDirection: 'row', alignItems: 'center', gap: 10, flex: 1 },
+  logoBadge: {
+    width: 44,
+    height: 44,
+    borderRadius: 14,
+    borderWidth: 1.5,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  appName: { fontSize: 20, fontWeight: '800' },
+  greeting: { fontSize: 12, marginTop: 1 },
+  topActions: { flexDirection: 'row', gap: 8 },
+  roundBtn: { width: 38, height: 38, borderRadius: 12, borderWidth: 1, alignItems: 'center', justifyContent: 'center' },
+  syncStrip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: 12,
+    paddingVertical: 9,
+    borderRadius: 12,
+    borderWidth: 1,
+    marginBottom: 14,
+  },
+  syncStripLeft: { flexDirection: 'row', alignItems: 'center', gap: 6, flex: 1 },
+  praharCard: { borderRadius: 18, padding: 16, marginBottom: 8 },
+  praharHeader: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 6 },
+  praharBadge: { flexDirection: 'row', alignItems: 'center', gap: 6 },
+  praharBadgeText: { color: '#FCD34D', fontSize: 11, fontWeight: '800', letterSpacing: 0.6 },
+  configureLink: { color: '#FDE68A', fontSize: 12, fontWeight: '700', textDecorationLine: 'underline' },
+  praharTitle: { color: '#FFFFFF', fontSize: 22, fontWeight: '800' },
+  praharSubtitle: { color: '#E2E8F0', fontSize: 12, marginTop: 2, marginBottom: 12 },
+  praharGrid: { flexDirection: 'row', gap: 10 },
+  praharBox: {
+    flex: 1,
+    backgroundColor: 'rgba(255,255,255,0.1)',
+    borderRadius: 12,
+    padding: 10,
+  },
+  praharBoxLabel: { color: '#FDE68A', fontSize: 11, fontWeight: '700', marginBottom: 3 },
+  praharBoxValue: { color: '#FFFFFF', fontSize: 12, fontWeight: '600', lineHeight: 17 },
+  praharQuickBtns: { flexDirection: 'row', gap: 10, marginTop: 12 },
+  praharActionPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    backgroundColor: '#FBBF24',
+    paddingHorizontal: 12,
+    paddingVertical: 7,
+    borderRadius: 20,
+  },
+  praharActionText: { color: '#1E1B4B', fontWeight: '700', fontSize: 12 },
+  shortcutGrid: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'space-between', gap: 8 },
+  shortcutTile: {
+    borderRadius: 14,
+    borderWidth: 1,
+    padding: 11,
+    alignItems: 'center',
+    marginBottom: 4,
+  },
+  shortcutIconWrap: {
+    width: 42,
+    height: 42,
+    borderRadius: 13,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginBottom: 6,
+  },
+  shortcutGuj: { fontSize: 13, fontWeight: '700', textAlign: 'center' },
+  shortcutLabel: { fontSize: 11, textAlign: 'center', marginTop: 1 },
+  reorderBtns: { flexDirection: 'row', gap: 8, marginTop: 6 },
+  miniArrow: { padding: 4, borderRadius: 6, backgroundColor: 'rgba(217,119,6,0.12)' },
+  itemRow: { flexDirection: 'row', alignItems: 'center', gap: 10 },
+  itemTitle: { fontSize: 15, fontWeight: '700' },
+  colorDot: { width: 12, height: 32, borderRadius: 6 },
+  raagPill: {
+    borderRadius: 12,
+    borderWidth: 1,
+    paddingHorizontal: 14,
+    paddingVertical: 10,
+    marginRight: 10,
+  },
+  raagPillName: { fontSize: 14, fontWeight: '700' },
+});

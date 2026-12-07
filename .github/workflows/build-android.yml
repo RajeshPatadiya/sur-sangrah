@@ -1,0 +1,153 @@
+name: Build Android APK (Free Personal Install)
+
+on:
+  workflow_dispatch:
+    inputs:
+      build_variant:
+        description: 'APK build variant (release uses keystore secrets if set, else debug)'
+        required: true
+        default: 'auto'
+        type: choice
+        options:
+          - auto
+          - debug
+  push:
+    tags:
+      - 'v*'
+
+jobs:
+  build-android:
+    name: Build Android APK
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+
+      - name: Setup Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '17'
+
+      - name: Setup Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Configure public build env from GitHub Secrets (if provided)
+        env:
+          EXPO_PUBLIC_APP_NAME: ${{ secrets.EXPO_PUBLIC_APP_NAME }}
+          EXPO_PUBLIC_GOOGLE_IOS_CLIENT_ID: ${{ secrets.EXPO_PUBLIC_GOOGLE_IOS_CLIENT_ID }}
+          EXPO_PUBLIC_GOOGLE_ANDROID_CLIENT_ID: ${{ secrets.EXPO_PUBLIC_GOOGLE_ANDROID_CLIENT_ID }}
+          EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID: ${{ secrets.EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID }}
+          EXPO_PUBLIC_DRIVE_ROOT_FOLDER: ${{ secrets.EXPO_PUBLIC_DRIVE_ROOT_FOLDER }}
+        run: |
+          : > .env
+          [ -n "$EXPO_PUBLIC_APP_NAME" ] && echo "EXPO_PUBLIC_APP_NAME=$EXPO_PUBLIC_APP_NAME" >> .env || true
+          [ -n "$EXPO_PUBLIC_GOOGLE_IOS_CLIENT_ID" ] && echo "EXPO_PUBLIC_GOOGLE_IOS_CLIENT_ID=$EXPO_PUBLIC_GOOGLE_IOS_CLIENT_ID" >> .env || true
+          [ -n "$EXPO_PUBLIC_GOOGLE_ANDROID_CLIENT_ID" ] && echo "EXPO_PUBLIC_GOOGLE_ANDROID_CLIENT_ID=$EXPO_PUBLIC_GOOGLE_ANDROID_CLIENT_ID" >> .env || true
+          [ -n "$EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID" ] && echo "EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID=$EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID" >> .env || true
+          [ -n "$EXPO_PUBLIC_DRIVE_ROOT_FOLDER" ] && echo "EXPO_PUBLIC_DRIVE_ROOT_FOLDER=$EXPO_PUBLIC_DRIVE_ROOT_FOLDER" >> .env || true
+
+      - name: Prebuild Android native project (CNG)
+        run: npx expo prebuild --platform android --clean
+
+      - name: Configure Android Release Signing (if Keystore Secret exists)
+        id: signing
+        env:
+          KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          STORE_PASS: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          KEY_PASS: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          if [ "${{ inputs.build_variant }}" = "debug" ]; then
+            echo "mode=debug" >> "$GITHUB_OUTPUT"
+          elif [ -n "$KEYSTORE_B64" ] && [ -n "$STORE_PASS" ] && [ -n "$KEY_ALIAS" ]; then
+            echo "$KEYSTORE_B64" | base64 --decode > android/app/release.keystore
+            cat <<EOF >> android/gradle.properties
+          MYAPP_UPLOAD_STORE_FILE=release.keystore
+          MYAPP_UPLOAD_KEY_ALIAS=${KEY_ALIAS}
+          MYAPP_UPLOAD_STORE_PASSWORD=${STORE_PASS}
+          MYAPP_UPLOAD_KEY_PASSWORD=${KEY_PASS:-$STORE_PASS}
+          EOF
+            node -e '
+              const fs = require("fs");
+              const p = "android/app/build.gradle";
+              let g = fs.readFileSync(p, "utf8");
+              if (!g.includes("MYAPP_UPLOAD_STORE_FILE")) {
+                g = g.replace(
+                  "signingConfigs {",
+                  `signingConfigs {\n        release {\n            if (project.hasProperty("MYAPP_UPLOAD_STORE_FILE")) {\n                storeFile file(MYAPP_UPLOAD_STORE_FILE)\n                storePassword MYAPP_UPLOAD_STORE_PASSWORD\n                keyAlias MYAPP_UPLOAD_KEY_ALIAS\n                keyPassword MYAPP_UPLOAD_KEY_PASSWORD\n            }\n        }`
+                );
+                g = g.replace(
+                  /release\s*\{([\s\S]*?)signingConfig\s+signingConfigs\.debug/,
+                  "release {$1signingConfig signingConfigs.release"
+                );
+                fs.writeFileSync(p, g);
+              }
+            '
+            echo "mode=release-signed" >> "$GITHUB_OUTPUT"
+          else
+            # Build standalone release APK signed with the generated debug keystore (embeds JS + Hermes offline)
+            echo "mode=release-debugsigned" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Cache Gradle packages
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: gradle-${{ runner.os }}-${{ hashFiles('android/build.gradle', 'android/gradle/wrapper/gradle-wrapper.properties') }}
+          restore-keys: gradle-${{ runner.os }}-
+
+      - name: Build Standalone Release APK
+        if: steps.signing.outputs.mode == 'release-signed' || steps.signing.outputs.mode == 'release-debugsigned'
+        working-directory: android
+        run: ./gradlew assembleRelease --no-daemon
+
+      - name: Build Standalone Debug APK (Explicit Debug Variant)
+        if: steps.signing.outputs.mode == 'debug'
+        working-directory: android
+        run: |
+          # Force bundling JS into debug APK so it works offline without Metro server (RN 0.81 ReactExtension)
+          node -e '
+            const fs = require("fs");
+            const p = "app/build.gradle";
+            let g = fs.readFileSync(p, "utf8");
+            if (!g.includes("debuggableVariants = []")) {
+              g = g.replace("react {", "react {\n    debuggableVariants = []");
+              fs.writeFileSync(p, g);
+            }
+          '
+          ./gradlew assembleDebug --no-daemon
+
+      - name: Stage APK artifact
+        run: |
+          mkdir -p artifacts
+          if [ "${{ steps.signing.outputs.mode }}" = "release-signed" ]; then
+            cp android/app/build/outputs/apk/release/app-release.apk artifacts/SurSangrah-Android-Release.apk
+          elif [ "${{ steps.signing.outputs.mode }}" = "release-debugsigned" ]; then
+            cp android/app/build/outputs/apk/release/app-release.apk artifacts/SurSangrah-Android-Standalone.apk
+          else
+            cp android/app/build/outputs/apk/debug/app-debug.apk artifacts/SurSangrah-Android-Debug.apk
+          fi
+
+      - name: Cleanup sensitive build files
+        if: always()
+        run: rm -f .env android/app/release.keystore
+
+      - name: Upload Android APK Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: SurSangrah-Android-APK
+          path: artifacts/*.apk
+          retention-days: 90

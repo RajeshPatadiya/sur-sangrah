@@ -1,0 +1,101 @@
+export interface DriveFolderConfig {
+  rootName: string;
+  database: {
+    folder: string;
+    categories: string;
+    bhajans: string;
+    songs: string;
+    raags: string;
+    prahars: string;
+    playlists: string;
+    performanceLists: string;
+    favorites: string;
+    settings: string;
+  };
+  pdfBooks: {
+    folder: string;
+    bhajanBooks: string;
+    santvaniBooks: string;
+    raagBooks: string;
+    otherBooks: string;
+  };
+  musicLibrary: {
+    folder: string;
+    audio: string;
+    albums: string;
+    instrumentals: string;
+    tanpura: string;
+    otherMusic: string;
+  };
+  posters: {
+    folder: string;
+    templates: string;
+    drafts: string;
+    exportedPosters: string;
+  };
+  exports: string;
+  backups: string;
+  analytics: string;
+  accessLogs: string;
+}
+
+export const DEFAULT_DRIVE_STRUCTURE: DriveFolderConfig = {
+  rootName: process.env.EXPO_PUBLIC_DRIVE_ROOT_FOLDER || 'Sur Sangrah',
+  database: {
+    folder: 'Database',
+    categories: 'Categories',
+    bhajans: 'Bhajans',
+    songs: 'Songs',
+    raags: 'Raags',
+    prahars: 'Prahars',
+    playlists: 'Playlists',
+    performanceLists: 'Performance Lists',
+    favorites: 'Favorites',
+    settings: 'Settings',
+  },
+  pdfBooks: {
+    folder: 'PDF Books',
+    bhajanBooks: 'Bhajan Books',
+    santvaniBooks: 'Santvani Books',
+    raagBooks: 'Raag Books',
+    otherBooks: 'Other Books',
+  },
+  musicLibrary: {
+    folder: 'Music Library',
+    audio: 'Audio',
+    albums: 'Albums',
+    instrumentals: 'Instrumentals',
+    tanpura: 'Tanpura',
+    otherMusic: 'Other Music',
+  },
+  posters: {
+    folder: 'Posters',
+    templates: 'Templates',
+    drafts: 'Drafts',
+    exportedPosters: 'Exported Posters',
+  },
+  exports: 'Exports',
+  backups: 'Backups',
+  analytics: 'Analytics',
+  accessLogs: 'Access Logs',
+};
+
+export const APP_CONFIG = {
+  defaultAppName: process.env.EXPO_PUBLIC_APP_NAME || 'Sur Sangrah',
+  defaultTimezone: 'Asia/Kolkata',
+  appVersion: '1.0.0',
+  buildVersion: '100',
+  oauth: {
+    iosClientId: process.env.EXPO_PUBLIC_GOOGLE_IOS_CLIENT_ID || '',
+    androidClientId: process.env.EXPO_PUBLIC_GOOGLE_ANDROID_CLIENT_ID || '',
+    webClientId: process.env.EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID || '',
+    scopes: [
+      'openid',
+      'profile',
+      'email',
+      'https://www.googleapis.com/auth/drive.file',
+      'https://www.googleapis.com/auth/drive.metadata.readonly',
+    ],
+  },
+  posterAiEndpoint: process.env.EXPO_PUBLIC_POSTER_AI_ENDPOINT || '',
+} as const;

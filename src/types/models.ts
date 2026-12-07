@@ -1,0 +1,634 @@
+export type SyncStatus = 'pending' | 'synced' | 'conflict' | 'error';
+export type RecordEntityType =
+  | 'category'
+  | 'subcategory'
+  | 'bhajan'
+  | 'pdf_book'
+  | 'pdf_bookmark'
+  | 'pdf_page_reference'
+  | 'performance_list'
+  | 'performance_list_item'
+  | 'music_track'
+  | 'music_album'
+  | 'playlist'
+  | 'playlist_item'
+  | 'raag'
+  | 'thaat'
+  | 'prahar'
+  | 'raag_prahar_mapping'
+  | 'favorite_group'
+  | 'favorite'
+  | 'riyaz_session'
+  | 'riyaz_routine'
+  | 'practice_recording'
+  | 'tanpura_preset'
+  | 'metronome_preset'
+  | 'poster'
+  | 'poster_template'
+  | 'settings';
+
+export interface BaseEntity {
+  id: string;
+  createdAt: string;
+  updatedAt: string;
+  deletedAt: string | null;
+  version: number;
+  syncStatus: SyncStatus;
+  cloudFileId: string | null;
+  cloudRevision: string | null;
+  checksum: string | null;
+}
+
+export interface UserProfile {
+  id: string;
+  name: string;
+  stageName: string;
+  email: string;
+  phone: string;
+  bio: string;
+  avatarUri: string | null;
+  defaultTradition: string;
+  updatedAt: string;
+}
+
+export type ThemeMode = 'light' | 'dark' | 'system';
+export type AccentPalette = 'saffron' | 'indigo' | 'crimson' | 'teal';
+export type LayoutDensity = 'comfortable' | 'compact';
+export type GujaratiFontFamily = 'noto_sans' | 'noto_serif' | 'system';
+
+export type MediaStorageBackend = 'local_only' | 'google_drive';
+export type StructuredDatabaseBackend =
+  | 'local_sqlite_only'
+  | 'google_drive_json'
+  | 'mongodb'
+  | 'mysql'
+  | 'postgres_rest';
+
+export type StorageArchitecturePreset =
+  | 'individual_local'
+  | 'google_drive_only'
+  | 'mongodb_only'
+  | 'mysql_only'
+  | 'postgres_only'
+  | 'google_drive_plus_mongodb'
+  | 'google_drive_plus_mysql'
+  | 'google_drive_plus_postgres';
+
+export interface RemoteDatabaseConfig {
+  mongoMode: 'atlas_data_api' | 'custom_rest';
+  mongoEndpointUrl: string;
+  mongoDataSource: string;
+  mongoDatabaseName: string;
+  mongoCollectionPrefix: string;
+  mysqlEndpointUrl: string;
+  mysqlDatabaseName: string;
+  mysqlTablePrefix: string;
+  postgresEndpointUrl: string;
+  postgresSchema: string;
+  postgresDialect: 'postgrest' | 'custom_rest';
+  lastTestedAt: string | null;
+  lastTestStatus: 'untested' | 'ok' | 'error';
+  lastTestMessage: string | null;
+}
+
+export interface AppSettings {
+  id: string;
+  appName: string;
+  themeMode: ThemeMode;
+  accentPalette: AccentPalette;
+  fontSizeScale: number;
+  gujaratiFont: GujaratiFontFamily;
+  layoutDensity: LayoutDensity;
+  timezone: string;
+  preferredTradition: string;
+  defaultSaNote: string;
+  defaultScale: string;
+  defaultTanpuraPitchHz: number;
+  defaultMetronomeBpm: number;
+  defaultVolume: number;
+  autoSyncEnabled: boolean;
+  syncWifiOnly: boolean;
+  syncOnMobileData: boolean;
+  syncPaused: boolean;
+  syncModules: Record<string, boolean>;
+  driveRootFolderName: string;
+  driveFolderStructureJson: string;
+  shortcutOrderJson: string;
+  bhajanVisibleFieldsJson: string;
+  notificationsEnabled: boolean;
+  reminderConfigJson: string;
+  appLockEnabled: boolean;
+  biometricEnabled: boolean;
+  logRetentionDays: number;
+  mediaStorageBackend: MediaStorageBackend;
+  structuredDatabaseBackend: StructuredDatabaseBackend;
+  remoteDbConfigJson: string;
+  updatedAt: string;
+}
+
+export interface DriveAccount {
+  id: string;
+  email: string;
+  displayName: string;
+  photoUrl: string | null;
+  connectedAt: string;
+  rootFolderId: string | null;
+  quotaLimitBytes: number | null;
+  quotaUsedBytes: number | null;
+  lastSyncedAt: string | null;
+}
+
+export interface DriveFolder {
+  id: string;
+  logicalKey: string;
+  folderName: string;
+  parentLogicalKey: string | null;
+  cloudFolderId: string;
+  updatedAt: string;
+}
+
+export type SyncOperationType =
+  | 'CREATE'
+  | 'UPDATE'
+  | 'DELETE'
+  | 'RESTORE'
+  | 'UPLOAD_MEDIA'
+  | 'MOVE'
+  | 'RENAME';
+
+export type SyncQueueStatus = 'queued' | 'in_progress' | 'completed' | 'failed';
+
+export interface SyncOperation {
+  id: string;
+  entityType: RecordEntityType;
+  entityId: string;
+  operationType: SyncOperationType;
+  payloadJson: string;
+  localFilePath: string | null;
+  targetFolderKey: string | null;
+  uploadSessionUri: string | null;
+  bytesUploaded: number;
+  totalBytes: number;
+  status: SyncQueueStatus;
+  retryCount: number;
+  lastError: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface SyncManifest {
+  id: string;
+  deviceId: string;
+  lastSyncAt: string;
+  totalSyncedRecords: number;
+  manifestJson: string;
+}
+
+export interface SyncConflict {
+  id: string;
+  entityType: RecordEntityType;
+  entityId: string;
+  title: string;
+  localJson: string;
+  cloudJson: string;
+  localUpdatedAt: string;
+  cloudUpdatedAt: string;
+  cloudRevision: string | null;
+  resolvedAt: string | null;
+  resolution: 'keep_local' | 'keep_cloud' | 'save_both' | 'restore_revision' | null;
+}
+
+export interface Category extends BaseEntity {
+  name: string;
+  gujaratiName: string;
+  slug: string;
+  kind: 'bhajan' | 'pdf' | 'music' | 'performance';
+  color: string;
+  icon: string;
+  sortOrder: number;
+  isDefault: boolean;
+}
+
+export interface Subcategory extends BaseEntity {
+  categoryId: string;
+  name: string;
+  gujaratiName: string;
+  sortOrder: number;
+}
+
+export interface Bhajan extends BaseEntity {
+  entryType: 'bhajan' | 'song' | 'santvani';
+  title: string;
+  alternateTitle: string;
+  gujaratiLyrics: string;
+  hindiLyrics: string;
+  otherLyrics: string;
+  categoryId: string | null;
+  subcategoryId: string | null;
+  description: string;
+  poetWriter: string;
+  singer: string;
+  traditionalSource: string;
+  raagId: string | null;
+  raagName: string;
+  thaat: string;
+  vadi: string;
+  samvadi: string;
+  aaroh: string;
+  avaroh: string;
+  pakad: string;
+  jaati: string;
+  prahar: string;
+  recommendedSingingTime: string;
+  scaleSur: string;
+  taal: string;
+  laya: string;
+  musicTrackId: string | null;
+  linkedPdfBookId: string | null;
+  linkedPdfPage: number | null;
+  notes: string;
+  tags: string[];
+  isFavorite: boolean;
+}
+
+export interface PDFBook extends BaseEntity {
+  title: string;
+  categoryId: string | null;
+  bookCategory: string;
+  description: string;
+  author: string;
+  tags: string[];
+  fileName: string;
+  fileSizeBytes: number;
+  pageCount: number;
+  lastOpenedPage: number;
+  localPath: string | null;
+  isDownloaded: boolean;
+  isFavorite: boolean;
+  lastOpenedAt: string | null;
+}
+
+export interface PDFBookmark extends BaseEntity {
+  pdfBookId: string;
+  pageNumber: number;
+  title: string;
+  note: string;
+  isFavorite: boolean;
+}
+
+export interface PDFPageReference extends BaseEntity {
+  pdfBookId: string;
+  cloudFileIdSnapshot: string | null;
+  pdfTitleSnapshot: string;
+  pageNumber: number;
+  customTitle: string;
+  categoryName: string;
+  notes: string;
+}
+
+export interface PerformanceList extends BaseEntity {
+  title: string;
+  categoryId: string | null;
+  categoryName: string;
+  subcategoryName: string;
+  description: string;
+  coverColor: string;
+  coverIcon: string;
+  eventDate: string | null;
+  venue: string;
+  estimatedMinutes: number;
+  sortOrder: number;
+  isArchived: boolean;
+  isFavorite: boolean;
+}
+
+export type PerformanceItemKind =
+  | 'bhajan'
+  | 'santvani'
+  | 'song'
+  | 'pdf_page'
+  | 'audio'
+  | 'custom_note'
+  | 'intermission';
+
+export interface PerformanceListItem extends BaseEntity {
+  performanceListId: string;
+  itemKind: PerformanceItemKind;
+  sequenceNumber: number;
+  title: string;
+  categoryName: string;
+  sourceLabel: string;
+  bhajanId: string | null;
+  pdfBookId: string | null;
+  pdfPageNumber: number | null;
+  pdfPageRefId: string | null;
+  musicTrackId: string | null;
+  raagName: string;
+  prahar: string;
+  scaleSur: string;
+  estimatedMinutes: number;
+  notes: string;
+  isFavorite: boolean;
+}
+
+export interface MusicAlbum extends BaseEntity {
+  title: string;
+  artist: string;
+  coverUri: string | null;
+  description: string;
+}
+
+export interface MusicTrack extends BaseEntity {
+  title: string;
+  albumId: string | null;
+  albumName: string;
+  category: string;
+  singer: string;
+  instrument: string;
+  raagId: string | null;
+  raagName: string;
+  scaleSur: string;
+  taal: string;
+  tempoBpm: number | null;
+  durationSeconds: number;
+  mimeType: string;
+  fileSizeBytes: number;
+  localPath: string | null;
+  coverUri: string | null;
+  isDownloaded: boolean;
+  isFavorite: boolean;
+  tags: string[];
+  notes: string;
+}
+
+export interface Playlist extends BaseEntity {
+  title: string;
+  description: string;
+  isFavorite: boolean;
+}
+
+export interface PlaylistItem extends BaseEntity {
+  playlistId: string;
+  musicTrackId: string;
+  sortOrder: number;
+}
+
+export interface Thaat extends BaseEntity {
+  name: string;
+  gujaratiName: string;
+  notes: string;
+  description: string;
+}
+
+export interface Prahar extends BaseEntity {
+  indexNumber: number;
+  name: string;
+  gujaratiName: string;
+  timeOfDayLabel: string;
+  startTime24: string; // HH:mm
+  endTime24: string;   // HH:mm
+  iconName: string;
+  colorHex: string;
+  description: string;
+}
+
+export interface Raag extends BaseEntity {
+  name: string;
+  gujaratiName: string;
+  hindiName: string;
+  thaat: string;
+  jaati: string;
+  vadi: string;
+  samvadi: string;
+  aaroh: string;
+  avaroh: string;
+  pakad: string;
+  singingTime: string;
+  praharId: string | null;
+  praharName: string;
+  moodRasa: string;
+  category: string;
+  iconKey: string;
+  colorHex: string;
+  description: string;
+  specialCharacteristics: string;
+  riyazNotes: string;
+  isFavorite: boolean;
+}
+
+export interface RaagPraharMapping extends BaseEntity {
+  raagId: string;
+  praharId: string;
+  tradition: string;
+  priority: number;
+  notes: string;
+}
+
+export interface FavoriteGroup extends BaseEntity {
+  name: string;
+  icon: string;
+  color: string;
+  sortOrder: number;
+  isDefault: boolean;
+}
+
+export type FavoriteTargetType =
+  | 'bhajan'
+  | 'pdf_book'
+  | 'pdf_page'
+  | 'performance_list'
+  | 'music_track'
+  | 'raag'
+  | 'playlist';
+
+export interface Favorite extends BaseEntity {
+  groupId: string;
+  targetType: FavoriteTargetType;
+  targetId: string;
+  titleSnapshot: string;
+  subtitleSnapshot: string;
+  metaJson: string;
+}
+
+export interface RiyazRoutine extends BaseEntity {
+  title: string;
+  focusType: 'raag' | 'alankar' | 'bhajan' | 'warmup' | 'mixed';
+  targetMinutes: number;
+  raagId: string | null;
+  bhajanId: string | null;
+  tanpuraPitch: string;
+  metronomeBpm: number;
+  notes: string;
+  isFavorite: boolean;
+}
+
+export interface RiyazSession extends BaseEntity {
+  routineId: string | null;
+  title: string;
+  focusType: 'raag' | 'alankar' | 'bhajan' | 'warmup' | 'mixed';
+  raagId: string | null;
+  bhajanId: string | null;
+  durationSeconds: number;
+  targetMinutes: number;
+  completed: boolean;
+  tanpuraNote: string;
+  metronomeBpm: number | null;
+  notes: string;
+  practicedAt: string;
+}
+
+export interface PracticeRecording extends BaseEntity {
+  sessionId: string | null;
+  title: string;
+  raagName: string;
+  durationSeconds: number;
+  localPath: string;
+  notes: string;
+}
+
+export interface TanpuraPreset extends BaseEntity {
+  name: string;
+  saNoteIndex: number; // 0 = C .. 11 = B
+  octave: number;
+  fineCents: number;
+  pattern: 'Sa-Pa' | 'Sa-Ma' | 'Sa-Ni' | 'Pa-Sa-Sa-Sa';
+  timbre: 'classical_warm' | 'deep_concert' | 'bright_harmonium';
+  volume: number;
+  genderPreset: 'male' | 'female' | 'custom';
+}
+
+export interface MetronomePreset extends BaseEntity {
+  name: string;
+  bpm: number;
+  beatsPerBar: number;
+  timeSignature: '2/4' | '3/4' | '4/4' | '6/8' | '8/8';
+  soundType: 'wooden_tok' | 'tabla_dhin' | 'manjira_bell' | 'digital';
+  accentFirstBeat: boolean;
+  volume: number;
+}
+
+export type PosterFormatId =
+  | 'ig_portrait'
+  | 'ig_story'
+  | 'square'
+  | 'fb_landscape'
+  | 'a4_print';
+
+export interface PosterLayer {
+  id: string;
+  type: 'text' | 'image' | 'shape' | 'motif' | 'border' | 'watermark';
+  name: string;
+  x: number; // percentage 0..100 of canvas width
+  y: number; // percentage 0..100 of canvas height
+  width: number; // percentage
+  height: number; // percentage
+  rotation: number; // degrees
+  opacity: number; // 0..1
+  visible: boolean;
+  locked?: boolean;
+  text?: string;
+  fontSize?: number;
+  fontFamily?: 'noto_sans_gujarati' | 'noto_serif_gujarati' | 'devanagari' | 'system_bold' | 'system_serif';
+  color?: string;
+  align?: 'left' | 'center' | 'right';
+  imageUri?: string;
+  cropMode?: 'cover' | 'contain' | 'circle';
+  shapeKind?: 'rect' | 'rounded' | 'circle' | 'divider';
+  fillColor?: string;
+  strokeColor?: string;
+  strokeWidth?: number;
+  motifId?:
+    | 'harmonium'
+    | 'tabla'
+    | 'manjira'
+    | 'tamburo'
+    | 'ektaro'
+    | 'temple_bell'
+    | 'saffron_flag'
+    | 'jyot_diya'
+    | 'om_lotus';
+}
+
+export interface PosterEventFields {
+  artistName: string;
+  programTitle: string;
+  eventDate: string;
+  gujaratiDate: string;
+  dayName: string;
+  venue: string;
+  address: string;
+  startTime: string;
+  jyotPragatyaTime: string;
+  santvaniStartTime: string;
+  guestNames: string;
+  contactNumber: string;
+  socialHandle: string;
+}
+
+export interface PosterTemplate extends BaseEntity {
+  name: string;
+  category:
+    | 'santvani'
+    | 'bhajan_sandhya'
+    | 'live_music'
+    | 'ramapir'
+    | 'garba'
+    | 'birthday'
+    | 'memorial'
+    | 'artist_promo';
+  formatId: PosterFormatId;
+  backgroundColor: string;
+  gradientColors: [string, string];
+  layersJson: string;
+  defaultEventFieldsJson: string;
+}
+
+export interface Poster extends BaseEntity {
+  title: string;
+  templateId: string | null;
+  category: string;
+  formatId: PosterFormatId;
+  backgroundColor: string;
+  gradientColorsJson: string;
+  layersJson: string;
+  eventFieldsJson: string;
+  exportedImagePath: string | null;
+  isDraft: boolean;
+}
+
+export type ActivityEventType =
+  | 'app_open'
+  | 'pdf_open'
+  | 'pdf_page'
+  | 'bhajan_open'
+  | 'song_open'
+  | 'music_play'
+  | 'performance_open'
+  | 'raag_view'
+  | 'riyaz_complete'
+  | 'poster_create'
+  | 'export'
+  | 'sync';
+
+export interface ActivityLog {
+  id: string;
+  eventType: ActivityEventType;
+  recordId: string | null;
+  recordTitle: string | null;
+  durationSeconds: number | null;
+  metadataJson: string | null;
+  timestamp: string;
+  syncedToDrive: boolean;
+}
+
+export interface BackupRecord {
+  id: string;
+  fileName: string;
+  backupType: 'full' | 'selective';
+  format: 'json' | 'zip';
+  sizeBytes: number;
+  localPath: string | null;
+  cloudFileId: string | null;
+  recordSummaryJson: string;
+  createdAt: string;
+}

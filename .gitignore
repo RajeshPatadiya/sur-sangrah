@@ -3,41 +3,63 @@
 # dependencies
 node_modules/
 
-# Expo
+# Expo & web build outputs
 .expo/
+.expo-web-check/
 dist/
 web-build/
 expo-env.d.ts
 
-# Native
+# Generated native folders (Continuous Native Generation)
+/ios
+/android
+
+# Environment & Secrets (NEVER commit to public repository)
+.env
+.env.*
+!.env.example
+server/.env
+
+# Google OAuth / Firebase / Cloud Credential Files
+client_*.plist
+*googleusercontent.com*.plist
+GoogleService-Info.plist
+google-services.json
+*service-account*.json
+*credentials*.json
+
+# Code Signing, Certificates & Keystores (NEVER commit)
 .kotlin/
 *.orig.*
 *.jks
+*.keystore
 *.p8
 *.p12
+*.pfx
+*.cer
+*.crt
+*.der
 *.key
+*.pem
 *.mobileprovision
+*.provisionprofile
+ExportOptions.plist
 
-# Metro
+# Compiled Mobile Binaries
+*.apk
+*.aab
+*.ipa
+*.xcarchive
+
+# Metro & Logs
 .metro-health-check*
-
-# debug
 npm-debug.*
 yarn-debug.*
 yarn-error.*
 
-# macOS
+# OS & Editor
 .DS_Store
-*.pem
-
-# local env files
-.env*.local
-
-# typescript
+Thumbs.db
 *.tsbuildinfo
 
 app-example
-
-# generated native folders
-/ios
-/android

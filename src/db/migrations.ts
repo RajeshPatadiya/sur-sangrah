@@ -1,0 +1,85 @@
+import { getDatabase, type DatabaseAdapter } from './client';
+import { SCHEMA_V1_SQL } from './schema';
+import { seedInitialData } from './seed';
+
+interface Migration {
+  version: number;
+  name: string;
+  up: (db: DatabaseAdapter) => Promise<void>;
+}
+
+const MIGRATIONS: Migration[] = [
+  {
+    version: 1,
+    name: 'initial_sur_sangrah_schema',
+    up: async (db) => {
+      await db.execAsync(SCHEMA_V1_SQL);
+    },
+  },
+  {
+    version: 2,
+    name: 'add_configurable_storage_backends',
+    up: async (db) => {
+      const cols = await db.getAllAsync<{ name: string }>('PRAGMA table_info(app_settings)');
+      const names = new Set(cols.map((c) => c.name));
+      if (!names.has('media_storage_backend')) {
+        await db.execAsync(
+          "ALTER TABLE app_settings ADD COLUMN media_storage_backend TEXT NOT NULL DEFAULT 'google_drive';"
+        );
+      }
+      if (!names.has('structured_database_backend')) {
+        await db.execAsync(
+          "ALTER TABLE app_settings ADD COLUMN structured_database_backend TEXT NOT NULL DEFAULT 'google_drive_json';"
+        );
+      }
+      if (!names.has('remote_db_config_json')) {
+        await db.execAsync(
+          "ALTER TABLE app_settings ADD COLUMN remote_db_config_json TEXT NOT NULL DEFAULT '{}';"
+        );
+      }
+    },
+  },
+];
+
+let initialized = false;
+
+export async function initializeDatabase(options?: { skipSeed?: boolean }): Promise<DatabaseAdapter> {
+  const db = await getDatabase();
+  await db.execAsync(`
+    CREATE TABLE IF NOT EXISTS schema_migrations (
+      version INTEGER PRIMARY KEY,
+      name TEXT NOT NULL,
+      applied_at TEXT NOT NULL
+    );
+  `);
+
+  const appliedRows = await db.getAllAsync<{ version: number }>('SELECT version FROM schema_migrations');
+  const appliedVersions = new Set(appliedRows.map((r) => r.version));
+
+  for (const migration of MIGRATIONS) {
+    if (!appliedVersions.has(migration.version)) {
+      await db.withTransactionAsync(async () => {
+        await migration.up(db);
+        await db.runAsync(
+          'INSERT OR REPLACE INTO schema_migrations (version, name, applied_at) VALUES (?, ?, ?)',
+          [migration.version, migration.name, new Date().toISOString()]
+        );
+      });
+    }
+  }
+
+  if (!options?.skipSeed) {
+    await seedInitialData(db);
+  }
+
+  initialized = true;
+  return db;
+}
+
+export function isDatabaseInitialized(): boolean {
+  return initialized;
+}
+
+export function resetDatabaseInitFlag(): void {
+  initialized = false;
+}

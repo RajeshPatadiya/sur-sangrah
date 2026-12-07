@@ -1,0 +1,227 @@
+name: Build iOS IPA (Free Personal Install)
+
+on:
+  workflow_dispatch:
+    inputs:
+      export_method:
+        description: 'iOS export method when signing secrets are provided'
+        required: true
+        default: 'development'
+        type: choice
+        options:
+          - development
+          - ad-hoc
+  push:
+    tags:
+      - 'v*'
+
+jobs:
+  build-ios:
+    name: Build iOS IPA
+    runs-on: macos-15
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Configure public build env from GitHub Secrets (if provided)
+        env:
+          EXPO_PUBLIC_APP_NAME: ${{ secrets.EXPO_PUBLIC_APP_NAME }}
+          EXPO_PUBLIC_GOOGLE_IOS_CLIENT_ID: ${{ secrets.EXPO_PUBLIC_GOOGLE_IOS_CLIENT_ID }}
+          EXPO_PUBLIC_GOOGLE_ANDROID_CLIENT_ID: ${{ secrets.EXPO_PUBLIC_GOOGLE_ANDROID_CLIENT_ID }}
+          EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID: ${{ secrets.EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID }}
+          EXPO_PUBLIC_DRIVE_ROOT_FOLDER: ${{ secrets.EXPO_PUBLIC_DRIVE_ROOT_FOLDER }}
+        run: |
+          : > .env
+          [ -n "$EXPO_PUBLIC_APP_NAME" ] && echo "EXPO_PUBLIC_APP_NAME=$EXPO_PUBLIC_APP_NAME" >> .env || true
+          [ -n "$EXPO_PUBLIC_GOOGLE_IOS_CLIENT_ID" ] && echo "EXPO_PUBLIC_GOOGLE_IOS_CLIENT_ID=$EXPO_PUBLIC_GOOGLE_IOS_CLIENT_ID" >> .env || true
+          [ -n "$EXPO_PUBLIC_GOOGLE_ANDROID_CLIENT_ID" ] && echo "EXPO_PUBLIC_GOOGLE_ANDROID_CLIENT_ID=$EXPO_PUBLIC_GOOGLE_ANDROID_CLIENT_ID" >> .env || true
+          [ -n "$EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID" ] && echo "EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID=$EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID" >> .env || true
+          [ -n "$EXPO_PUBLIC_DRIVE_ROOT_FOLDER" ] && echo "EXPO_PUBLIC_DRIVE_ROOT_FOLDER=$EXPO_PUBLIC_DRIVE_ROOT_FOLDER" >> .env || true
+
+      - name: Prebuild iOS native project (CNG)
+        run: npx expo prebuild --platform ios --clean
+
+      - name: Cache CocoaPods
+        uses: actions/cache@v4
+        with:
+          path: ios/Pods
+          key: pods-${{ runner.os }}-${{ hashFiles('ios/Podfile.lock') }}
+          restore-keys: pods-${{ runner.os }}-
+
+      - name: Install CocoaPods
+        working-directory: ios
+        run: pod install
+
+      - name: Detect workspace, scheme & bundle ID
+        id: iosmeta
+        run: |
+          WORKSPACE=$(find ios -maxdepth 1 -name "*.xcworkspace" | head -n 1)
+          SCHEME=$(basename "$WORKSPACE" .xcworkspace)
+          BUNDLE_ID=$(node -e 'console.log(require("./app.json").expo.ios.bundleIdentifier)')
+          echo "workspace=$WORKSPACE" >> "$GITHUB_OUTPUT"
+          echo "scheme=$SCHEME" >> "$GITHUB_OUTPUT"
+          echo "bundle_id=$BUNDLE_ID" >> "$GITHUB_OUTPUT"
+
+      - name: Check iOS Signing Secrets
+        id: signcheck
+        env:
+          CERT_B64: ${{ secrets.IOS_BUILD_CERTIFICATE_BASE64 }}
+          PROV_B64: ${{ secrets.IOS_BUILD_PROVISION_PROFILE_BASE64 }}
+        run: |
+          if [ -n "$CERT_B64" ] && [ -n "$PROV_B64" ]; then
+            echo "signed=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "signed=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Install Apple Signing Certificate & Provisioning Profile
+        if: steps.signcheck.outputs.signed == 'true'
+        id: apple_cert
+        env:
+          CERT_B64: ${{ secrets.IOS_BUILD_CERTIFICATE_BASE64 }}
+          P12_PASS: ${{ secrets.IOS_P12_PASSWORD }}
+          PROV_B64: ${{ secrets.IOS_BUILD_PROVISION_PROFILE_BASE64 }}
+          KEYCHAIN_PASS: ${{ secrets.IOS_KEYCHAIN_PASSWORD }}
+        run: |
+          KEYCHAIN_PATH="$RUNNER_TEMP/app-signing.keychain-db"
+          KEYCHAIN_PW="${KEYCHAIN_PASS:-SurSangrahTempKeychain123!}"
+          CERT_PATH="$RUNNER_TEMP/cert.p12"
+          PROV_PATH="$RUNNER_TEMP/profile.mobileprovision"
+
+          echo "$CERT_B64" | base64 --decode > "$CERT_PATH"
+          echo "$PROV_B64" | base64 --decode > "$PROV_PATH"
+
+          security create-keychain -p "$KEYCHAIN_PW" "$KEYCHAIN_PATH"
+          security set-keychain-settings -lut 21600 "$KEYCHAIN_PATH"
+          security unlock-keychain -p "$KEYCHAIN_PW" "$KEYCHAIN_PATH"
+          security import "$CERT_PATH" -P "$P12_PASS" -A -t cert -f pkcs12 -k "$KEYCHAIN_PATH"
+          security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$KEYCHAIN_PW" "$KEYCHAIN_PATH"
+          security list-keychain -d user -s "$KEYCHAIN_PATH"
+
+          mkdir -p "$HOME/Library/MobileDevice/Provisioning Profiles"
+          PLIST_TMP="$RUNNER_TEMP/profile.plist"
+          security cms -D -i "$PROV_PATH" > "$PLIST_TMP"
+          PROV_UUID=$(/usr/libexec/PlistBuddy -c "Print UUID" "$PLIST_TMP")
+          PROV_NAME=$(/usr/libexec/PlistBuddy -c "Print Name" "$PLIST_TMP")
+          TEAM_ID=$(/usr/libexec/PlistBuddy -c "Print TeamIdentifier:0" "$PLIST_TMP")
+          cp "$PROV_PATH" "$HOME/Library/MobileDevice/Provisioning Profiles/${PROV_UUID}.mobileprovision"
+
+          CODE_SIGN_IDENTITY=$(security find-identity -v -p codesigning "$KEYCHAIN_PATH" | grep '"' | head -n 1 | sed -E 's/.*"([^"]+)".*/\1/')
+          [ -n "$CODE_SIGN_IDENTITY" ] || { echo "No valid code signing identity found in certificate"; exit 1; }
+          echo "prov_uuid=$PROV_UUID" >> "$GITHUB_OUTPUT"
+          echo "prov_name=$PROV_NAME" >> "$GITHUB_OUTPUT"
+          echo "team_id=$TEAM_ID" >> "$GITHUB_OUTPUT"
+          echo "identity=$CODE_SIGN_IDENTITY" >> "$GITHUB_OUTPUT"
+
+      - name: Build & Export Verified Signed IPA
+        if: steps.signcheck.outputs.signed == 'true'
+        env:
+          BUNDLE_ID: ${{ steps.iosmeta.outputs.bundle_id }}
+          TEAM_ID: ${{ steps.apple_cert.outputs.team_id }}
+          PROV_NAME: ${{ steps.apple_cert.outputs.prov_name }}
+          CODE_SIGN_IDENTITY: ${{ steps.apple_cert.outputs.identity }}
+        run: |
+          # Apply manual signing ONLY to the main app target so CocoaPods resource bundles do not fail
+          ruby -e '
+            require "xcodeproj"
+            proj_path = Dir.glob("ios/*.xcodeproj").first
+            abort("Missing ios/*.xcodeproj") unless proj_path
+            proj = Xcodeproj::Project.open(proj_path)
+            proj.targets.each do |target|
+              next unless target.product_type == "com.apple.product-type.application"
+              target.build_configurations.each do |config|
+                config.build_settings["CODE_SIGN_STYLE"] = "Manual"
+                config.build_settings["DEVELOPMENT_TEAM"] = ENV.fetch("TEAM_ID")
+                config.build_settings["PROVISIONING_PROFILE_SPECIFIER"] = ENV.fetch("PROV_NAME")
+                config.build_settings["CODE_SIGN_IDENTITY"] = ENV.fetch("CODE_SIGN_IDENTITY")
+                config.build_settings["PRODUCT_BUNDLE_IDENTIFIER"] = ENV.fetch("BUNDLE_ID")
+              end
+            end
+            proj.save
+          '
+
+          cat <<EOF > "$RUNNER_TEMP/ExportOptions.plist"
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0">
+          <dict>
+            <key>method</key>
+            <string>${{ inputs.export_method }}</string>
+            <key>signingStyle</key>
+            <string>manual</string>
+            <key>teamID</key>
+            <string>${{ steps.apple_cert.outputs.team_id }}</string>
+            <key>signingCertificate</key>
+            <string>${{ steps.apple_cert.outputs.identity }}</string>
+            <key>provisioningProfiles</key>
+            <dict>
+              <key>${{ steps.iosmeta.outputs.bundle_id }}</key>
+              <string>${{ steps.apple_cert.outputs.prov_name }}</string>
+            </dict>
+          </dict>
+          </plist>
+          EOF
+
+          xcodebuild \
+            -workspace "${{ steps.iosmeta.outputs.workspace }}" \
+            -scheme "${{ steps.iosmeta.outputs.scheme }}" \
+            -configuration Release \
+            -sdk iphoneos \
+            -archivePath "$RUNNER_TEMP/SurSangrah.xcarchive" \
+            archive
+
+          xcodebuild -exportArchive \
+            -archivePath "$RUNNER_TEMP/SurSangrah.xcarchive" \
+            -exportOptionsPlist "$RUNNER_TEMP/ExportOptions.plist" \
+            -exportPath "$RUNNER_TEMP/export"
+
+          mkdir -p artifacts "$RUNNER_TEMP/verify"
+          IPA_FILE=$(find "$RUNNER_TEMP/export" -name "*.ipa" | head -n 1)
+          cp "$IPA_FILE" artifacts/SurSangrah-iOS-Signed.ipa
+
+          # Verify signature integrity inside the exported IPA
+          unzip -q artifacts/SurSangrah-iOS-Signed.ipa -d "$RUNNER_TEMP/verify"
+          APP_BUNDLE=$(find "$RUNNER_TEMP/verify/Payload" -name "*.app" | head -n 1)
+          codesign --verify --deep --strict --verbose=2 "$APP_BUNDLE"
+          codesign -dv --verbose=2 "$APP_BUNDLE"
+
+      - name: Build Unsigned IPA (Free Sideloadly / AltStore / SideStore Fallback)
+        if: steps.signcheck.outputs.signed == 'false'
+        run: |
+          xcodebuild \
+            -workspace "${{ steps.iosmeta.outputs.workspace }}" \
+            -scheme "${{ steps.iosmeta.outputs.scheme }}" \
+            -configuration Release \
+            -sdk iphoneos \
+            -archivePath "$RUNNER_TEMP/SurSangrah.xcarchive" \
+            archive \
+            CODE_SIGN_IDENTITY="" \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGNING_ALLOWED=NO
+
+          mkdir -p "$RUNNER_TEMP/Payload" artifacts
+          cp -R "$RUNNER_TEMP/SurSangrah.xcarchive/Products/Applications/"*.app "$RUNNER_TEMP/Payload/"
+          (cd "$RUNNER_TEMP" && zip -qry "$GITHUB_WORKSPACE/artifacts/SurSangrah-iOS-Unsigned.ipa" Payload)
+
+      - name: Cleanup Keychain, Profiles & Temp Env
+        if: always()
+        run: |
+          rm -f .env "$RUNNER_TEMP/cert.p12" "$RUNNER_TEMP/profile.mobileprovision" "$RUNNER_TEMP/ExportOptions.plist"
+          security delete-keychain "$RUNNER_TEMP/app-signing.keychain-db" || true
+
+      - name: Upload iOS IPA Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: SurSangrah-iOS-IPA
+          path: artifacts/*.ipa
+          retention-days: 90

@@ -1,0 +1,421 @@
+import React, { useCallback, useEffect, useState } from 'react';
+import {
+  Alert,
+  FlatList,
+  Modal,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  Text,
+  TextInput,
+  View,
+} from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
+import { Ionicons } from '@expo/vector-icons';
+import * as DocumentPicker from 'expo-document-picker';
+import {
+  copyPickedFileToAppStorage,
+  deleteLocalFileIfExists,
+  getDocumentFileUri,
+} from '@/utils/platformFile';
+import { AppHeader, Card, Chip, EmptyState, PrimaryButton, SearchInput } from '@/components/ui';
+import { favoriteRepo } from '@/db/repositories/favoriteRepo';
+import { musicRepo } from '@/db/repositories/musicRepo';
+import { SEED_IDS } from '@/db/seed';
+import { audioPlayerService, type PlayerSnapshot } from '@/services/audioPlayerService';
+import { googleDriveApi, type DriveFileMeta } from '@/services/googleDriveApi';
+import { useAppStore } from '@/stores/useAppStore';
+import { useTheme } from '@/theme/ThemeProvider';
+import type { MusicTrack, Playlist } from '@/types/models';
+import { formatBytes, formatDuration } from '@/utils/format';
+
+const MUSIC_CATEGORIES = ['All', 'Audio', 'Albums', 'Instrumentals', 'Tanpura', 'Other Music'];
+
+export default function MasterMusicLibraryScreen() {
+  const { colors, gujaratiFontBold } = useTheme();
+  const dataRevision = useAppStore((s) => s.dataRevision);
+  const bumpRevision = useAppStore((s) => s.bumpRevision);
+
+  const [tracks, setTracks] = useState<MusicTrack[]>([]);
+  const [playlists, setPlaylists] = useState<Playlist[]>([]);
+  const [search, setSearch] = useState('');
+  const [category, setCategory] = useState('All');
+  const [favOnly, setFavOnly] = useState(false);
+  const [playerSnap, setPlayerSnap] = useState<PlayerSnapshot>(audioPlayerService.getSnapshot());
+  const [editTrack, setEditTrack] = useState<MusicTrack | null>(null);
+  const [driveModal, setDriveModal] = useState(false);
+  const [driveFiles, setDriveFiles] = useState<DriveFileMeta[]>([]);
+  const [playlistModal, setPlaylistModal] = useState(false);
+  const [newPlaylistTitle, setNewPlaylistTitle] = useState('');
+
+  const load = useCallback(async () => {
+    const [list, pls] = await Promise.all([
+      musicRepo.listTracks({ search, category, favoritesOnly: favOnly }),
+      musicRepo.listPlaylists(),
+    ]);
+    setTracks(list);
+    setPlaylists(pls);
+  }, [search, category, favOnly]);
+
+  useEffect(() => {
+    load();
+  }, [load, dataRevision]);
+
+  useEffect(() => {
+    return audioPlayerService.subscribe(setPlayerSnap);
+  }, []);
+
+  const handleImportDeviceAudio = async () => {
+    const res = await DocumentPicker.getDocumentAsync({
+      type: ['audio/mpeg', 'audio/mp4', 'audio/wav', 'audio/aac', 'audio/*'],
+      copyToCacheDirectory: true,
+    });
+    if (res.canceled || res.assets.length === 0) return;
+
+    const asset = res.assets[0];
+    const safeName = asset.name || `track_${Date.now()}.mp3`;
+    const stored = await copyPickedFileToAppStorage('music_library', `${Date.now()}_${safeName}`, asset.uri, asset.size);
+
+    const created = await musicRepo.createTrack({
+      title: safeName.replace(/\.[^.]+$/, ''),
+      category: category === 'All' ? 'Audio' : category,
+      mimeType: asset.mimeType || 'audio/mpeg',
+      fileSizeBytes: stored.size,
+      localPath: stored.uri,
+      isDownloaded: true,
+    });
+    bumpRevision();
+    setEditTrack(created);
+  };
+
+  const handleBrowseDriveAudio = async () => {
+    try {
+      const files = await googleDriveApi.searchFiles('.');
+      const audioFiles = files.filter((f) => /\.(mp3|m4a|wav|aac)$/i.test(f.name) || f.mimeType.startsWith('audio/'));
+      setDriveFiles(audioFiles);
+      setDriveModal(true);
+    } catch (err) {
+      Alert.alert('Google Drive', err instanceof Error ? err.message : 'Connect Google Drive first.');
+    }
+  };
+
+  const handleDownloadOffline = async (track: MusicTrack) => {
+    if (!track.cloudFileId) return;
+    try {
+      const destUri = getDocumentFileUri('music_library', `${track.id}.mp3`);
+      const uri = await googleDriveApi.downloadFileToLocal(track.cloudFileId, destUri);
+      await musicRepo.updateTrack(track.id, { localPath: uri, isDownloaded: true });
+      bumpRevision();
+    } catch (err) {
+      Alert.alert('Download Error', err instanceof Error ? err.message : 'Unable to download track.');
+    }
+  };
+
+  const handleTrackMenu = (track: MusicTrack) => {
+    Alert.alert(track.title, 'Track Actions', [
+      { text: 'Play Track', onPress: () => audioPlayerService.playTrack(track) },
+      { text: 'Edit Metadata', onPress: () => setEditTrack(track) },
+      {
+        text: track.isFavorite ? 'Unfavorite' : 'Add to Favorites',
+        onPress: async () => {
+          const nextFav = !track.isFavorite;
+          await musicRepo.updateTrack(track.id, { isFavorite: nextFav });
+          if (nextFav) {
+            await favoriteRepo.addToGroup({
+              groupId: SEED_IDS.favGroupMusic,
+              targetType: 'music_track',
+              targetId: track.id,
+              title: track.title,
+              subtitle: track.singer || track.category,
+            });
+          }
+          bumpRevision();
+        },
+      },
+      track.isDownloaded && track.cloudFileId
+        ? {
+            text: 'Clear Local Cache (Keep Cloud)',
+            onPress: async () => {
+              deleteLocalFileIfExists(track.localPath);
+              await musicRepo.clearLocalCache(track.id);
+              bumpRevision();
+            },
+          }
+        : track.cloudFileId
+          ? { text: 'Download Offline', onPress: () => handleDownloadOffline(track) }
+          : { text: 'Local Track', onPress: () => undefined },
+      {
+        text: 'Delete Track',
+        style: 'destructive',
+        onPress: async () => {
+          await musicRepo.softDeleteTrack(track.id);
+          bumpRevision();
+        },
+      },
+      { text: 'Cancel', style: 'cancel' },
+    ]);
+  };
+
+  return (
+    <SafeAreaView style={{ flex: 1, backgroundColor: colors.background }} edges={['top']}>
+      <AppHeader
+        title="Master Music Library"
+        subtitle={`${tracks.length} tracks • ${playlists.length} playlists`}
+        showBack
+        rightAction={
+          <View style={{ flexDirection: 'row', gap: 8 }}>
+            <Pressable
+              onPress={() => setPlaylistModal(true)}
+              style={[styles.hdrBtn, { backgroundColor: colors.surfaceMuted }]}
+              accessibilityLabel="Playlists"
+            >
+              <Ionicons name="albums-outline" size={18} color={colors.text} />
+            </Pressable>
+            <Pressable
+              onPress={handleBrowseDriveAudio}
+              style={[styles.hdrBtn, { backgroundColor: colors.surfaceMuted }]}
+              accessibilityLabel="Import from Drive"
+            >
+              <Ionicons name="cloud-download-outline" size={18} color={colors.primary} />
+            </Pressable>
+            <Pressable
+              onPress={handleImportDeviceAudio}
+              style={[styles.hdrBtn, { backgroundColor: colors.primary }]}
+              accessibilityLabel="Upload Audio"
+            >
+              <Ionicons name="add" size={22} color="#FFFFFF" />
+            </Pressable>
+          </View>
+        }
+      />
+
+      <View style={{ padding: 14, gap: 10 }}>
+        <SearchInput value={search} onChangeText={setSearch} placeholder="Search title, album, singer, raag..." />
+        <ScrollView horizontal showsHorizontalScrollIndicator={false}>
+          <Chip label="Favorites" selected={favOnly} color="#E11D48" onPress={() => setFavOnly((v) => !v)} />
+          {MUSIC_CATEGORIES.map((c) => (
+            <Chip key={c} label={c} selected={category === c} onPress={() => setCategory(c)} />
+          ))}
+        </ScrollView>
+
+        {/* Master Volume Bar */}
+        <View style={[styles.volBar, { backgroundColor: colors.surface, borderColor: colors.border }]}>
+          <Ionicons name="volume-medium" size={18} color={colors.primary} />
+          <Text style={{ color: colors.textSecondary, fontSize: 12, fontWeight: '700' }}>
+            Player Volume: {Math.round(playerSnap.volume * 100)}%
+          </Text>
+          <View style={{ flexDirection: 'row', gap: 6, marginLeft: 'auto' }}>
+            <Pressable onPress={() => audioPlayerService.setVolume(playerSnap.volume - 0.1)} style={[styles.volBtn, { backgroundColor: colors.surfaceMuted }]}>
+              <Text style={{ color: colors.text, fontWeight: '700' }}>-</Text>
+            </Pressable>
+            <Pressable onPress={() => audioPlayerService.setVolume(playerSnap.volume + 0.1)} style={[styles.volBtn, { backgroundColor: colors.surfaceMuted }]}>
+              <Text style={{ color: colors.text, fontWeight: '700' }}>+</Text>
+            </Pressable>
+          </View>
+        </View>
+      </View>
+
+      <FlatList
+        data={tracks}
+        keyExtractor={(item) => item.id}
+        contentContainerStyle={{ paddingHorizontal: 14, paddingBottom: 40 }}
+        ListEmptyComponent={
+          <EmptyState
+            icon="disc-outline"
+            title="Master Music Library Is Empty"
+            message="Import MP3, M4A, WAV, or AAC tracks once, then link them across any number of Bhajans without duplicating files."
+            actionTitle="Upload Audio from Device"
+            onAction={handleImportDeviceAudio}
+          />
+        }
+        renderItem={({ item }) => {
+          const isCurrent = playerSnap.currentTrack?.id === item.id;
+          return (
+            <Card>
+              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}>
+                <Pressable
+                  onPress={() =>
+                    isCurrent ? audioPlayerService.togglePlayPause() : audioPlayerService.playTrack(item)
+                  }
+                  style={[styles.playCircle, { backgroundColor: isCurrent ? colors.primary : colors.indigo }]}
+                >
+                  <Ionicons
+                    name={isCurrent && playerSnap.isPlaying ? 'pause' : 'play'}
+                    size={20}
+                    color="#FFFFFF"
+                  />
+                </Pressable>
+                <View style={{ flex: 1 }}>
+                  <Text numberOfLines={1} style={{ color: colors.text, fontWeight: '700', fontSize: 15, fontFamily: gujaratiFontBold }}>
+                    {item.title}
+                  </Text>
+                  <Text numberOfLines={1} style={{ color: colors.textSecondary, fontSize: 12, marginTop: 2 }}>
+                    {item.singer || item.instrument || item.category}
+                    {item.raagName ? ` • Raag ${item.raagName}` : ''}
+                    {item.scaleSur ? ` • ${item.scaleSur}` : ''}
+                  </Text>
+                  <Text style={{ color: colors.textMuted, fontSize: 11, marginTop: 2 }}>
+                    {item.durationSeconds ? formatDuration(item.durationSeconds) : formatBytes(item.fileSizeBytes)} •{' '}
+                    {item.isDownloaded ? 'Offline Cached' : 'Cloud'}
+                  </Text>
+                </View>
+                <Pressable onPress={() => handleTrackMenu(item)} style={{ padding: 6 }}>
+                  <Ionicons name="ellipsis-vertical" size={18} color={colors.textMuted} />
+                </Pressable>
+              </View>
+            </Card>
+          );
+        }}
+      />
+
+      {/* Edit Metadata Modal */}
+      <Modal visible={Boolean(editTrack)} animationType="slide" onRequestClose={() => setEditTrack(null)}>
+        <SafeAreaView style={{ flex: 1, backgroundColor: colors.background }}>
+          <AppHeader
+            title="Edit Track Metadata"
+            rightAction={
+              <Pressable onPress={() => setEditTrack(null)}>
+                <Ionicons name="close" size={24} color={colors.text} />
+              </Pressable>
+            }
+          />
+          {editTrack ? (
+            <ScrollView contentContainerStyle={{ padding: 16, gap: 10 }}>
+              <TextInput
+                value={editTrack.title}
+                onChangeText={(v) => setEditTrack({ ...editTrack, title: v })}
+                placeholder="Track Title"
+                style={[styles.input, { color: colors.text, borderColor: colors.border, backgroundColor: colors.surface }]}
+              />
+              <TextInput
+                value={editTrack.singer}
+                onChangeText={(v) => setEditTrack({ ...editTrack, singer: v })}
+                placeholder="Singer"
+                style={[styles.input, { color: colors.text, borderColor: colors.border, backgroundColor: colors.surface }]}
+              />
+              <TextInput
+                value={editTrack.instrument}
+                onChangeText={(v) => setEditTrack({ ...editTrack, instrument: v })}
+                placeholder="Instrument (Harmonium / Tabla / Santoor)"
+                style={[styles.input, { color: colors.text, borderColor: colors.border, backgroundColor: colors.surface }]}
+              />
+              <TextInput
+                value={editTrack.raagName}
+                onChangeText={(v) => setEditTrack({ ...editTrack, raagName: v })}
+                placeholder="Raag"
+                style={[styles.input, { color: colors.text, borderColor: colors.border, backgroundColor: colors.surface }]}
+              />
+              <TextInput
+                value={editTrack.scaleSur}
+                onChangeText={(v) => setEditTrack({ ...editTrack, scaleSur: v })}
+                placeholder="Scale / Sur (e.g. C#)"
+                style={[styles.input, { color: colors.text, borderColor: colors.border, backgroundColor: colors.surface }]}
+              />
+              <TextInput
+                value={editTrack.taal}
+                onChangeText={(v) => setEditTrack({ ...editTrack, taal: v })}
+                placeholder="Taal (e.g. Kaharva)"
+                style={[styles.input, { color: colors.text, borderColor: colors.border, backgroundColor: colors.surface }]}
+              />
+              <PrimaryButton
+                title="Save Metadata"
+                onPress={async () => {
+                  await musicRepo.updateTrack(editTrack.id, editTrack);
+                  setEditTrack(null);
+                  bumpRevision();
+                }}
+              />
+            </ScrollView>
+          ) : null}
+        </SafeAreaView>
+      </Modal>
+
+      {/* Playlists Modal */}
+      <Modal visible={playlistModal} animationType="slide" onRequestClose={() => setPlaylistModal(false)}>
+        <SafeAreaView style={{ flex: 1, backgroundColor: colors.background }}>
+          <AppHeader
+            title="Audio Playlists"
+            rightAction={
+              <Pressable onPress={() => setPlaylistModal(false)}>
+                <Ionicons name="close" size={24} color={colors.text} />
+              </Pressable>
+            }
+          />
+          <View style={{ padding: 14, gap: 8 }}>
+            <TextInput
+              value={newPlaylistTitle}
+              onChangeText={setNewPlaylistTitle}
+              placeholder="New Playlist Title"
+              style={[styles.input, { color: colors.text, borderColor: colors.border, backgroundColor: colors.surface }]}
+            />
+            <PrimaryButton
+              title="Create Playlist"
+              onPress={async () => {
+                if (!newPlaylistTitle.trim()) return;
+                await musicRepo.createPlaylist(newPlaylistTitle.trim());
+                setNewPlaylistTitle('');
+                load();
+              }}
+            />
+          </View>
+          <FlatList
+            data={playlists}
+            keyExtractor={(p) => p.id}
+            contentContainerStyle={{ padding: 14 }}
+            renderItem={({ item }) => (
+              <Card>
+                <Text style={{ color: colors.text, fontWeight: '700' }}>{item.title}</Text>
+                <Text style={{ color: colors.textSecondary, fontSize: 12 }}>{item.description || 'Audio Playlist'}</Text>
+              </Card>
+            )}
+          />
+        </SafeAreaView>
+      </Modal>
+
+      {/* Drive Import Modal */}
+      <Modal visible={driveModal} animationType="slide" onRequestClose={() => setDriveModal(false)}>
+        <SafeAreaView style={{ flex: 1, backgroundColor: colors.background }}>
+          <AppHeader
+            title="Google Drive Audio"
+            rightAction={
+              <Pressable onPress={() => setDriveModal(false)}>
+                <Ionicons name="close" size={24} color={colors.text} />
+              </Pressable>
+            }
+          />
+          <FlatList
+            data={driveFiles}
+            keyExtractor={(f) => f.id}
+            contentContainerStyle={{ padding: 14 }}
+            renderItem={({ item }) => (
+              <Card
+                onPress={async () => {
+                  await musicRepo.createTrack({
+                    title: item.name.replace(/\.[^.]+$/, ''),
+                    mimeType: item.mimeType || 'audio/mpeg',
+                    fileSizeBytes: Number(item.size || 0),
+                    cloudFileId: item.id,
+                    isDownloaded: false,
+                  });
+                  setDriveModal(false);
+                  bumpRevision();
+                }}
+              >
+                <Text style={{ color: colors.text, fontWeight: '700' }}>{item.name}</Text>
+                <Text style={{ color: colors.textSecondary, fontSize: 12 }}>{formatBytes(Number(item.size || 0))}</Text>
+              </Card>
+            )}
+          />
+        </SafeAreaView>
+      </Modal>
+    </SafeAreaView>
+  );
+}
+
+const styles = StyleSheet.create({
+  hdrBtn: { width: 36, height: 36, borderRadius: 10, alignItems: 'center', justifyContent: 'center' },
+  volBar: { flexDirection: 'row', alignItems: 'center', gap: 8, padding: 10, borderRadius: 12, borderWidth: 1 },
+  volBtn: { width: 28, height: 28, borderRadius: 8, alignItems: 'center', justifyContent: 'center' },
+  playCircle: { width: 44, height: 44, borderRadius: 22, alignItems: 'center', justifyContent: 'center' },
+  input: { borderWidth: 1, borderRadius: 10, padding: 11, fontSize: 15 },
+});

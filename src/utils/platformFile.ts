@@ -1,0 +1,177 @@
+import { Platform } from 'react-native';
+
+const webWavUriCache = new Map<string, string>();
+
+function uint8ToBase64(bytes: Uint8Array): string {
+  let binary = '';
+  const chunkSize = 0x8000;
+  for (let i = 0; i < bytes.length; i += chunkSize) {
+    const slice = bytes.subarray(i, i + chunkSize);
+    binary += String.fromCharCode(...slice);
+  }
+  if (typeof btoa === 'function') {
+    return btoa(binary);
+  }
+  return Buffer.from(bytes).toString('base64');
+}
+
+/**
+ * Returns a playable audio URI for synthesized PCM WAV bytes on both Web and Native.
+ * On Web, creates a cached Blob/Data URL so expo-file-system's native Directory/File API is never called.
+ */
+export function getOrCreateWavUri(
+  folderName: string,
+  fileName: string,
+  synthesize: () => Uint8Array
+): string {
+  const cacheKey = `${folderName}/${fileName}`;
+
+  if (Platform.OS === 'web') {
+    const existing = webWavUriCache.get(cacheKey);
+    if (existing) return existing;
+
+    const bytes = synthesize();
+    let uri: string;
+    if (typeof Blob !== 'undefined' && typeof URL !== 'undefined' && typeof URL.createObjectURL === 'function') {
+      const arrayBuf = bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer;
+      uri = URL.createObjectURL(new Blob([arrayBuf], { type: 'audio/wav' }));
+    } else {
+      uri = `data:audio/wav;base64,${uint8ToBase64(bytes)}`;
+    }
+    webWavUriCache.set(cacheKey, uri);
+    return uri;
+  }
+
+  // eslint-disable-next-line @typescript-eslint/no-require-imports
+  const { Directory, File, Paths } = require('expo-file-system') as typeof import('expo-file-system');
+  const dir = new Directory(Paths.cache, folderName);
+  if (!dir.exists) {
+    dir.create({ intermediates: true, idempotent: true });
+  }
+  const wavFile = new File(dir, fileName);
+  if (!wavFile.exists) {
+    const bytes = synthesize();
+    wavFile.create({ intermediates: true, overwrite: true });
+    wavFile.write(bytes);
+  }
+  return wavFile.uri;
+}
+
+export function localFileExists(uri: string | null | undefined): boolean {
+  if (!uri) return false;
+  if (Platform.OS === 'web') {
+    return uri.startsWith('blob:') || uri.startsWith('data:') || uri.startsWith('http://') || uri.startsWith('https://');
+  }
+  try {
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const { File } = require('expo-file-system') as typeof import('expo-file-system');
+    return new File(uri).exists;
+  } catch {
+    return false;
+  }
+}
+
+export async function copyPickedFileToAppStorage(
+  folderName: string,
+  targetFileName: string,
+  sourceUri: string,
+  knownSize?: number
+): Promise<{ uri: string; size: number }> {
+  if (Platform.OS === 'web') {
+    return { uri: sourceUri, size: knownSize ?? 0 };
+  }
+  // eslint-disable-next-line @typescript-eslint/no-require-imports
+  const { Directory, File, Paths } = require('expo-file-system') as typeof import('expo-file-system');
+  const dir = new Directory(Paths.document, folderName);
+  if (!dir.exists) {
+    dir.create({ intermediates: true, idempotent: true });
+  }
+  const dest = new File(dir, targetFileName);
+  new File(sourceUri).copy(dest);
+  return { uri: dest.uri, size: knownSize ?? dest.size };
+}
+
+export function deleteLocalFileIfExists(uri: string | null | undefined): void {
+  if (!uri || Platform.OS === 'web') return;
+  try {
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const { File } = require('expo-file-system') as typeof import('expo-file-system');
+    const f = new File(uri);
+    if (f.exists) f.delete();
+  } catch {
+    // Ignore missing file
+  }
+}
+
+export async function saveDocumentFile(
+  folderName: string,
+  fileName: string,
+  content: string | Uint8Array,
+  mimeType = 'application/octet-stream'
+): Promise<{ uri: string; sizeBytes: number }> {
+  const sizeBytes =
+    typeof content === 'string' ? new TextEncoder().encode(content).byteLength : content.byteLength;
+
+  if (Platform.OS === 'web') {
+    if (typeof Blob !== 'undefined' && typeof URL !== 'undefined' && typeof document !== 'undefined') {
+      const part: BlobPart =
+        typeof content === 'string'
+          ? content
+          : (content.buffer.slice(content.byteOffset, content.byteOffset + content.byteLength) as ArrayBuffer);
+      const blob = new Blob([part], { type: mimeType });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = fileName;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      return { uri: url, sizeBytes };
+    }
+    return { uri: `data:${mimeType};base64,${typeof content === 'string' ? btoa(content) : uint8ToBase64(content)}`, sizeBytes };
+  }
+
+  // eslint-disable-next-line @typescript-eslint/no-require-imports
+  const { Directory, File, Paths } = require('expo-file-system') as typeof import('expo-file-system');
+  const dir = new Directory(Paths.document, folderName);
+  if (!dir.exists) {
+    dir.create({ intermediates: true, idempotent: true });
+  }
+  const targetFile = new File(dir, fileName);
+  targetFile.create({ intermediates: true, overwrite: true });
+  targetFile.write(content);
+  return { uri: targetFile.uri, sizeBytes };
+}
+
+export async function readFileTextCrossPlatform(uri: string): Promise<string> {
+  if (Platform.OS === 'web') {
+    const res = await fetch(uri);
+    return res.text();
+  }
+  // eslint-disable-next-line @typescript-eslint/no-require-imports
+  const { File } = require('expo-file-system') as typeof import('expo-file-system');
+  return new File(uri).text();
+}
+
+export async function readFileBytesCrossPlatform(uri: string): Promise<Uint8Array> {
+  if (Platform.OS === 'web') {
+    const res = await fetch(uri);
+    return new Uint8Array(await res.arrayBuffer());
+  }
+  // eslint-disable-next-line @typescript-eslint/no-require-imports
+  const { File } = require('expo-file-system') as typeof import('expo-file-system');
+  return new File(uri).bytes();
+}
+
+export function getDocumentFileUri(folderName: string, fileName: string): string {
+  if (Platform.OS === 'web') {
+    return `${folderName}/${fileName}`;
+  }
+  // eslint-disable-next-line @typescript-eslint/no-require-imports
+  const { Directory, File, Paths } = require('expo-file-system') as typeof import('expo-file-system');
+  const dir = new Directory(Paths.document, folderName);
+  if (!dir.exists) {
+    dir.create({ intermediates: true, idempotent: true });
+  }
+  return new File(dir, fileName).uri;
+}
