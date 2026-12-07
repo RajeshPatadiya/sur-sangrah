@@ -1,5 +1,5 @@
 import { getDatabase, type DatabaseAdapter } from './client';
-import { SCHEMA_V1_SQL } from './schema';
+import { EVENT_BOOKINGS_TABLE_SQL, SCHEMA_V1_SQL } from './schema';
 import { seedInitialData } from './seed';
 
 interface Migration {
@@ -37,6 +37,13 @@ const MIGRATIONS: Migration[] = [
           "ALTER TABLE app_settings ADD COLUMN remote_db_config_json TEXT NOT NULL DEFAULT '{}';"
         );
       }
+    },
+  },
+  {
+    version: 3,
+    name: 'add_event_bookings_table',
+    up: async (db) => {
+      await db.execAsync(EVENT_BOOKINGS_TABLE_SQL);
     },
   },
 ];

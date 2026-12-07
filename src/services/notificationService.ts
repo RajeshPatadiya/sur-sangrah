@@ -90,3 +90,54 @@ export async function applyReminderSchedules(): Promise<void> {
     // Notifications unavailable on web/simulator without permission
   }
 }
+
+export async function cancelEventReminder(notificationId: string | null | undefined): Promise<void> {
+  if (!notificationId || Platform.OS === 'web') return;
+  try {
+    await Notifications.cancelScheduledNotificationAsync(notificationId);
+  } catch {
+    // Ignore when notification already fired or runtime lacks notifications
+  }
+}
+
+export async function scheduleEventReminder(params: {
+  title: string;
+  eventDate: string; // YYYY-MM-DD
+  eventTime: string; // HH:mm
+  venue?: string;
+  reminderMinutesBefore: number;
+}): Promise<string | null> {
+  if (Platform.OS === 'web') return null;
+  try {
+    const [yr, mo, dy] = params.eventDate.split('-').map(Number);
+    const [hh, mm] = (params.eventTime || '19:00').split(':').map(Number);
+    if (!yr || !mo || !dy) return null;
+
+    const eventDateObj = new Date(yr, mo - 1, dy, Number.isFinite(hh) ? hh : 19, Number.isFinite(mm) ? mm : 0, 0);
+    const triggerMs = eventDateObj.getTime() - Math.max(5, params.reminderMinutesBefore) * 60_000;
+    if (triggerMs <= Date.now() + 5_000) {
+      return null;
+    }
+
+    const granted = await requestNotificationPermission();
+    if (!granted) return null;
+
+    const leadLabel =
+      params.reminderMinutesBefore >= 1440
+        ? `${Math.round(params.reminderMinutesBefore / 1440)}d`
+        : `${Math.round(params.reminderMinutesBefore / 60)}h`;
+
+    return await Notifications.scheduleNotificationAsync({
+      content: {
+        title: `Upcoming Program (${leadLabel} reminder): ${params.title}`,
+        body: `${params.eventDate} at ${params.eventTime}${params.venue ? ` • ${params.venue}` : ''}`,
+      },
+      trigger: {
+        type: Notifications.SchedulableTriggerInputTypes.DATE,
+        date: new Date(triggerMs),
+      },
+    });
+  } catch {
+    return null;
+  }
+}

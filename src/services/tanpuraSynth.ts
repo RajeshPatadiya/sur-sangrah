@@ -223,3 +223,100 @@ class TanpuraEngine {
 }
 
 export const tanpuraEngine = new TanpuraEngine();
+
+/**
+ * Synthesizes a warm dual-reed Harmonium reference note for a given chromatic pitch
+ * and octave so artists can listen and match their vocal/instrument Sur instantly.
+ */
+export function synthesizeHarmoniumNoteWavBytes(
+  noteIndex: number,
+  octave = 4,
+  durationSec = 1.6,
+  sampleRate = 22050
+): Uint8Array {
+  const numSamples = Math.floor(sampleRate * durationSec);
+  const baseHz = computeSaFrequencyHz(noteIndex, octave, 0);
+  const detuneRatio = Math.pow(2, 1.8 / 1200); // subtle Indian harmonium double-reed chorus
+  const reedFreqs = [baseHz, baseHz * detuneRatio];
+  const harmonics = [1.0, 0.72, 0.48, 0.34, 0.2, 0.11];
+  const floatBuf = new Float32Array(numSamples);
+
+  for (let i = 0; i < numSamples; i++) {
+    const t = i / sampleRate;
+    const attack = Math.min(1, t / 0.035);
+    const release = t > durationSec - 0.25 ? Math.max(0, (durationSec - t) / 0.25) : 1;
+    const sustain = 0.88 + 0.12 * Math.sin(2 * Math.PI * 3.5 * t);
+    const env = attack * release * sustain;
+
+    let sample = 0;
+    for (const freq of reedFreqs) {
+      for (let h = 0; h < harmonics.length; h++) {
+        sample += harmonics[h] * Math.sin(2 * Math.PI * freq * (h + 1) * t);
+      }
+    }
+    floatBuf[i] = sample * env * 0.18;
+  }
+
+  let maxAbs = 0.001;
+  for (let i = 0; i < numSamples; i++) {
+    const a = Math.abs(floatBuf[i]);
+    if (a > maxAbs) maxAbs = a;
+  }
+  const norm = 0.85 / maxAbs;
+  for (let i = 0; i < numSamples; i++) {
+    floatBuf[i] *= norm;
+  }
+
+  return encodePcm16Wav(floatBuf, sampleRate);
+}
+
+class HarmoniumReferenceEngine {
+  private player: AudioPlayer | null = null;
+  private stopTimer: ReturnType<typeof setTimeout> | null = null;
+
+  async playNote(noteIndex: number, octave = 4, onEnded?: () => void): Promise<void> {
+    if (this.stopTimer) {
+      clearTimeout(this.stopTimer);
+      this.stopTimer = null;
+    }
+
+    await setAudioModeAsync({
+      playsInSilentMode: true,
+      shouldPlayInBackground: false,
+      interruptionMode: 'mixWithOthers',
+    });
+
+    const normalized = ((noteIndex % 12) + 12) % 12;
+    const wavUri = getOrCreateWavUri('harmonium_ref', `harmonium_${normalized}_oct${octave}.wav`, () =>
+      synthesizeHarmoniumNoteWavBytes(normalized, octave)
+    );
+
+    if (this.player) {
+      this.player.replace({ uri: wavUri });
+    } else {
+      this.player = createAudioPlayer({ uri: wavUri }, { keepAudioSessionActive: false });
+    }
+    this.player.loop = false;
+    this.player.volume = 0.92;
+    this.player.play();
+
+    if (onEnded) {
+      this.stopTimer = setTimeout(() => {
+        this.stopTimer = null;
+        onEnded();
+      }, 1650);
+    }
+  }
+
+  stop(): void {
+    if (this.stopTimer) {
+      clearTimeout(this.stopTimer);
+      this.stopTimer = null;
+    }
+    if (this.player) {
+      this.player.pause();
+    }
+  }
+}
+
+export const harmoniumReferenceEngine = new HarmoniumReferenceEngine();

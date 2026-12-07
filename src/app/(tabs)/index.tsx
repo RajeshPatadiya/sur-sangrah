@@ -14,6 +14,7 @@ import { LinearGradient } from 'expo-linear-gradient';
 import { router } from 'expo-router';
 import { Card, SectionTitle } from '@/components/ui';
 import { bhajanRepo } from '@/db/repositories/bhajanRepo';
+import { describeDaysUntilEvent, eventRepo, type UpcomingHighlightSummary } from '@/db/repositories/eventRepo';
 import { musicRepo } from '@/db/repositories/musicRepo';
 import { pdfRepo } from '@/db/repositories/pdfRepo';
 import { performanceRepo } from '@/db/repositories/performanceRepo';
@@ -43,6 +44,7 @@ const SHORTCUT_CATALOG: Record<string, ShortcutMeta> = {
   santvani_library: { key: 'santvani_library', label: 'Santvani Library', gujLabel: 'સંતવાણી', icon: 'flame', color: '#EA580C', route: '/(tabs)/library?type=santvani' },
   pdf_books: { key: 'pdf_books', label: 'PDF Books', gujLabel: 'પુસ્તકો', icon: 'document-text', color: '#B45309', route: '/pdf' },
   performance_lists: { key: 'performance_lists', label: 'Performance Lists', gujLabel: 'કાર્યક્રમ', icon: 'mic', color: '#4338CA', route: '/(tabs)/performance' },
+  event_calendar: { key: 'event_calendar', label: 'Event Calendar', gujLabel: 'કાર્યક્રમ કેલેન્ડર', icon: 'calendar', color: '#DC2626', route: '/events' },
   music_library: { key: 'music_library', label: 'Music Library', gujLabel: 'સંગીત', icon: 'disc', color: '#0F766E', route: '/music' },
   raag_database: { key: 'raag_database', label: 'Raag Database', gujLabel: 'રાગ જ્ઞાન', icon: 'sparkles', color: '#7C3AED', route: '/raag' },
   riyaz_studio: { key: 'riyaz_studio', label: 'Riyaz Studio', gujLabel: 'રિયાઝ', icon: 'school', color: '#0284C7', route: '/riyaz/studio' },
@@ -70,10 +72,11 @@ export default function HomeDashboardScreen() {
   const [recentLists, setRecentLists] = useState<PerformanceList[]>([]);
   const [favoriteRaags, setFavoriteRaags] = useState<Raag[]>([]);
   const [recentRiyaz, setRecentRiyaz] = useState<RiyazSession[]>([]);
+  const [upcomingHighlight, setUpcomingHighlight] = useState<UpcomingHighlightSummary | null>(null);
   const [reorderingShortcuts, setReorderingShortcuts] = useState(false);
 
   const loadAll = useCallback(async () => {
-    const [pSnap, acc, sSum, bhajans, books, tracks, lists, raags, sessions] = await Promise.all([
+    const [pSnap, acc, sSum, bhajans, books, tracks, lists, raags, sessions, upHighlight] = await Promise.all([
       getCurrentPraharSnapshot(),
       syncRepo.getDriveAccount(),
       syncRepo.getDashboardSummary(),
@@ -83,6 +86,7 @@ export default function HomeDashboardScreen() {
       performanceRepo.listLists(),
       raagRepo.listRaags({ favoritesOnly: true }),
       riyazRepo.listSessions(4),
+      eventRepo.getUpcomingHighlight(30),
     ]);
     setPrahar(pSnap);
     setDriveAccount(acc);
@@ -93,6 +97,7 @@ export default function HomeDashboardScreen() {
     setRecentLists(lists.slice(0, 4));
     setFavoriteRaags(raags.slice(0, 5));
     setRecentRiyaz(sessions);
+    setUpcomingHighlight(upHighlight);
   }, []);
 
   useEffect(() => {
@@ -110,10 +115,14 @@ export default function HomeDashboardScreen() {
     setRefreshing(false);
   };
 
-  const shortcutKeys = safeJsonParse<string[]>(
+  const savedShortcutKeys = safeJsonParse<string[]>(
     settings?.shortcutOrderJson,
     Object.keys(SHORTCUT_CATALOG)
   );
+  const shortcutKeys = [
+    ...savedShortcutKeys,
+    ...Object.keys(SHORTCUT_CATALOG).filter((k) => !savedShortcutKeys.includes(k)),
+  ];
   const shortcuts = shortcutKeys
     .map((k) => SHORTCUT_CATALOG[k])
     .filter((item): item is ShortcutMeta => Boolean(item));
@@ -209,6 +218,40 @@ export default function HomeDashboardScreen() {
             {prahar ? `${prahar.formattedDate} • ${prahar.formattedTime}` : ''}
           </Text>
         </Pressable>
+
+        {/* Upcoming Program Early Highlight Banner */}
+        {upcomingHighlight?.nextEvent ? (() => {
+          const ev = upcomingHighlight.nextEvent;
+          const cd = describeDaysUntilEvent(ev.eventDate);
+          return (
+            <Pressable
+              onPress={() => router.push('/events' as never)}
+              style={[
+                styles.upcomingBanner,
+                {
+                  backgroundColor: cd.isUrgent ? '#7F1D1D' : colors.indigo,
+                  borderColor: cd.isUrgent ? '#F59E0B' : colors.border,
+                },
+              ]}
+            >
+              <View style={{ flex: 1 }}>
+                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                  <Ionicons name="calendar" size={14} color="#FCD34D" />
+                  <Text style={styles.upcomingTag}>
+                    UPCOMING PROGRAM • {cd.label}
+                  </Text>
+                </View>
+                <Text numberOfLines={1} style={[styles.upcomingTitle, { fontFamily: gujaratiFontBold }]}>
+                  {ev.title}
+                </Text>
+                <Text numberOfLines={1} style={styles.upcomingMeta}>
+                  {ev.eventDate} • {ev.eventTime}{ev.venue ? ` • ${ev.venue}` : ''}
+                </Text>
+              </View>
+              <Ionicons name="chevron-forward" size={20} color="#FCD34D" />
+            </Pressable>
+          );
+        })() : null}
 
         {/* Current Prahar & Raag Recommendation Card */}
         {prahar?.currentPrahar ? (
@@ -476,6 +519,19 @@ const styles = StyleSheet.create({
     marginBottom: 14,
   },
   syncStripLeft: { flexDirection: 'row', alignItems: 'center', gap: 6, flex: 1 },
+  upcomingBanner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    borderRadius: 14,
+    borderWidth: 1,
+    paddingHorizontal: 14,
+    paddingVertical: 11,
+    marginBottom: 12,
+  },
+  upcomingTag: { color: '#FCD34D', fontSize: 10, fontWeight: '900', letterSpacing: 0.6 },
+  upcomingTitle: { color: '#FFFFFF', fontSize: 15, fontWeight: '800', marginTop: 2 },
+  upcomingMeta: { color: '#FDE68A', fontSize: 12, marginTop: 1 },
   praharCard: { borderRadius: 18, padding: 16, marginBottom: 8 },
   praharHeader: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 6 },
   praharBadge: { flexDirection: 'row', alignItems: 'center', gap: 6 },

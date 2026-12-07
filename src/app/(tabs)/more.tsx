@@ -16,6 +16,7 @@ const MORE_ITEMS: {
   route: string;
 }[] = [
   { title: 'Master Music Library', subtitle: 'Central audio database, albums, playlists & offline cache', icon: 'disc', color: '#0F766E', route: '/music' },
+  { title: 'Programs & Event Calendar', subtitle: 'Book events, organizer details, advance fees & early reminders', icon: 'calendar', color: '#DC2626', route: '/events' },
   { title: 'PDF Books & Reader', subtitle: 'Bhajan & Santvani books, bookmarks, add pages to Performance Lists', icon: 'document-text', color: '#B45309', route: '/pdf' },
   { title: 'Raag & Prahar Database', subtitle: 'Classical Raag details, Thaat, Vadi/Samvadi & configurable timetable', icon: 'sparkles', color: '#7C3AED', route: '/raag' },
   { title: 'Master Poster Studio', subtitle: 'Create Santvani, Bhajan Sandhya & event posters with Gujarati fonts', icon: 'image', color: '#9333EA', route: '/poster' },

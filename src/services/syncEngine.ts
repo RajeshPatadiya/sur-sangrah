@@ -60,6 +60,7 @@ const ENTITY_TABLE_MAP: Partial<Record<RecordEntityType, string>> = {
   metronome_preset: 'metronome_presets',
   poster: 'posters',
   poster_template: 'poster_templates',
+  event_booking: 'event_bookings',
 };
 
 function isModuleEnabledForEntity(modules: Record<string, boolean>, entityType: RecordEntityType): boolean {

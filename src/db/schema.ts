@@ -1,3 +1,36 @@
+export const EVENT_BOOKINGS_TABLE_SQL = `
+CREATE TABLE IF NOT EXISTS event_bookings (
+  id TEXT PRIMARY KEY,
+  title TEXT NOT NULL,
+  category TEXT NOT NULL DEFAULT 'Santvani',
+  event_date TEXT NOT NULL,
+  event_time TEXT NOT NULL DEFAULT '20:00',
+  end_time TEXT NOT NULL DEFAULT '',
+  venue TEXT NOT NULL DEFAULT '',
+  address TEXT NOT NULL DEFAULT '',
+  organizer_name TEXT NOT NULL DEFAULT '',
+  organizer_phone TEXT NOT NULL DEFAULT '',
+  scale_sur TEXT NOT NULL DEFAULT '',
+  linked_performance_list_id TEXT REFERENCES performance_lists(id) ON DELETE SET NULL,
+  honorarium_amount TEXT NOT NULL DEFAULT '',
+  advance_amount TEXT NOT NULL DEFAULT '',
+  status TEXT NOT NULL DEFAULT 'booked',
+  reminder_enabled INTEGER NOT NULL DEFAULT 1,
+  reminder_minutes_before INTEGER NOT NULL DEFAULT 1440,
+  notification_id TEXT,
+  notes TEXT NOT NULL DEFAULT '',
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  deleted_at TEXT,
+  version INTEGER NOT NULL DEFAULT 1,
+  sync_status TEXT NOT NULL DEFAULT 'pending',
+  cloud_file_id TEXT,
+  cloud_revision TEXT,
+  checksum TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_event_bookings_date ON event_bookings(event_date, deleted_at);
+`;
+
 export const SCHEMA_V1_SQL = `
 CREATE TABLE IF NOT EXISTS schema_migrations (
   version INTEGER PRIMARY KEY,
@@ -687,4 +720,4 @@ CREATE TABLE IF NOT EXISTS search_history (
   filter_type TEXT NOT NULL DEFAULT 'all',
   searched_at TEXT NOT NULL
 );
-`;
+` + EVENT_BOOKINGS_TABLE_SQL;

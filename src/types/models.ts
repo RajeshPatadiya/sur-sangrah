@@ -25,6 +25,7 @@ export type RecordEntityType =
   | 'metronome_preset'
   | 'poster'
   | 'poster_template'
+  | 'event_booking'
   | 'settings';
 
 export interface BaseEntity {
@@ -619,6 +620,29 @@ export interface ActivityLog {
   metadataJson: string | null;
   timestamp: string;
   syncedToDrive: boolean;
+}
+
+export type EventBookingStatus = 'booked' | 'confirmed' | 'completed' | 'cancelled';
+
+export interface EventBooking extends BaseEntity {
+  title: string;
+  category: string;
+  eventDate: string; // YYYY-MM-DD
+  eventTime: string; // HH:mm
+  endTime: string;
+  venue: string;
+  address: string;
+  organizerName: string;
+  organizerPhone: string;
+  scaleSur: string;
+  linkedPerformanceListId: string | null;
+  honorariumAmount: string;
+  advanceAmount: string;
+  status: EventBookingStatus;
+  reminderEnabled: boolean;
+  reminderMinutesBefore: number;
+  notificationId: string | null;
+  notes: string;
 }
 
 export interface BackupRecord {

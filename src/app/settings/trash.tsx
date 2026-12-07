@@ -16,6 +16,7 @@ const FILTER_OPTIONS: [TrashEntityType | 'all', string][] = [
   ['music_track', 'Music'],
   ['performance_list', 'Setlists'],
   ['poster', 'Posters'],
+  ['event_booking', 'Events'],
   ['raag', 'Raags'],
   ['category', 'Categories'],
   ['riyaz_routine', 'Riyaz'],

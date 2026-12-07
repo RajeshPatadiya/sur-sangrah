@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { activateKeepAwakeAsync, deactivateKeepAwake } from 'expo-keep-awake';
@@ -8,7 +8,11 @@ import { AppHeader, Card, Chip, PrimaryButton, SectionTitle } from '@/components
 import { bhajanRepo } from '@/db/repositories/bhajanRepo';
 import { performanceRepo } from '@/db/repositories/performanceRepo';
 import { getCurrentPraharSnapshot, type PraharSnapshot } from '@/services/praharEngine';
-import { CHROMATIC_PITCHES } from '@/services/tanpuraSynth';
+import {
+  CHROMATIC_PITCHES,
+  computeSaFrequencyHz,
+  harmoniumReferenceEngine,
+} from '@/services/tanpuraSynth';
 import { useTheme } from '@/theme/ThemeProvider';
 import type { Bhajan, PerformanceList } from '@/types/models';
 
@@ -18,6 +22,8 @@ export default function ArtistToolkitScreen() {
   const [lists, setLists] = useState<PerformanceList[]>([]);
   const [favorites, setFavorites] = useState<Bhajan[]>([]);
   const [prahar, setPrahar] = useState<PraharSnapshot | null>(null);
+  const [harmoniumOctave, setHarmoniumOctave] = useState<number>(4);
+  const [activeSurIndex, setActiveSurIndex] = useState<number | null>(null);
 
   useEffect(() => {
     Promise.all([
@@ -40,6 +46,19 @@ export default function ArtistToolkitScreen() {
     }
   }, [keepAwake]);
 
+  useEffect(() => {
+    return () => {
+      harmoniumReferenceEngine.stop();
+    };
+  }, []);
+
+  const handlePlaySur = async (noteIndex: number) => {
+    setActiveSurIndex(noteIndex);
+    await harmoniumReferenceEngine.playNote(noteIndex, harmoniumOctave, () => {
+      setActiveSurIndex((prev) => (prev === noteIndex ? null : prev));
+    });
+  };
+
   return (
     <SafeAreaView style={{ flex: 1, backgroundColor: colors.background }} edges={['top']}>
       <AppHeader
@@ -60,6 +79,7 @@ export default function ArtistToolkitScreen() {
         <View style={styles.quickGrid}>
           <PrimaryButton title="Tanpura" icon="radio" onPress={() => router.push('/riyaz/tanpura')} style={{ flex: 1 }} />
           <PrimaryButton title="Metronome" icon="speedometer" variant="secondary" onPress={() => router.push('/riyaz/metronome')} style={{ flex: 1 }} />
+          <PrimaryButton title="Events" icon="calendar" variant="outline" onPress={() => router.push('/events' as never)} style={{ flex: 1 }} />
         </View>
 
         {prahar?.currentPrahar ? (
@@ -92,16 +112,66 @@ export default function ArtistToolkitScreen() {
           </Card>
         ))}
 
-        <SectionTitle title="Scale / Harmonium Sur Reference" />
+        <SectionTitle
+          title="Scale / Harmonium Sur Reference"
+          actionLabel={activeSurIndex !== null ? 'Stop Tone' : undefined}
+          onAction={
+            activeSurIndex !== null
+              ? () => {
+                  harmoniumReferenceEngine.stop();
+                  setActiveSurIndex(null);
+                }
+              : undefined
+          }
+        />
         <Card>
+          <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 10 }}>
+            <Text style={{ color: colors.textSecondary, fontSize: 12 }}>Tap any Sur key to hear Harmonium tone</Text>
+            <View style={{ flexDirection: 'row', gap: 6 }}>
+              {[3, 4, 5].map((oct) => (
+                <Chip
+                  key={oct}
+                  label={oct === 3 ? 'Low' : oct === 4 ? 'Mid' : 'High'}
+                  selected={harmoniumOctave === oct}
+                  onPress={() => setHarmoniumOctave(oct)}
+                />
+              ))}
+            </View>
+          </View>
           <View style={styles.scaleWrap}>
-            {CHROMATIC_PITCHES.map((p) => (
-              <View key={p.western} style={[styles.scaleBox, { backgroundColor: colors.surfaceMuted, borderColor: colors.border }]}>
-                <Text style={{ color: colors.text, fontWeight: '800', fontSize: 13 }}>{p.western}</Text>
-                <Text style={{ color: colors.primary, fontSize: 11, fontFamily: gujaratiFontBold }}>{p.gujaratiLabel}</Text>
-                <Text style={{ color: colors.textMuted, fontSize: 10 }}>{p.baseHzOctave3} Hz</Text>
-              </View>
-            ))}
+            {CHROMATIC_PITCHES.map((p) => {
+              const isPlaying = activeSurIndex === p.index;
+              const hz = computeSaFrequencyHz(p.index, harmoniumOctave, 0);
+              return (
+                <Pressable
+                  key={p.western}
+                  onPress={() => void handlePlaySur(p.index)}
+                  accessibilityLabel={`Play harmonium ${p.western} ${p.gujaratiLabel}`}
+                  style={[
+                    styles.scaleBox,
+                    {
+                      backgroundColor: isPlaying ? colors.primary : colors.surfaceMuted,
+                      borderColor: isPlaying ? colors.gold : colors.border,
+                    },
+                  ]}
+                >
+                  <View style={{ flexDirection: 'row', alignItems: 'center', gap: 3 }}>
+                    <Text style={{ color: isPlaying ? '#FFFFFF' : colors.text, fontWeight: '800', fontSize: 13 }}>
+                      {p.western}
+                    </Text>
+                    <Ionicons
+                      name={isPlaying ? 'volume-high' : 'volume-medium-outline'}
+                      size={12}
+                      color={isPlaying ? '#FDE68A' : colors.textMuted}
+                    />
+                  </View>
+                  <Text style={{ color: isPlaying ? '#FDE68A' : colors.primary, fontSize: 11, fontFamily: gujaratiFontBold }}>
+                    {p.gujaratiLabel}
+                  </Text>
+                  <Text style={{ color: isPlaying ? '#FFFBEB' : colors.textMuted, fontSize: 10 }}>{hz} Hz</Text>
+                </Pressable>
+              );
+            })}
           </View>
         </Card>
 
