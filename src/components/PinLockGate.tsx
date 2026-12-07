@@ -1,22 +1,22 @@
 import React, { useState } from 'react';
-import { StyleSheet, Text, TextInput, View } from 'react-native';
+import { Platform, StyleSheet, Text, TextInput, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import * as LocalAuthentication from 'expo-local-authentication';
-import * as SecureStore from 'expo-secure-store';
 import { useAppStore } from '@/stores/useAppStore';
 import { useTheme } from '@/theme/ThemeProvider';
 import { computeChecksum } from '@/utils/id';
+import { getSecureItem, setSecureItem } from '@/utils/secureStorage';
 import { PrimaryButton } from './ui';
 
 export const APP_PIN_SECURE_KEY = 'sur_sangrah_app_pin_hash';
 
 export async function setAppPin(pin: string): Promise<void> {
   const hash = await computeChecksum(`sur-sangrah-pin:${pin}`);
-  await SecureStore.setItemAsync(APP_PIN_SECURE_KEY, hash);
+  await setSecureItem(APP_PIN_SECURE_KEY, hash, 'local');
 }
 
 export async function verifyAppPin(pin: string): Promise<boolean> {
-  const stored = await SecureStore.getItemAsync(APP_PIN_SECURE_KEY);
+  const stored = await getSecureItem(APP_PIN_SECURE_KEY, 'local');
   if (!stored) return true;
   const candidate = await computeChecksum(`sur-sangrah-pin:${pin}`);
   return candidate === stored;
@@ -45,6 +45,10 @@ export function PinLockGate({ children }: { children: React.ReactNode }) {
   };
 
   const handleBiometric = async () => {
+    if (Platform.OS === 'web') {
+      setError('Biometric authentication is unavailable on web.');
+      return;
+    }
     try {
       const hasHardware = await LocalAuthentication.hasHardwareAsync();
       if (!hasHardware) {

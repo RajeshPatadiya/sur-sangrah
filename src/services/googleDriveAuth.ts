@@ -1,11 +1,11 @@
 import { Platform } from 'react-native';
 import * as AuthSession from 'expo-auth-session';
-import * as SecureStore from 'expo-secure-store';
 import * as WebBrowser from 'expo-web-browser';
 import { APP_CONFIG } from '@/config/appConfig';
 import { syncRepo } from '@/db/repositories/syncRepo';
 import type { DriveAccount } from '@/types/models';
 import { nowIso } from '@/utils/id';
+import { deleteSecureItem, getSecureItem, setSecureItem } from '@/utils/secureStorage';
 
 WebBrowser.maybeCompleteAuthSession();
 
@@ -37,7 +37,7 @@ export function isOAuthConfigured(): boolean {
 
 export async function getStoredTokens(): Promise<StoredOAuthTokens | null> {
   try {
-    const raw = await SecureStore.getItemAsync(SECURE_KEY_TOKENS);
+    const raw = await getSecureItem(SECURE_KEY_TOKENS, 'session');
     if (!raw) return null;
     return JSON.parse(raw) as StoredOAuthTokens;
   } catch {
@@ -46,15 +46,11 @@ export async function getStoredTokens(): Promise<StoredOAuthTokens | null> {
 }
 
 export async function saveStoredTokens(tokens: StoredOAuthTokens): Promise<void> {
-  await SecureStore.setItemAsync(SECURE_KEY_TOKENS, JSON.stringify(tokens));
+  await setSecureItem(SECURE_KEY_TOKENS, JSON.stringify(tokens), 'session');
 }
 
 export async function clearStoredTokens(): Promise<void> {
-  try {
-    await SecureStore.deleteItemAsync(SECURE_KEY_TOKENS);
-  } catch {
-    // Ignore when unavailable in test env
-  }
+  await deleteSecureItem(SECURE_KEY_TOKENS, 'session');
 }
 
 export async function getValidAccessToken(): Promise<string | null> {
