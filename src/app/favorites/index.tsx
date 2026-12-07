@@ -29,7 +29,7 @@ export default function FavoritesScreen() {
   }, [selectedGroupId]);
 
   useEffect(() => {
-    load();
+    void Promise.resolve().then(load);
   }, [load, dataRevision]);
 
   const handleCreateGroup = async () => {

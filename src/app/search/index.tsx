@@ -33,10 +33,7 @@ export default function GlobalSearchScreen() {
 
   useEffect(() => {
     const clean = query.trim();
-    if (!clean) {
-      setResults([]);
-      return;
-    }
+    if (!clean) return;
 
     const timer = setTimeout(async () => {
       const [bhajans, pdfs, perfs, tracks, raags] = await Promise.all([
@@ -130,13 +127,13 @@ export default function GlobalSearchScreen() {
         </View>
       ) : (
         <FlatList
-          data={results}
+          data={query.trim() ? results : []}
           keyExtractor={(item) => item.id}
           contentContainerStyle={{ paddingHorizontal: 14, paddingBottom: 40 }}
           ListEmptyComponent={
             query.trim() ? (
               <EmptyState icon="search-outline" title="No Matches" message="Try another Gujarati, Hindi, or English keyword." />
-            ) : null
+            ) : undefined
           }
           renderItem={({ item }) => (
             <Card onPress={() => router.push(item.route as never)}>

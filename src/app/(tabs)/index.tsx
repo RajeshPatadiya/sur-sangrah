@@ -96,7 +96,7 @@ export default function HomeDashboardScreen() {
   }, []);
 
   useEffect(() => {
-    loadAll();
+    void Promise.resolve().then(loadAll);
     const timer = setInterval(() => {
       getCurrentPraharSnapshot().then(setPrahar).catch(() => undefined);
     }, 30000);

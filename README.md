@@ -1,6 +1,6 @@
 # Sur Sangrah — Complete Musician, Bhajan, Santvani, Riyaz & Live Performance Ecosystem
 
-**Sur Sangrah** (name configurable in Settings or `EXPO_PUBLIC_APP_NAME`) is an offline-first, cross-platform mobile application built with **React Native (0.81)**, **TypeScript**, and **Expo SDK 54 (Development Build + Expo Router)** for Android and iOS phones and tablets.
+**Sur Sangrah** (name configurable in Settings or `EXPO_PUBLIC_APP_NAME`) is an offline-first, cross-platform mobile application built with **React Native (0.88)**, **TypeScript**, and **Expo SDK 58 (Expo Go + Development Build + Expo Router)** for Android, iOS, and Web.
 
 ---
 

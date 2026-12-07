@@ -21,7 +21,7 @@ export default function CategoriesManagerScreen() {
   }, [kind]);
 
   useEffect(() => {
-    load();
+    void Promise.resolve().then(load);
   }, [load]);
 
   const handleAdd = async () => {

@@ -45,8 +45,10 @@ export function AddToPerformanceModal({
 
   useEffect(() => {
     if (!visible || !source) return;
+    let active = true;
     Promise.all([performanceRepo.listLists(), categoryRepo.listCategories('bhajan')]).then(
       ([pl, cats]) => {
+        if (!active) return;
         setLists(pl);
         setCategories(cats);
         if (pl.length > 0) {
@@ -55,15 +57,17 @@ export function AddToPerformanceModal({
         } else {
           setMode('new');
         }
+        if (source.kind === 'pdf_page') {
+          setCustomTitle(`${source.pdfBook.title} — Page ${source.pageNumber}`);
+        } else {
+          setCustomTitle(source.bhajan.title);
+        }
+        setNotes('');
       }
     );
-
-    if (source.kind === 'pdf_page') {
-      setCustomTitle(`${source.pdfBook.title} — Page ${source.pageNumber}`);
-    } else {
-      setCustomTitle(source.bhajan.title);
-    }
-    setNotes('');
+    return () => {
+      active = false;
+    };
   }, [visible, source]);
 
   if (!source) return null;

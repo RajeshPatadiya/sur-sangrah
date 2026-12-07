@@ -48,7 +48,7 @@ export default function PdfBooksLibraryScreen() {
   }, [search, cat]);
 
   useEffect(() => {
-    load();
+    void Promise.resolve().then(load);
   }, [load, dataRevision]);
 
   const handleImportDevicePdf = async () => {

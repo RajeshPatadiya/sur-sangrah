@@ -348,7 +348,7 @@ export const googleDriveApi: DriveClient = {
       while (offset < totalBytes) {
         const remaining = totalBytes - offset;
         const length = Math.min(chunkSize, remaining);
-        const chunk = handle.readBytes(length);
+        const chunk = await handle.readBytes(length);
         const end = offset + chunk.byteLength - 1;
 
         const chunkRes = await fetch(uploadUrl, {

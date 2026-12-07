@@ -58,7 +58,7 @@ export default function PerformanceListDetailScreen() {
   }, [id]);
 
   useEffect(() => {
-    load();
+    void Promise.resolve().then(load);
   }, [load, dataRevision]);
 
   const openAddModal = async () => {

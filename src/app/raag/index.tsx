@@ -70,7 +70,7 @@ export default function RaagDatabaseScreen() {
   }, [search, thaatFilter, praharFilter, moodFilter, favOnly]);
 
   useEffect(() => {
-    load();
+    void Promise.resolve().then(load);
   }, [load, dataRevision]);
 
   const handleSaveNewRaag = async () => {

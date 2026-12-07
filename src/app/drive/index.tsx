@@ -83,7 +83,7 @@ export default function GoogleDriveSyncScreen() {
   }, []);
 
   useEffect(() => {
-    load();
+    void Promise.resolve().then(load);
     return syncEngine.subscribe((st) => {
       setSyncingState({ isSyncing: st.isSyncing, currentItem: st.currentItem });
       if (!st.isSyncing) {

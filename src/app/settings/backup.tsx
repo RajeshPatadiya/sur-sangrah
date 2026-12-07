@@ -44,7 +44,7 @@ export default function BackupAndExportScreen() {
   }, []);
 
   useEffect(() => {
-    load();
+    void Promise.resolve().then(load);
   }, [load]);
 
   const toggleModule = (key: ExportModuleKey) => {

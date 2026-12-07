@@ -44,7 +44,7 @@ export default function RaagDetailScreen() {
   }, [id]);
 
   useEffect(() => {
-    load();
+    void Promise.resolve().then(load);
   }, [load]);
 
   if (!raag) {

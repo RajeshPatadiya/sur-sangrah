@@ -37,7 +37,7 @@ export default function LibraryScreen() {
   }, [selectedCatId, favOnly, search, params.type]);
 
   useEffect(() => {
-    loadData();
+    void Promise.resolve().then(loadData);
   }, [loadData, dataRevision]);
 
   return (

@@ -55,7 +55,7 @@ export default function PerformanceListsScreen() {
   }, [showArchived, search, catFilter]);
 
   useEffect(() => {
-    load();
+    void Promise.resolve().then(load);
   }, [load, dataRevision]);
 
   const handleCreate = async () => {

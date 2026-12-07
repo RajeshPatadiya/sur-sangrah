@@ -44,12 +44,18 @@ export default function LiveStagePerformanceScreen() {
   const currentItem = items[index] ?? null;
 
   useEffect(() => {
-    if (!currentItem?.bhajanId) {
-      setLinkedBhajan(null);
-      return;
-    }
-    bhajanRepo.getById(currentItem.bhajanId).then(setLinkedBhajan);
+    if (!currentItem?.bhajanId) return;
+    let active = true;
+    bhajanRepo.getById(currentItem.bhajanId).then((b) => {
+      if (active) setLinkedBhajan(b);
+    });
+    return () => {
+      active = false;
+    };
   }, [currentItem?.bhajanId]);
+
+  const activeBhajan =
+    currentItem?.bhajanId && linkedBhajan?.id === currentItem.bhajanId ? linkedBhajan : null;
 
   if (!list) {
     return (
@@ -60,7 +66,7 @@ export default function LiveStagePerformanceScreen() {
   }
 
   const playCurrentAudio = async () => {
-    const trackId = currentItem?.musicTrackId || linkedBhajan?.musicTrackId;
+    const trackId = currentItem?.musicTrackId || activeBhajan?.musicTrackId;
     if (!trackId) return;
     const track = await musicRepo.getTrackById(trackId);
     if (track) await audioPlayerService.playTrack(track);
@@ -117,7 +123,7 @@ export default function LiveStagePerformanceScreen() {
           </View>
 
           <View style={styles.quickActionRow}>
-            {(currentItem.musicTrackId || linkedBhajan?.musicTrackId) ? (
+            {(currentItem.musicTrackId || activeBhajan?.musicTrackId) ? (
               <PrimaryButton title="Play Linked Music" icon="musical-notes" onPress={playCurrentAudio} style={{ flex: 1 }} />
             ) : null}
             {currentItem.pdfBookId ? (
@@ -139,7 +145,7 @@ export default function LiveStagePerformanceScreen() {
             </View>
           ) : null}
 
-          {linkedBhajan ? (
+          {activeBhajan ? (
             <View style={{ marginTop: 18 }}>
               <View style={styles.fontCtrl}>
                 <Pressable onPress={() => setFontSize((f) => Math.max(18, f - 2))} style={styles.fontBtn}>
@@ -155,7 +161,7 @@ export default function LiveStagePerformanceScreen() {
                   { fontSize, lineHeight: fontSize * 1.65, fontFamily: gujaratiFontRegular },
                 ]}
               >
-                {linkedBhajan.gujaratiLyrics || linkedBhajan.hindiLyrics || linkedBhajan.otherLyrics}
+                {activeBhajan.gujaratiLyrics || activeBhajan.hindiLyrics || activeBhajan.otherLyrics}
               </Text>
             </View>
           ) : null}

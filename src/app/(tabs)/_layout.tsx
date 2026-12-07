@@ -29,35 +29,35 @@ export default function TabsLayout() {
         name="index"
         options={{
           title: 'Home',
-          tabBarIcon: ({ color, size }) => <Ionicons name="home" size={size} color={color} />,
+          tabBarIcon: ({ color, size }) => <Ionicons name="home" size={size} color={color as string} />,
         }}
       />
       <Tabs.Screen
         name="library"
         options={{
           title: 'Library',
-          tabBarIcon: ({ color, size }) => <Ionicons name="book" size={size} color={color} />,
+          tabBarIcon: ({ color, size }) => <Ionicons name="book" size={size} color={color as string} />,
         }}
       />
       <Tabs.Screen
         name="performance"
         options={{
           title: 'Performance',
-          tabBarIcon: ({ color, size }) => <Ionicons name="mic" size={size} color={color} />,
+          tabBarIcon: ({ color, size }) => <Ionicons name="mic" size={size} color={color as string} />,
         }}
       />
       <Tabs.Screen
         name="riyaz"
         options={{
           title: 'Riyaz',
-          tabBarIcon: ({ color, size }) => <Ionicons name="radio" size={size} color={color} />,
+          tabBarIcon: ({ color, size }) => <Ionicons name="radio" size={size} color={color as string} />,
         }}
       />
       <Tabs.Screen
         name="more"
         options={{
           title: 'More',
-          tabBarIcon: ({ color, size }) => <Ionicons name="grid" size={size} color={color} />,
+          tabBarIcon: ({ color, size }) => <Ionicons name="grid" size={size} color={color as string} />,
         }}
       />
     </Tabs>

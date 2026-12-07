@@ -46,7 +46,7 @@ export default function BhajanReaderScreen() {
   const [scrollSpeed, setScrollSpeed] = useState(1); // 1, 2, 3
   const [perfModalVisible, setPerfModalVisible] = useState(false);
 
-  const scrollRef = useRef<ScrollView>(null);
+  const scrollRef = useRef<React.ComponentRef<typeof ScrollView>>(null);
   const scrollOffsetRef = useRef(0);
 
   const load = useCallback(async () => {
@@ -63,7 +63,7 @@ export default function BhajanReaderScreen() {
   }, [id]);
 
   useEffect(() => {
-    load();
+    void Promise.resolve().then(load);
   }, [load, dataRevision]);
 
   useEffect(() => {

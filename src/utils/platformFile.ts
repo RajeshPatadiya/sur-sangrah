@@ -52,7 +52,7 @@ export function getOrCreateWavUri(
   if (!wavFile.exists) {
     const bytes = synthesize();
     wavFile.create({ intermediates: true, overwrite: true });
-    wavFile.write(bytes);
+    wavFile.writeSync(bytes);
   }
   return wavFile.uri;
 }
@@ -87,8 +87,8 @@ export async function copyPickedFileToAppStorage(
     dir.create({ intermediates: true, idempotent: true });
   }
   const dest = new File(dir, targetFileName);
-  new File(sourceUri).copy(dest);
-  return { uri: dest.uri, size: knownSize ?? dest.size };
+  await new File(sourceUri).copy(dest);
+  return { uri: dest.uri, size: knownSize ?? dest.size ?? 0 };
 }
 
 export function deleteLocalFileIfExists(uri: string | null | undefined): void {
@@ -139,7 +139,7 @@ export async function saveDocumentFile(
   }
   const targetFile = new File(dir, fileName);
   targetFile.create({ intermediates: true, overwrite: true });
-  targetFile.write(content);
+  await targetFile.write(content);
   return { uri: targetFile.uri, sizeBytes };
 }
 

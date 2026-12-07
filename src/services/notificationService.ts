@@ -1,3 +1,4 @@
+import { Platform } from 'react-native';
 import * as Notifications from 'expo-notifications';
 import { settingsRepo } from '@/db/repositories/settingsRepo';
 import { safeJsonParse } from '@/utils/format';
@@ -20,15 +21,21 @@ export const DEFAULT_REMINDER_CONFIG: ReminderConfig = {
   backupReminder: { enabled: true, intervalDays: 7 },
 };
 
-Notifications.setNotificationHandler({
-  handleNotification: async () => ({
-    shouldShowAlert: true,
-    shouldShowBanner: true,
-    shouldShowList: true,
-    shouldPlaySound: true,
-    shouldSetBadge: false,
-  }),
-});
+if (Platform.OS !== 'web') {
+  try {
+    Notifications.setNotificationHandler({
+      handleNotification: async () => ({
+        shouldShowAlert: true,
+        shouldShowBanner: true,
+        shouldShowList: true,
+        shouldPlaySound: true,
+        shouldSetBadge: false,
+      }),
+    });
+  } catch {
+    // Ignore notification handler registration issues in limited runtimes
+  }
+}
 
 export async function requestNotificationPermission(): Promise<boolean> {
   try {

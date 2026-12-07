@@ -66,7 +66,7 @@ export default function PdfReaderScreen() {
   }, [id, page]);
 
   useEffect(() => {
-    loadBook();
+    void Promise.resolve().then(loadBook);
   }, [loadBook]);
 
   const jumpToPage = (targetPage: number) => {
@@ -190,8 +190,8 @@ export default function PdfReaderScreen() {
             }}
             onPageChanged={(pg, numPages) => {
               setCurrentPage(pg);
-              setTotalPages(numPages);
-              pdfRepo.updateReadingProgress(book.id, pg, numPages).catch(() => undefined);
+              if (numPages > 0) setTotalPages(numPages);
+              pdfRepo.updateReadingProgress(book.id, pg, numPages > 0 ? numPages : undefined).catch(() => undefined);
               activityRepo.log({
                 eventType: 'pdf_page',
                 recordId: book.id,

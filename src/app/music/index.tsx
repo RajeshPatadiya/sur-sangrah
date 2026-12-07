@@ -58,7 +58,7 @@ export default function MasterMusicLibraryScreen() {
   }, [search, category, favOnly]);
 
   useEffect(() => {
-    load();
+    void Promise.resolve().then(load);
   }, [load, dataRevision]);
 
   useEffect(() => {

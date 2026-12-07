@@ -18,7 +18,7 @@ import { LinearGradient } from 'expo-linear-gradient';
 import * as MediaLibrary from 'expo-media-library';
 import * as Sharing from 'expo-sharing';
 import { useLocalSearchParams } from 'expo-router';
-import { captureRef } from 'react-native-view-shot';
+import { capturePosterSnapshot } from '@/utils/posterCapture';
 import { PosterMotifSvg } from '@/components/poster/PosterMotifSvg';
 import { AppHeader, Card, Chip, PrimaryButton } from '@/components/ui';
 import { activityRepo } from '@/db/repositories/activityRepo';
@@ -83,7 +83,7 @@ export default function PosterEditorScreen() {
   const { templateId, posterId } = useLocalSearchParams<{ templateId?: string; posterId?: string }>();
   const { colors } = useTheme();
   const bumpRevision = useAppStore((s) => s.bumpRevision);
-  const canvasRef = useRef<View>(null);
+  const canvasRef = useRef<React.ComponentRef<typeof View>>(null);
 
   const [currentPosterId, setCurrentPosterId] = useState<string | undefined>(posterId);
   const [title, setTitle] = useState('Santvani Event Poster');
@@ -304,14 +304,40 @@ export default function PosterEditorScreen() {
     if (!canvasRef.current) return;
     try {
       const dims = POSTER_FORMATS[formatId];
-      const tempUri = await captureRef(canvasRef, {
+      const snapshot = await capturePosterSnapshot({
+        canvasRef,
         format,
-        quality: 0.95,
         width: dims.exportW,
         height: dims.exportH,
+        title,
+        gradient,
+        layers,
       });
 
-      const stored = await copyPickedFileToAppStorage('posters_exported', `poster_${Date.now()}.${format}`, tempUri);
+      if (snapshot.kind === 'printed') {
+        const saved = await posterRepo.savePoster({
+          id: currentPosterId,
+          title,
+          templateId: templateId ?? null,
+          category,
+          formatId,
+          backgroundColor: gradient[0],
+          gradientColorsJson: JSON.stringify(gradient),
+          layersJson: JSON.stringify(layers),
+          eventFieldsJson: JSON.stringify(eventFields),
+          exportedImagePath: snapshot.fileUri ?? null,
+          isDraft: false,
+        });
+        setCurrentPosterId(saved.id);
+        await activityRepo.log({ eventType: 'poster_create', recordId: saved.id, recordTitle: saved.title });
+        bumpRevision();
+        if (snapshot.fileUri && (await Sharing.isAvailableAsync())) {
+          await Sharing.shareAsync(snapshot.fileUri);
+        }
+        return;
+      }
+
+      const stored = await copyPickedFileToAppStorage('posters_exported', `poster_${Date.now()}.${format}`, snapshot.tempUri);
 
       const saved = await posterRepo.savePoster({
         id: currentPosterId,
@@ -332,7 +358,7 @@ export default function PosterEditorScreen() {
 
       const perm = await MediaLibrary.requestPermissionsAsync();
       if (perm.granted) {
-        await MediaLibrary.saveToLibraryAsync(stored.uri);
+        await MediaLibrary.Asset.create(stored.uri);
       }
 
       if (await Sharing.isAvailableAsync()) {

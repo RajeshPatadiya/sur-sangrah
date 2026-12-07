@@ -24,7 +24,7 @@ export default function AccessLogsAnalyticsScreen() {
   }, []);
 
   useEffect(() => {
-    load();
+    void Promise.resolve().then(load);
   }, [load]);
 
   const setRetention = async (days: number) => {
