@@ -51,16 +51,9 @@ jobs:
       - name: Prebuild iOS native project (CNG)
         run: npx expo prebuild --platform ios --clean
 
-      - name: Cache CocoaPods
-        uses: actions/cache@v4
-        with:
-          path: ios/Pods
-          key: pods-${{ runner.os }}-${{ hashFiles('ios/Podfile.lock') }}
-          restore-keys: pods-${{ runner.os }}-
-
       - name: Install CocoaPods
         working-directory: ios
-        run: pod install
+        run: pod install --repo-update
 
       - name: Detect workspace, scheme & bundle ID
         id: iosmeta
