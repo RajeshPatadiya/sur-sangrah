@@ -26,6 +26,7 @@ import { posterRepo } from '@/db/repositories/posterRepo';
 import { useAppStore } from '@/stores/useAppStore';
 import { useTheme } from '@/theme/ThemeProvider';
 import type { PosterEventFields, PosterFormatId, PosterLayer } from '@/types/models';
+import { confirmAction } from '@/utils/confirmDialog';
 import { safeJsonParse } from '@/utils/format';
 import { generateUUID } from '@/utils/id';
 
@@ -494,7 +495,14 @@ export default function PosterEditorScreen() {
             <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 }}>
               <Text style={{ color: colors.primary, fontWeight: '800' }}>Editing: {selectedLayer.name}</Text>
               <Pressable
-                onPress={() => {
+                onPress={async () => {
+                  const ok = await confirmAction({
+                    title: 'Remove Layer?',
+                    message: `Remove "${selectedLayer.name}" layer from this poster?`,
+                    confirmLabel: 'Remove',
+                    destructive: true,
+                  });
+                  if (!ok) return;
                   setLayers((prev) => prev.filter((l) => l.id !== selectedLayer.id));
                   setSelectedLayerId(null);
                 }}

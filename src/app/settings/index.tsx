@@ -180,6 +180,15 @@ export default function SettingsScreen() {
           ))}
         </Card>
 
+        {/* Security & Recovery */}
+        <SectionTitle title="Recovery & Master Trash Bin" />
+        <Card onPress={() => router.push('/settings/trash' as never)}>
+          <Text style={{ color: colors.text, fontWeight: '700' }}>Open Master Trash Bin</Text>
+          <Text style={{ color: colors.textSecondary, fontSize: 12, marginTop: 2 }}>
+            Restore deleted Bhajans, PDFs, music tracks, posters, and setlists, or erase permanently.
+          </Text>
+        </Card>
+
         {/* Security */}
         <SectionTitle title="App Lock & Security" />
         <Card>

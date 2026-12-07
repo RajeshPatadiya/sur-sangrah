@@ -181,6 +181,7 @@ export default function PdfReaderScreen() {
             uri={book.localPath!}
             page={currentPage}
             scale={scale}
+            darkFilter={darkFilter}
             onLoadComplete={(numPages) => {
               setTotalPages(numPages);
               pdfRepo.updateReadingProgress(book.id, currentPage, numPages).catch(() => undefined);

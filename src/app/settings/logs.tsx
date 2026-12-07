@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { Alert, FlatList, Text, View } from 'react-native';
+import { FlatList, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { AppHeader, Card, Chip, PrimaryButton, SectionTitle } from '@/components/ui';
 import { activityRepo, type ActivityAnalytics } from '@/db/repositories/activityRepo';
@@ -7,6 +7,7 @@ import { settingsRepo } from '@/db/repositories/settingsRepo';
 import { useAppStore } from '@/stores/useAppStore';
 import { useTheme } from '@/theme/ThemeProvider';
 import type { ActivityLog } from '@/types/models';
+import { confirmAction } from '@/utils/confirmDialog';
 import { formatDuration, formatRelativeDate } from '@/utils/format';
 
 export default function AccessLogsAnalyticsScreen() {
@@ -85,19 +86,17 @@ export default function AccessLogsAnalyticsScreen() {
               <PrimaryButton
                 title="Clear Activity History"
                 variant="danger"
-                onPress={() =>
-                  Alert.alert('Clear Logs', 'Delete all activity log entries?', [
-                    { text: 'Cancel', style: 'cancel' },
-                    {
-                      text: 'Clear',
-                      style: 'destructive',
-                      onPress: async () => {
-                        await activityRepo.clearAllLogs();
-                        load();
-                      },
-                    },
-                  ])
-                }
+                onPress={async () => {
+                  const ok = await confirmAction({
+                    title: 'Clear Activity History?',
+                    message: 'Delete all recorded activity log entries? This does not erase your library items.',
+                    confirmLabel: 'Clear History',
+                    destructive: true,
+                  });
+                  if (!ok) return;
+                  await activityRepo.clearAllLogs();
+                  load();
+                }}
               />
             </Card>
             <SectionTitle title="Recent Activity Log" />

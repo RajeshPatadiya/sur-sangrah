@@ -4,6 +4,7 @@ import * as WebBrowser from 'expo-web-browser';
 import { APP_CONFIG } from '@/config/appConfig';
 import { syncRepo } from '@/db/repositories/syncRepo';
 import type { DriveAccount } from '@/types/models';
+import { isRunningInExpoGo } from '@/utils/expoRuntime';
 import { nowIso } from '@/utils/id';
 import { deleteSecureItem, getSecureItem, setSecureItem } from '@/utils/secureStorage';
 
@@ -24,15 +25,83 @@ export const GOOGLE_DISCOVERY: AuthSession.DiscoveryDocument = {
   revocationEndpoint: 'https://oauth2.googleapis.com/revoke',
 };
 
+export function getReversedGoogleClientScheme(clientId: string): string | null {
+  const trimmed = clientId.trim();
+  const suffix = '.apps.googleusercontent.com';
+  if (!trimmed.endsWith(suffix)) return null;
+  const prefix = trimmed.slice(0, -suffix.length);
+  return prefix ? `com.googleusercontent.apps.${prefix}` : null;
+}
+
 export function getGoogleClientId(): string {
   if (Platform.OS === 'ios') return APP_CONFIG.oauth.iosClientId;
   if (Platform.OS === 'android') return APP_CONFIG.oauth.androidClientId;
   return APP_CONFIG.oauth.webClientId;
 }
 
+export function getGoogleOAuthRuntimeConfig(): {
+  clientId: string;
+  redirectUri: string;
+  canUseBrowserOAuth: boolean;
+  blockReason: string | null;
+} {
+  const explicitRedirect = (process.env.EXPO_PUBLIC_GOOGLE_REDIRECT_URI || '').trim();
+  const webId = APP_CONFIG.oauth.webClientId;
+
+  if (Platform.OS === 'web') {
+    const redirectUri = explicitRedirect || AuthSession.makeRedirectUri();
+    const configured = Boolean(webId && !webId.startsWith('your-'));
+    return {
+      clientId: webId,
+      redirectUri,
+      canUseBrowserOAuth: configured,
+      blockReason: configured
+        ? null
+        : 'Add EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID and whitelist this Web Redirect URI in Google Cloud Console.',
+    };
+  }
+
+  if (isRunningInExpoGo()) {
+    const webConfigured = Boolean(webId && !webId.startsWith('your-') && explicitRedirect.startsWith('https://'));
+    if (webConfigured) {
+      return {
+        clientId: webId,
+        redirectUri: explicitRedirect,
+        canUseBrowserOAuth: true,
+        blockReason: null,
+      };
+    }
+    return {
+      clientId: webId || getGoogleClientId(),
+      redirectUri: AuthSession.makeRedirectUri({ scheme: 'sursangrah' }),
+      canUseBrowserOAuth: false,
+      blockReason:
+        'Google blocks exp:// redirect URIs in Expo Go with Error 400 (invalid_request). Use Quick Connect with Access Token below, sign in from the Web app, or install the IPA/APK build.',
+    };
+  }
+
+  const nativeClientId = getGoogleClientId();
+  const reversedScheme = getReversedGoogleClientScheme(nativeClientId);
+  const redirectUri =
+    explicitRedirect ||
+    (reversedScheme
+      ? `${reversedScheme}:/oauth2redirect/google`
+      : AuthSession.makeRedirectUri({ scheme: 'sursangrah' }));
+
+  const configured = Boolean(nativeClientId && !nativeClientId.startsWith('your-'));
+  return {
+    clientId: nativeClientId,
+    redirectUri,
+    canUseBrowserOAuth: configured,
+    blockReason: configured
+      ? null
+      : 'Google OAuth Client ID is not configured in .env / build secrets.',
+  };
+}
+
 export function isOAuthConfigured(): boolean {
-  const id = getGoogleClientId();
-  return Boolean(id && !id.startsWith('your-'));
+  const { clientId } = getGoogleOAuthRuntimeConfig();
+  return Boolean(clientId && !clientId.startsWith('your-'));
 }
 
 export async function getStoredTokens(): Promise<StoredOAuthTokens | null> {
@@ -98,13 +167,78 @@ export async function getValidAccessToken(): Promise<string | null> {
   }
 }
 
+export async function connectWithAccessToken(accessToken: string): Promise<DriveAccount> {
+  const clean = accessToken.trim();
+  if (!clean) {
+    throw new Error('Paste a valid Google OAuth access token.');
+  }
+  const tokens: StoredOAuthTokens = {
+    accessToken: clean,
+    refreshToken: null,
+    expiresAtMs: Date.now() + 55 * 60 * 1000,
+    scope: APP_CONFIG.oauth.scopes.join(' '),
+  };
+  await saveStoredTokens(tokens);
+  return await fetchAndSaveGoogleProfile(clean);
+}
+
+async function fetchAndSaveGoogleProfile(accessToken: string): Promise<DriveAccount> {
+  // Fetch Google user profile & Drive quota
+  const [userRes, aboutRes] = await Promise.all([
+    fetch('https://www.googleapis.com/oauth2/v3/userinfo', {
+      headers: { Authorization: `Bearer ${accessToken}` },
+    }),
+    fetch('https://www.googleapis.com/drive/v3/about?fields=storageQuota,user', {
+      headers: { Authorization: `Bearer ${accessToken}` },
+    }),
+  ]);
+
+  if (!userRes.ok && !aboutRes.ok) {
+    await clearStoredTokens();
+    throw new Error('Google rejected this OAuth token. Ensure drive.file and userinfo scopes are enabled.');
+  }
+
+  const userJson = userRes.ok
+    ? ((await userRes.json()) as {
+        sub?: string;
+        email?: string;
+        name?: string;
+        picture?: string;
+      })
+    : {};
+  const aboutJson = aboutRes.ok
+    ? ((await aboutRes.json()) as {
+        storageQuota?: { limit?: string; usage?: string };
+        user?: { displayName?: string; emailAddress?: string; photoLink?: string };
+      })
+    : {};
+
+  const email = userJson.email || aboutJson.user?.emailAddress || '';
+  const displayName = userJson.name || aboutJson.user?.displayName || email || 'Google Drive User';
+  const account: DriveAccount = {
+    id: userJson.sub || email || 'google-drive-user',
+    email,
+    displayName,
+    photoUrl: userJson.picture ?? aboutJson.user?.photoLink ?? null,
+    connectedAt: nowIso(),
+    rootFolderId: null,
+    quotaLimitBytes: aboutJson.storageQuota?.limit ? Number(aboutJson.storageQuota.limit) : null,
+    quotaUsedBytes: aboutJson.storageQuota?.usage ? Number(aboutJson.storageQuota.usage) : null,
+    lastSyncedAt: null,
+  };
+
+  await syncRepo.upsertDriveAccount(account);
+  return account;
+}
+
 export async function completeGoogleSignIn(params: {
   code: string;
   codeVerifier: string;
   redirectUri: string;
+  clientId?: string;
 }): Promise<DriveAccount> {
-  const clientId = getGoogleClientId();
-  if (!clientId || !isOAuthConfigured()) {
+  const clientId = params.clientId || getGoogleOAuthRuntimeConfig().clientId;
+  if (!clientId || clientId.startsWith('your-')) {
     throw new Error(
       'Google OAuth Client ID is not configured. Copy .env.example to .env and add your Google Cloud Console OAuth Client IDs.'
     );
@@ -128,46 +262,7 @@ export async function completeGoogleSignIn(params: {
   };
   await saveStoredTokens(tokens);
 
-  // Fetch Google user profile & Drive quota
-  const [userRes, aboutRes] = await Promise.all([
-    fetch('https://www.googleapis.com/oauth2/v3/userinfo', {
-      headers: { Authorization: `Bearer ${tokens.accessToken}` },
-    }),
-    fetch('https://www.googleapis.com/drive/v3/about?fields=storageQuota,user', {
-      headers: { Authorization: `Bearer ${tokens.accessToken}` },
-    }),
-  ]);
-
-  if (!userRes.ok) {
-    throw new Error('Failed to fetch Google user profile.');
-  }
-
-  const userJson = (await userRes.json()) as {
-    sub?: string;
-    email?: string;
-    name?: string;
-    picture?: string;
-  };
-  const aboutJson = aboutRes.ok
-    ? ((await aboutRes.json()) as {
-        storageQuota?: { limit?: string; usage?: string };
-      })
-    : {};
-
-  const account: DriveAccount = {
-    id: userJson.sub || userJson.email || 'google-drive-user',
-    email: userJson.email || '',
-    displayName: userJson.name || userJson.email || 'Google Drive User',
-    photoUrl: userJson.picture ?? null,
-    connectedAt: nowIso(),
-    rootFolderId: null,
-    quotaLimitBytes: aboutJson.storageQuota?.limit ? Number(aboutJson.storageQuota.limit) : null,
-    quotaUsedBytes: aboutJson.storageQuota?.usage ? Number(aboutJson.storageQuota.usage) : null,
-    lastSyncedAt: null,
-  };
-
-  await syncRepo.upsertDriveAccount(account);
-  return account;
+  return await fetchAndSaveGoogleProfile(tokens.accessToken);
 }
 
 export async function disconnectGoogleDrive(): Promise<void> {

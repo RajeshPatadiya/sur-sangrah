@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { Alert, FlatList, Pressable, StyleSheet, Text, View } from 'react-native';
+import { FlatList, Pressable, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { LinearGradient } from 'expo-linear-gradient';
@@ -9,6 +9,7 @@ import { posterRepo } from '@/db/repositories/posterRepo';
 import { useAppStore } from '@/stores/useAppStore';
 import { useTheme } from '@/theme/ThemeProvider';
 import type { Poster, PosterTemplate } from '@/types/models';
+import { confirmMoveToTrash } from '@/utils/confirmDialog';
 import { safeJsonParse } from '@/utils/format';
 
 export default function PosterStudioGalleryScreen() {
@@ -104,19 +105,12 @@ export default function PosterStudioGalleryScreen() {
                   <Ionicons name="copy-outline" size={18} color={colors.textMuted} />
                 </Pressable>
                 <Pressable
-                  onPress={() =>
-                    Alert.alert('Delete Poster', `Delete "${item.title}"?`, [
-                      { text: 'Cancel', style: 'cancel' },
-                      {
-                        text: 'Delete',
-                        style: 'destructive',
-                        onPress: async () => {
-                          await posterRepo.deletePoster(item.id);
-                          bumpRevision();
-                        },
-                      },
-                    ])
-                  }
+                  onPress={async () => {
+                    const ok = await confirmMoveToTrash(item.title);
+                    if (!ok) return;
+                    await posterRepo.deletePoster(item.id);
+                    bumpRevision();
+                  }}
                   style={{ padding: 6 }}
                 >
                   <Ionicons name="trash-outline" size={18} color={colors.danger} />

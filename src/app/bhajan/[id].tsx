@@ -1,6 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
-  Alert,
   Pressable,
   ScrollView,
   Share,
@@ -25,6 +24,7 @@ import { SEED_IDS } from '@/db/seed';
 import { useAppStore } from '@/stores/useAppStore';
 import { useTheme } from '@/theme/ThemeProvider';
 import type { Bhajan } from '@/types/models';
+import { confirmMoveToTrash } from '@/utils/confirmDialog';
 import { safeJsonParse } from '@/utils/format';
 
 type ReaderTheme = 'app' | 'light' | 'dark' | 'parchment';
@@ -168,19 +168,12 @@ export default function BhajanReaderScreen() {
     }
   };
 
-  const handleDelete = () => {
-    Alert.alert('Delete Composition', `Move "${bhajan.title}" to trash?`, [
-      { text: 'Cancel', style: 'cancel' },
-      {
-        text: 'Delete',
-        style: 'destructive',
-        onPress: async () => {
-          await bhajanRepo.softDelete(bhajan.id);
-          bumpRevision();
-          router.back();
-        },
-      },
-    ]);
+  const handleDelete = async () => {
+    const ok = await confirmMoveToTrash(bhajan.title);
+    if (!ok) return;
+    await bhajanRepo.softDelete(bhajan.id);
+    bumpRevision();
+    router.back();
   };
 
   return (

@@ -8,6 +8,7 @@ import { favoriteRepo } from '@/db/repositories/favoriteRepo';
 import { useAppStore } from '@/stores/useAppStore';
 import { useTheme } from '@/theme/ThemeProvider';
 import type { Favorite, FavoriteGroup } from '@/types/models';
+import { confirmMoveToTrash } from '@/utils/confirmDialog';
 import { safeJsonParse } from '@/utils/format';
 
 export default function FavoritesScreen() {
@@ -129,6 +130,8 @@ export default function FavoritesScreen() {
               </View>
               <Pressable
                 onPress={async () => {
+                  const ok = await confirmMoveToTrash(item.titleSnapshot);
+                  if (!ok) return;
                   await favoriteRepo.removeFavorite(item.id);
                   load();
                 }}

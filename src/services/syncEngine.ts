@@ -431,7 +431,9 @@ class SyncEngine {
     }
 
     if (op.operationType === 'DELETE') {
-      // Upload tombstone JSON rather than silently erasing, and trash binary if applicable
+      // Upload tombstone JSON rather than erasing Drive binaries; permanent deletion happens only from Master Trash Bin
+      const isMediaEntity =
+        op.entityType === 'pdf_book' || op.entityType === 'music_track' || op.entityType === 'poster';
       await this.driveClient.uploadJsonRecord({
         folderId,
         fileName: `${op.entityType}_${op.entityId}.tombstone.json`,
@@ -441,7 +443,7 @@ class SyncEngine {
           entityType: op.entityType,
           entityId: op.entityId,
         },
-        existingFileId: existingCloudFileId,
+        existingFileId: isMediaEntity ? null : existingCloudFileId,
         appProperties: { entityType: op.entityType, entityId: op.entityId, tombstone: 'true' },
       });
       if (tableName) {

@@ -19,6 +19,7 @@ import {
   getDocumentFileUri,
 } from '@/utils/platformFile';
 import { AppHeader, Card, Chip, EmptyState, PrimaryButton, SearchInput } from '@/components/ui';
+import { confirmMoveToTrash } from '@/utils/confirmDialog';
 import { favoriteRepo } from '@/db/repositories/favoriteRepo';
 import { musicRepo } from '@/db/repositories/musicRepo';
 import { SEED_IDS } from '@/db/seed';
@@ -148,6 +149,8 @@ export default function MasterMusicLibraryScreen() {
         text: 'Delete Track',
         style: 'destructive',
         onPress: async () => {
+          const ok = await confirmMoveToTrash(track.title);
+          if (!ok) return;
           await musicRepo.softDeleteTrack(track.id);
           bumpRevision();
         },

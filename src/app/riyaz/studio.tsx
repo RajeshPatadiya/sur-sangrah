@@ -14,11 +14,13 @@ import { copyPickedFileToAppStorage } from '@/utils/platformFile';
 import { AppHeader, Card, Chip, PrimaryButton, SectionTitle } from '@/components/ui';
 import { activityRepo } from '@/db/repositories/activityRepo';
 import { riyazRepo, type RiyazStats } from '@/db/repositories/riyazRepo';
+import { trashRepo } from '@/db/repositories/trashRepo';
 import { audioPlayerService } from '@/services/audioPlayerService';
 import { tanpuraEngine } from '@/services/tanpuraSynth';
 import { useAppStore } from '@/stores/useAppStore';
 import { useTheme } from '@/theme/ThemeProvider';
 import type { PracticeRecording, RiyazRoutine, RiyazSession } from '@/types/models';
+import { confirmMoveToTrash } from '@/utils/confirmDialog';
 import { formatDuration } from '@/utils/format';
 
 export default function RiyazStudioScreen() {
@@ -224,13 +226,27 @@ export default function RiyazStudioScreen() {
             }}
           >
             <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
-              <View>
+              <View style={{ flex: 1 }}>
                 <Text style={{ color: colors.text, fontWeight: '700' }}>{r.title}</Text>
                 <Text style={{ color: colors.textSecondary, fontSize: 12 }}>
                   {r.focusType.toUpperCase()} • {r.targetMinutes} min • Sa {r.tanpuraPitch}
                 </Text>
               </View>
-              <Text style={{ color: colors.primary, fontWeight: '700', fontSize: 12 }}>Load</Text>
+              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
+                <Text style={{ color: colors.primary, fontWeight: '700', fontSize: 12 }}>Load</Text>
+                <Pressable
+                  onPress={async () => {
+                    const ok = await confirmMoveToTrash(r.title);
+                    if (!ok) return;
+                    await trashRepo.moveToTrash('riyaz_routine', r.id);
+                    bumpRevision();
+                    load();
+                  }}
+                  style={{ padding: 4 }}
+                >
+                  <Ionicons name="trash-outline" size={18} color={colors.danger} />
+                </Pressable>
+              </View>
             </View>
           </Card>
         ))}
@@ -308,6 +324,18 @@ export default function RiyazStudioScreen() {
                       {formatDuration(rec.durationSeconds)} • Tap to play
                     </Text>
                   </View>
+                  <Pressable
+                    onPress={async () => {
+                      const ok = await confirmMoveToTrash(rec.title);
+                      if (!ok) return;
+                      await trashRepo.moveToTrash('practice_recording', rec.id);
+                      bumpRevision();
+                      load();
+                    }}
+                    style={{ padding: 4 }}
+                  >
+                    <Ionicons name="trash-outline" size={18} color={colors.danger} />
+                  </Pressable>
                 </View>
               </Card>
             ))}

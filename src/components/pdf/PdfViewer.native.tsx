@@ -1,133 +1,176 @@
-import React, { forwardRef, useImperativeHandle, useMemo, useRef } from 'react';
-import { Alert, StyleSheet, Text, View } from 'react-native';
-import { Ionicons } from '@expo/vector-icons';
-import * as Sharing from 'expo-sharing';
-import * as WebBrowser from 'expo-web-browser';
-import { PrimaryButton } from '@/components/ui';
-import { useTheme } from '@/theme/ThemeProvider';
-import { hasNativeViewManager, isRunningInExpoGo } from '@/utils/expoRuntime';
+import type { ComponentProps, Ref } from 'react';
+import React, { forwardRef, useCallback, useEffect, useImperativeHandle, useRef, useState } from 'react';
+import { StyleSheet, View } from 'react-native';
+import { File } from 'expo-file-system';
+import { WebView, type WebViewMessageEvent } from 'react-native-webview';
+import { LoadingView } from '@/components/ui';
+import { getPdfBookViewerHtml } from './pdfBookHtml';
 import type { PdfViewerProps, PdfViewerRef } from './PdfViewer.types';
 
 export type { PdfViewerProps, PdfViewerRef };
 
-type NativePdfModule = {
-  default: React.ComponentType<any>;
-};
-
-let cachedNativePdf: React.ComponentType<any> | null | undefined;
-
-function resolveNativePdfComponent(): React.ComponentType<any> | null {
-  if (cachedNativePdf !== undefined) return cachedNativePdf;
-  if (isRunningInExpoGo() || !hasNativeViewManager('RNPDFPdfView')) {
-    cachedNativePdf = null;
-    return null;
-  }
-  try {
-    // Lazy require avoids loading react-native-pdf / blob-util internals inside Expo Go
-    // eslint-disable-next-line @typescript-eslint/no-require-imports
-    const mod = require('react-native-pdf') as NativePdfModule;
-    cachedNativePdf = mod?.default ?? null;
-  } catch {
-    cachedNativePdf = null;
-  }
-  return cachedNativePdf;
+interface WebViewHandle {
+  injectJavaScript(script: string): void;
 }
 
-export const PdfViewer = forwardRef<PdfViewerRef, PdfViewerProps>(function NativePdfViewer(
-  { uri, page, scale, style, onLoadComplete, onPageChanged, onError },
+const NativeWebView = WebView as unknown as React.ComponentType<
+  Omit<ComponentProps<typeof View>, 'ref'> & {
+    ref?: Ref<WebViewHandle>;
+    originWhitelist?: string[];
+    source: { html: string; baseUrl?: string };
+    javaScriptEnabled?: boolean;
+    domStorageEnabled?: boolean;
+    allowFileAccess?: boolean;
+    scalesPageToFit?: boolean;
+    bounces?: boolean;
+    onMessage?: (event: WebViewMessageEvent) => void;
+  }
+>;
+
+const BASE64_CHUNK_LEN = 256 * 1024;
+
+export const PdfViewer = forwardRef<PdfViewerRef, PdfViewerProps>(function NativeBookPdfViewer(
+  { uri, page, scale, darkFilter = false, style, onLoadComplete, onPageChanged, onError },
   ref
 ) {
-  const { colors } = useTheme();
-  const innerRef = useRef<{ setPage: (pageNumber: number) => void } | null>(null);
-  const NativePdf = useMemo(() => resolveNativePdfComponent(), []);
+  const webViewRef = useRef<WebViewHandle>(null);
+  const [html, setHtml] = useState<string | null>(null);
+  const [viewerReady, setViewerReady] = useState(false);
+
+  const initialPageRef = useRef(page);
+  const initialScaleRef = useRef(scale);
+  const initialDarkRef = useRef(darkFilter);
+  const onLoadCompleteRef = useRef(onLoadComplete);
+  const onPageChangedRef = useRef(onPageChanged);
+  const onErrorRef = useRef(onError);
+
+  useEffect(() => {
+    onLoadCompleteRef.current = onLoadComplete;
+    onPageChangedRef.current = onPageChanged;
+    onErrorRef.current = onError;
+  }, [onLoadComplete, onPageChanged, onError]);
+
+  useEffect(() => {
+    let active = true;
+    getPdfBookViewerHtml(initialPageRef.current, initialScaleRef.current, initialDarkRef.current)
+      .then((markup) => {
+        if (active) setHtml(markup);
+      })
+      .catch((err) => {
+        onErrorRef.current?.(
+          err instanceof Error ? err : new Error('Failed to initialize inbuilt PDF reader.')
+        );
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
 
   useImperativeHandle(ref, () => ({
     setPage: (pageNumber: number) => {
-      innerRef.current?.setPage(pageNumber);
+      if (!viewerReady) return;
+      webViewRef.current?.injectJavaScript(`window.__setPage(${Number(pageNumber) || 1}); true;`);
     },
   }));
 
-  const handleOpenExternal = async () => {
+  const pushPdfIntoWebView = useCallback(async () => {
     try {
       if (uri.startsWith('http://') || uri.startsWith('https://')) {
-        await WebBrowser.openBrowserAsync(uri);
+        webViewRef.current?.injectJavaScript(
+          `window.__loadPdfUrl(${JSON.stringify(uri)}, ${Number(initialPageRef.current) || 1}); true;`
+        );
         return;
       }
-      if (await Sharing.isAvailableAsync()) {
-        await Sharing.shareAsync(uri, {
-          UTI: 'com.adobe.pdf',
-          mimeType: 'application/pdf',
-          dialogTitle: 'Open PDF Document',
-        });
-      } else {
-        Alert.alert('Unavailable', 'External PDF viewer is not available on this device.');
+
+      const b64 = uri.startsWith('data:')
+        ? uri.split(',')[1] || ''
+        : await new File(uri).base64();
+
+      webViewRef.current?.injectJavaScript('window.__startPdfChunks(); true;');
+      for (let i = 0; i < b64.length; i += BASE64_CHUNK_LEN) {
+        const chunk = b64.slice(i, i + BASE64_CHUNK_LEN);
+        webViewRef.current?.injectJavaScript(
+          `window.__pushPdfChunk(${JSON.stringify(chunk)}); true;`
+        );
       }
+      webViewRef.current?.injectJavaScript(
+        `window.__finishPdfLoad(${Number(initialPageRef.current) || 1}); true;`
+      );
     } catch (err) {
-      const error = err instanceof Error ? err : new Error('Unable to open PDF externally.');
-      onError?.(error);
+      onErrorRef.current?.(err instanceof Error ? err : new Error('Unable to read local PDF file.'));
+    }
+  }, [uri]);
+
+  useEffect(() => {
+    if (viewerReady) {
+      void pushPdfIntoWebView();
+    }
+  }, [viewerReady, pushPdfIntoWebView]);
+
+  useEffect(() => {
+    if (!viewerReady) return;
+    webViewRef.current?.injectJavaScript(`window.__setPage(${Number(page) || 1}); true;`);
+  }, [page, viewerReady]);
+
+  useEffect(() => {
+    if (!viewerReady) return;
+    webViewRef.current?.injectJavaScript(`window.__setScale(${Number(scale) || 1}); true;`);
+  }, [scale, viewerReady]);
+
+  useEffect(() => {
+    if (!viewerReady) return;
+    webViewRef.current?.injectJavaScript(`window.__setDarkFilter(${Boolean(darkFilter)}); true;`);
+  }, [darkFilter, viewerReady]);
+
+  const handleMessage = (ev: WebViewMessageEvent) => {
+    try {
+      const msg = JSON.parse(ev.nativeEvent.data) as {
+        type: string;
+        page?: number;
+        numPages?: number;
+        message?: string;
+      };
+      if (msg.type === 'ready') {
+        setViewerReady(true);
+      } else if (msg.type === 'loaded' && typeof msg.numPages === 'number') {
+        onLoadCompleteRef.current?.(msg.numPages);
+      } else if (msg.type === 'pageChanged' && typeof msg.page === 'number') {
+        onPageChangedRef.current?.(msg.page, msg.numPages ?? 0);
+      } else if (msg.type === 'error') {
+        onErrorRef.current?.(new Error(msg.message || 'Unable to display PDF page.'));
+      }
+    } catch {
+      // Ignore unrelated WebView console messages
     }
   };
 
-  if (!NativePdf) {
+  if (!html) {
     return (
-      <View style={[styles.fallback, { backgroundColor: colors.background }, style]}>
-        <View style={[styles.iconBadge, { backgroundColor: colors.surfaceMuted }]}>
-          <Ionicons name="document-text" size={44} color={colors.primary} />
-        </View>
-        <Text style={[styles.title, { color: colors.text }]}>
-          Expo Go PDF Reader (Page {page})
-        </Text>
-        <Text style={[styles.subtitle, { color: colors.textSecondary }]}>
-          Embedded native PDF rendering uses react-native-pdf in Development/Release builds. In Expo Go, open this book in iOS QuickLook / system viewer while still bookmarking pages or adding exact pages to Performance Lists below.
-        </Text>
-        <View style={styles.actions}>
-          <PrimaryButton
-            title="Open in System PDF Viewer"
-            icon="open-outline"
-            onPress={handleOpenExternal}
-          />
-          <View style={styles.stepperRow}>
-            <PrimaryButton
-              title="Prev Page"
-              icon="chevron-back"
-              variant="outline"
-              onPress={() => onPageChanged?.(Math.max(1, page - 1), 0)}
-            />
-            <PrimaryButton
-              title="Next Page"
-              icon="chevron-forward"
-              variant="outline"
-              onPress={() => onPageChanged?.(page + 1, 0)}
-            />
-          </View>
-        </View>
+      <View style={[styles.container, style]}>
+        <LoadingView label="Opening inbuilt PDF book reader..." />
       </View>
     );
   }
 
   return (
-    <NativePdf
-      ref={innerRef}
-      source={{ uri, cache: true }}
-      page={page}
-      scale={scale}
-      minScale={0.75}
-      maxScale={3.5}
-      enableAntialiasing
-      enableDoubleTapZoom
-      onLoadComplete={(numPages: number) => onLoadComplete?.(numPages)}
-      onPageChanged={(pg: number, numPages: number) => onPageChanged?.(pg, numPages)}
-      onError={(err: unknown) => onError?.(err instanceof Error ? err : new Error(String(err)))}
-      style={style}
-    />
+    <View style={[styles.container, style]}>
+      <NativeWebView
+        ref={webViewRef}
+        originWhitelist={['*']}
+        source={{ html, baseUrl: 'https://localhost/' }}
+        javaScriptEnabled
+        domStorageEnabled
+        allowFileAccess
+        scalesPageToFit={false}
+        bounces={false}
+        onMessage={handleMessage}
+        style={styles.webview}
+      />
+    </View>
   );
 });
 
 const styles = StyleSheet.create({
-  fallback: { flex: 1, alignItems: 'center', justifyContent: 'center', padding: 24 },
-  iconBadge: { width: 84, height: 84, borderRadius: 42, alignItems: 'center', justifyContent: 'center' },
-  title: { fontWeight: '700', fontSize: 17, marginTop: 14, textAlign: 'center' },
-  subtitle: { textAlign: 'center', marginTop: 8, fontSize: 13, lineHeight: 19, maxWidth: 340 },
-  actions: { width: '100%', maxWidth: 320, marginTop: 18, gap: 10 },
-  stepperRow: { flexDirection: 'row', gap: 10, justifyContent: 'center' },
+  container: { flex: 1, width: '100%', backgroundColor: '#1B1726' },
+  webview: { flex: 1, backgroundColor: '#1B1726' },
 });

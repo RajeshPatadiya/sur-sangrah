@@ -9,11 +9,13 @@ import { bhajanRepo } from '@/db/repositories/bhajanRepo';
 import { favoriteRepo } from '@/db/repositories/favoriteRepo';
 import { musicRepo } from '@/db/repositories/musicRepo';
 import { raagRepo } from '@/db/repositories/raagRepo';
+import { trashRepo } from '@/db/repositories/trashRepo';
 import { SEED_IDS } from '@/db/seed';
 import { audioPlayerService } from '@/services/audioPlayerService';
 import { useAppStore } from '@/stores/useAppStore';
 import { useTheme } from '@/theme/ThemeProvider';
 import type { Bhajan, MusicTrack, Raag } from '@/types/models';
+import { confirmMoveToTrash } from '@/utils/confirmDialog';
 
 export default function RaagDetailScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
@@ -92,13 +94,28 @@ export default function RaagDetailScreen() {
         subtitle={`${raag.thaat} Thaat • ${raag.praharName}`}
         showBack
         rightAction={
-          <Pressable onPress={toggleFav} style={{ padding: 6 }}>
-            <Ionicons
-              name={raag.isFavorite ? 'heart' : 'heart-outline'}
-              size={22}
-              color={raag.isFavorite ? '#E11D48' : colors.text}
-            />
-          </Pressable>
+          <View style={{ flexDirection: 'row', gap: 6 }}>
+            <Pressable onPress={toggleFav} style={{ padding: 6 }}>
+              <Ionicons
+                name={raag.isFavorite ? 'heart' : 'heart-outline'}
+                size={22}
+                color={raag.isFavorite ? '#E11D48' : colors.text}
+              />
+            </Pressable>
+            <Pressable
+              onPress={async () => {
+                const ok = await confirmMoveToTrash(raag.name);
+                if (!ok) return;
+                await trashRepo.moveToTrash('raag', raag.id);
+                bumpRevision();
+                router.back();
+              }}
+              style={{ padding: 6 }}
+              accessibilityLabel="Move Raag to Trash"
+            >
+              <Ionicons name="trash-outline" size={21} color={colors.danger} />
+            </Pressable>
+          </View>
         }
       />
 

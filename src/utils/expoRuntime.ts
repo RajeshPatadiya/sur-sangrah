@@ -1,5 +1,26 @@
 import { NativeModules, Platform, TurboModuleRegistry, UIManager } from 'react-native';
-import Constants, { ExecutionEnvironment } from 'expo-constants';
+
+type ExpoConstantsLike = {
+  appOwnership?: string | null;
+  executionEnvironment?: string | null;
+  default?: {
+    appOwnership?: string | null;
+    executionEnvironment?: string | null;
+  };
+  ExecutionEnvironment?: {
+    StoreClient?: string;
+  };
+};
+
+function getExpoConstants(): ExpoConstantsLike | null {
+  try {
+    // Lazy require avoids ESM import failures in Node/Jest while staying bundled in Metro
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    return require('expo-constants') as ExpoConstantsLike;
+  } catch {
+    return null;
+  }
+}
 
 /**
  * True when running inside the store-distributed Expo Go client, where custom
@@ -7,10 +28,11 @@ import Constants, { ExecutionEnvironment } from 'expo-constants';
  */
 export function isRunningInExpoGo(): boolean {
   if (Platform.OS === 'web') return false;
-  return (
-    Constants.executionEnvironment === ExecutionEnvironment.StoreClient ||
-    Constants.appOwnership === 'expo'
-  );
+  const mod = getExpoConstants();
+  if (!mod) return false;
+  const constants = mod.default ?? mod;
+  const storeClient = mod.ExecutionEnvironment?.StoreClient ?? 'storeClient';
+  return constants.executionEnvironment === storeClient || constants.appOwnership === 'expo';
 }
 
 /** Checks whether a Fabric/Paper native view manager is registered in the runtime. */

@@ -18,6 +18,7 @@ import { performanceRepo } from '@/db/repositories/performanceRepo';
 import { useAppStore } from '@/stores/useAppStore';
 import { useTheme } from '@/theme/ThemeProvider';
 import type { PerformanceList } from '@/types/models';
+import { confirmMoveToTrash } from '@/utils/confirmDialog';
 
 const LIST_CATEGORIES = [
   'All',
@@ -96,18 +97,11 @@ export default function PerformanceListsScreen() {
       {
         text: 'Delete',
         style: 'destructive',
-        onPress: () => {
-          Alert.alert('Delete List?', `Delete "${list.title}"?`, [
-            { text: 'Cancel', style: 'cancel' },
-            {
-              text: 'Delete',
-              style: 'destructive',
-              onPress: async () => {
-                await performanceRepo.softDeleteList(list.id);
-                bumpRevision();
-              },
-            },
-          ]);
+        onPress: async () => {
+          const ok = await confirmMoveToTrash(list.title);
+          if (!ok) return;
+          await performanceRepo.softDeleteList(list.id);
+          bumpRevision();
         },
       },
       { text: 'Cancel', style: 'cancel' },

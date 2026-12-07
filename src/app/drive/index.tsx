@@ -1,7 +1,8 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   Alert,
   Modal,
+  Platform,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -13,6 +14,7 @@ import {
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import * as AuthSession from 'expo-auth-session';
+import * as WebBrowser from 'expo-web-browser';
 import { router } from 'expo-router';
 import { AppHeader, Card, PrimaryButton, SearchInput, SectionTitle } from '@/components/ui';
 import { APP_CONFIG } from '@/config/appConfig';
@@ -21,16 +23,17 @@ import { syncRepo, type SyncDashboardSummary } from '@/db/repositories/syncRepo'
 import { googleDriveApi, type DriveFileMeta } from '@/services/googleDriveApi';
 import {
   completeGoogleSignIn,
+  connectWithAccessToken,
   disconnectGoogleDrive,
-  getGoogleClientId,
+  getGoogleOAuthRuntimeConfig,
   GOOGLE_DISCOVERY,
-  isOAuthConfigured,
 } from '@/services/googleDriveAuth';
 import { describeStorageMode } from '@/services/storageBackends/backendRegistry';
 import { enableBackgroundSyncSchedule, syncEngine } from '@/services/syncEngine';
 import { useAppStore } from '@/stores/useAppStore';
 import { useTheme } from '@/theme/ThemeProvider';
 import type { DriveAccount, DriveFolder, SyncConflict, SyncOperation } from '@/types/models';
+import { confirmAction } from '@/utils/confirmDialog';
 import { formatBytes, formatRelativeDate } from '@/utils/format';
 
 export default function GoogleDriveSyncScreen() {
@@ -52,17 +55,23 @@ export default function GoogleDriveSyncScreen() {
   const [driveSearch, setDriveSearch] = useState('');
   const [driveResults, setDriveResults] = useState<DriveFileMeta[]>([]);
   const [activeConflict, setActiveConflict] = useState<SyncConflict | null>(null);
+  const [tokenModal, setTokenModal] = useState(false);
+  const [manualToken, setManualToken] = useState('');
+  const [connectingToken, setConnectingToken] = useState(false);
 
-  const redirectUri = AuthSession.makeRedirectUri({ scheme: 'sursangrah' });
-  const clientId = getGoogleClientId() || 'unconfigured-client-id';
+  const oauthRuntime = useMemo(() => getGoogleOAuthRuntimeConfig(), []);
+  const effectiveClientId = oauthRuntime.clientId || 'unconfigured-client-id';
 
   const [request, response, promptAsync] = AuthSession.useAuthRequest(
     {
-      clientId,
+      clientId: effectiveClientId,
       scopes: [...APP_CONFIG.oauth.scopes],
-      redirectUri,
+      redirectUri: oauthRuntime.redirectUri,
       usePKCE: true,
-      extraParams: { access_type: 'offline', prompt: 'consent' },
+      extraParams:
+        Platform.OS === 'web'
+          ? { access_type: 'offline', prompt: 'consent' }
+          : { prompt: 'select_account' },
     },
     GOOGLE_DISCOVERY
   );
@@ -93,11 +102,21 @@ export default function GoogleDriveSyncScreen() {
   }, [load]);
 
   useEffect(() => {
+    if (response?.type === 'error') {
+      Alert.alert(
+        'Google Sign-In Error',
+        response.error?.message ||
+          response.params?.error_description ||
+          `Authorization failed (${response.params?.error || 'invalid_request'}).`
+      );
+      return;
+    }
     if (response?.type === 'success' && response.params.code && request?.codeVerifier) {
       completeGoogleSignIn({
         code: response.params.code,
         codeVerifier: request.codeVerifier,
-        redirectUri,
+        redirectUri: oauthRuntime.redirectUri,
+        clientId: oauthRuntime.clientId,
       })
         .then(async () => {
           await enableBackgroundSyncSchedule();
@@ -109,17 +128,40 @@ export default function GoogleDriveSyncScreen() {
           Alert.alert('Google Sign-In Error', err instanceof Error ? err.message : 'Unable to sign in.');
         });
     }
-  }, [response, request?.codeVerifier, redirectUri, bumpRevision, load]);
+  }, [response, request?.codeVerifier, oauthRuntime.redirectUri, oauthRuntime.clientId, bumpRevision, load]);
 
   const handleConnect = async () => {
-    if (!isOAuthConfigured()) {
-      Alert.alert(
-        'OAuth Credentials Required',
-        'Set your Google Cloud OAuth 2.0 Client IDs in .env (see .env.example and docs/GOOGLE_CLOUD_SETUP.md) before connecting Google Drive.'
-      );
+    if (!oauthRuntime.canUseBrowserOAuth) {
+      if (oauthRuntime.blockReason?.includes('Expo Go')) {
+        setTokenModal(true);
+      } else {
+        Alert.alert(
+          'Google OAuth Configuration Required',
+          oauthRuntime.blockReason ||
+            'Set your Google Cloud OAuth 2.0 Client IDs in .env before connecting Google Drive.'
+        );
+      }
       return;
     }
     await promptAsync();
+  };
+
+  const handleConnectWithToken = async () => {
+    setConnectingToken(true);
+    try {
+      await connectWithAccessToken(manualToken);
+      setTokenModal(false);
+      setManualToken('');
+      await enableBackgroundSyncSchedule();
+      await syncEngine.runSyncNow().catch(() => undefined);
+      bumpRevision();
+      load();
+      Alert.alert('Connected', 'Google Drive connected successfully.');
+    } catch (err) {
+      Alert.alert('Token Connection Failed', err instanceof Error ? err.message : 'Invalid token.');
+    } finally {
+      setConnectingToken(false);
+    }
   };
 
   const handleSyncNow = async () => {
@@ -205,24 +247,42 @@ export default function GoogleDriveSyncScreen() {
                 <PrimaryButton
                   title="Disconnect"
                   variant="danger"
-                  onPress={() =>
-                    Alert.alert('Disconnect Drive', 'Local offline records will remain intact.', [
-                      { text: 'Cancel', style: 'cancel' },
-                      {
-                        text: 'Disconnect',
-                        style: 'destructive',
-                        onPress: async () => {
-                          await disconnectGoogleDrive();
-                          load();
-                        },
-                      },
-                    ])
-                  }
+                  onPress={async () => {
+                    const ok = await confirmAction({
+                      title: 'Disconnect Google Drive?',
+                      message: 'Local offline records will remain intact on your device.',
+                      confirmLabel: 'Disconnect',
+                      destructive: true,
+                    });
+                    if (ok) {
+                      await disconnectGoogleDrive();
+                      load();
+                    }
+                  }}
                   style={{ flex: 1 }}
                 />
               </>
             ) : (
-              <PrimaryButton title="Connect Google Drive" icon="logo-google" onPress={handleConnect} style={{ flex: 1 }} />
+              <View style={{ flex: 1, gap: 8 }}>
+                <View style={{ flexDirection: 'row', gap: 8 }}>
+                  <PrimaryButton title="Connect Google Drive" icon="logo-google" onPress={handleConnect} style={{ flex: 1 }} />
+                  <PrimaryButton
+                    title="Token Connect"
+                    icon="key-outline"
+                    variant="outline"
+                    onPress={() => setTokenModal(true)}
+                  />
+                </View>
+                {oauthRuntime.blockReason ? (
+                  <Text style={{ color: colors.warning, fontSize: 11, lineHeight: 16 }}>
+                    {oauthRuntime.blockReason}
+                  </Text>
+                ) : (
+                  <Text style={{ color: colors.textMuted, fontSize: 11 }}>
+                    OAuth Redirect URI: {oauthRuntime.redirectUri}
+                  </Text>
+                )}
+              </View>
             )}
           </View>
           {syncingState.currentItem ? (
@@ -420,6 +480,46 @@ export default function GoogleDriveSyncScreen() {
           ) : null}
         </SafeAreaView>
       </Modal>
+      {/* Quick Access Token Modal (Expo Go / Web Fallback) */}
+      <Modal visible={tokenModal} transparent animationType="fade" onRequestClose={() => setTokenModal(false)}>
+        <View style={styles.modalBackdrop}>
+          <View style={[styles.tokenDialog, { backgroundColor: colors.surface }]}>
+            <Text style={{ color: colors.text, fontWeight: '800', fontSize: 17 }}>
+              Connect Google Drive via Token
+            </Text>
+            <Text style={{ color: colors.textSecondary, fontSize: 12, lineHeight: 18 }}>
+              Google blocks exp:// redirect URIs in Expo Go (Error 400). Use the standalone IPA/APK build for 1-tap OAuth, OR paste a Google OAuth Access Token (scopes: drive.file + userinfo.email) generated from Google OAuth 2.0 Playground.
+            </Text>
+            <PrimaryButton
+              title="Open OAuth 2.0 Playground"
+              variant="outline"
+              icon="open-outline"
+              onPress={() =>
+                WebBrowser.openBrowserAsync(
+                  'https://developers.google.com/oauthplayground/#step1&scopes=https%3A%2F%2Fwww.googleapis.com%2Fauth%2Fdrive.file%20https%3A%2F%2Fwww.googleapis.com%2Fauth%2Fuserinfo.email%20https%3A%2F%2Fwww.googleapis.com%2Fauth%2Fuserinfo.profile'
+                )
+              }
+            />
+            <TextInput
+              value={manualToken}
+              onChangeText={setManualToken}
+              placeholder="Paste ya29.... access token"
+              placeholderTextColor={colors.textMuted}
+              multiline
+              style={[styles.input, { color: colors.text, borderColor: colors.border, backgroundColor: colors.surfaceMuted, minHeight: 72 }]}
+            />
+            <View style={{ flexDirection: 'row', gap: 10 }}>
+              <PrimaryButton title="Cancel" variant="outline" onPress={() => setTokenModal(false)} style={{ flex: 1 }} />
+              <PrimaryButton
+                title={connectingToken ? 'Connecting...' : 'Connect'}
+                disabled={connectingToken || !manualToken.trim()}
+                onPress={handleConnectWithToken}
+                style={{ flex: 1 }}
+              />
+            </View>
+          </View>
+        </View>
+      </Modal>
     </SafeAreaView>
   );
 }
@@ -432,4 +532,6 @@ const styles = StyleSheet.create({
   statLbl: { fontSize: 11, textAlign: 'center', marginTop: 2 },
   switchRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingVertical: 6 },
   input: { borderWidth: 1, borderRadius: 10, padding: 10, fontSize: 15 },
+  modalBackdrop: { flex: 1, backgroundColor: 'rgba(0,0,0,0.55)', alignItems: 'center', justifyContent: 'center', padding: 20 },
+  tokenDialog: { width: '100%', maxWidth: 380, borderRadius: 16, padding: 18, gap: 12 },
 });

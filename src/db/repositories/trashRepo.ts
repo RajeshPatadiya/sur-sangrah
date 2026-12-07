@@ -1,0 +1,209 @@
+import { getDatabase } from '@/db/client';
+import { enqueueSyncOperation } from '@/db/repositories/syncHelper';
+import { googleDriveApi } from '@/services/googleDriveApi';
+import type { RecordEntityType } from '@/types/models';
+import { nowIso } from '@/utils/id';
+import { deleteLocalFileIfExists } from '@/utils/platformFile';
+
+export type TrashEntityType =
+  | 'bhajan'
+  | 'category'
+  | 'subcategory'
+  | 'pdf_book'
+  | 'pdf_bookmark'
+  | 'music_track'
+  | 'playlist'
+  | 'performance_list'
+  | 'performance_list_item'
+  | 'raag'
+  | 'poster'
+  | 'riyaz_routine'
+  | 'riyaz_session'
+  | 'practice_recording'
+  | 'favorite'
+  | 'favorite_group';
+
+export interface TrashItem {
+  id: string;
+  entityType: TrashEntityType;
+  moduleLabel: string;
+  title: string;
+  subtitle: string;
+  deletedAt: string;
+  localFilePath: string | null;
+  cloudFileId: string | null;
+}
+
+interface TrashTableSpec {
+  entityType: TrashEntityType;
+  table: string;
+  moduleLabel: string;
+  titleCol: string;
+  subtitleCol: string | null;
+  fileCol?: string;
+  driveFolderKey: string;
+}
+
+const TRASH_SPECS: TrashTableSpec[] = [
+  { entityType: 'bhajan', table: 'bhajans', moduleLabel: 'Bhajan / Song', titleCol: 'title', subtitleCol: 'entry_type', driveFolderKey: 'database.bhajans' },
+  { entityType: 'category', table: 'categories', moduleLabel: 'Category', titleCol: 'name', subtitleCol: 'kind', driveFolderKey: 'database.categories' },
+  { entityType: 'subcategory', table: 'subcategories', moduleLabel: 'Subcategory', titleCol: 'name', subtitleCol: null, driveFolderKey: 'database.categories' },
+  { entityType: 'pdf_book', table: 'pdf_books', moduleLabel: 'PDF Book', titleCol: 'title', subtitleCol: 'book_category', fileCol: 'local_path', driveFolderKey: 'pdfBooks.bhajanBooks' },
+  { entityType: 'pdf_bookmark', table: 'pdf_bookmarks', moduleLabel: 'PDF Bookmark', titleCol: 'title', subtitleCol: null, driveFolderKey: 'database.settings' },
+  { entityType: 'music_track', table: 'music_tracks', moduleLabel: 'Music Track', titleCol: 'title', subtitleCol: 'category', fileCol: 'local_path', driveFolderKey: 'musicLibrary.audio' },
+  { entityType: 'playlist', table: 'playlists', moduleLabel: 'Playlist', titleCol: 'title', subtitleCol: 'description', driveFolderKey: 'database.playlists' },
+  { entityType: 'performance_list', table: 'performance_lists', moduleLabel: 'Performance List', titleCol: 'title', subtitleCol: 'category_name', driveFolderKey: 'database.performanceLists' },
+  { entityType: 'performance_list_item', table: 'performance_list_items', moduleLabel: 'Setlist Item', titleCol: 'title', subtitleCol: 'item_kind', driveFolderKey: 'database.performanceLists' },
+  { entityType: 'raag', table: 'raags', moduleLabel: 'Raag', titleCol: 'name', subtitleCol: 'thaat', driveFolderKey: 'database.raags' },
+  { entityType: 'poster', table: 'posters', moduleLabel: 'Poster', titleCol: 'title', subtitleCol: 'category', fileCol: 'exported_image_path', driveFolderKey: 'posters.exportedPosters' },
+  { entityType: 'riyaz_routine', table: 'riyaz_routines', moduleLabel: 'Riyaz Routine', titleCol: 'title', subtitleCol: 'focus_type', driveFolderKey: 'database.settings' },
+  { entityType: 'riyaz_session', table: 'riyaz_sessions', moduleLabel: 'Riyaz Session', titleCol: 'title', subtitleCol: 'focus_type', driveFolderKey: 'database.settings' },
+  { entityType: 'practice_recording', table: 'practice_recordings', moduleLabel: 'Practice Recording', titleCol: 'title', subtitleCol: 'raag_name', fileCol: 'local_path', driveFolderKey: 'musicLibrary.audio' },
+  { entityType: 'favorite', table: 'favorites', moduleLabel: 'Favorite', titleCol: 'title_snapshot', subtitleCol: 'target_type', driveFolderKey: 'database.favorites' },
+  { entityType: 'favorite_group', table: 'favorite_groups', moduleLabel: 'Favorite Group', titleCol: 'name', subtitleCol: null, driveFolderKey: 'database.favorites' },
+];
+
+function getSpec(entityType: TrashEntityType): TrashTableSpec {
+  const found = TRASH_SPECS.find((s) => s.entityType === entityType);
+  if (!found) throw new Error(`Unsupported trash entity type: ${entityType}`);
+  return found;
+}
+
+export const trashRepo = {
+  /** Soft-deletes any supported entity type by moving it into Master Trash Bin. */
+  async moveToTrash(entityType: TrashEntityType, id: string): Promise<void> {
+    const spec = getSpec(entityType);
+    const db = await getDatabase();
+    const ts = nowIso();
+    await db.runAsync(
+      `UPDATE ${spec.table} SET deleted_at = ?, updated_at = ?, version = version + 1, sync_status = 'pending' WHERE id = ?`,
+      [ts, ts, id]
+    );
+    await enqueueSyncOperation({
+      entityType: entityType as RecordEntityType,
+      entityId: id,
+      operationType: 'DELETE',
+      payload: { id, deletedAt: ts },
+      targetFolderKey: spec.driveFolderKey,
+    });
+  },
+
+  /** Lists all soft-deleted items across all modules, newest deleted first. */
+  async listAll(filter: TrashEntityType | 'all' = 'all'): Promise<TrashItem[]> {
+    const db = await getDatabase();
+    const specs = filter === 'all' ? TRASH_SPECS : TRASH_SPECS.filter((s) => s.entityType === filter);
+    const results: TrashItem[] = [];
+
+    for (const spec of specs) {
+      const subExpr = spec.subtitleCol ? `COALESCE(${spec.subtitleCol}, '')` : `''`;
+      const fileExpr = spec.fileCol ? spec.fileCol : `NULL`;
+      const rows = await db.getAllAsync<{
+        id: string;
+        title: string | null;
+        subtitle: string | null;
+        deleted_at: string;
+        local_file_path: string | null;
+        cloud_file_id: string | null;
+      }>(
+        `SELECT id, ${spec.titleCol} AS title, ${subExpr} AS subtitle, deleted_at, ${fileExpr} AS local_file_path, cloud_file_id
+         FROM ${spec.table}
+         WHERE deleted_at IS NOT NULL`
+      );
+      for (const r of rows) {
+        results.push({
+          id: r.id,
+          entityType: spec.entityType,
+          moduleLabel: spec.moduleLabel,
+          title: r.title?.trim() || 'Untitled Item',
+          subtitle: r.subtitle?.trim() || spec.moduleLabel,
+          deletedAt: r.deleted_at,
+          localFilePath: r.local_file_path,
+          cloudFileId: r.cloud_file_id,
+        });
+      }
+    }
+
+    return results.sort((a, b) => b.deletedAt.localeCompare(a.deletedAt));
+  },
+
+  async getCount(): Promise<number> {
+    const db = await getDatabase();
+    let total = 0;
+    for (const spec of TRASH_SPECS) {
+      const row = await db.getFirstAsync<{ c: number }>(
+        `SELECT COUNT(*) AS c FROM ${spec.table} WHERE deleted_at IS NOT NULL`
+      );
+      total += row?.c ?? 0;
+    }
+    return total;
+  },
+
+  /** Restores an item from Master Trash Bin back to its active collection. */
+  async restoreItem(entityType: TrashEntityType, id: string): Promise<void> {
+    const spec = getSpec(entityType);
+    const db = await getDatabase();
+    const ts = nowIso();
+    await db.runAsync(
+      `UPDATE ${spec.table} SET deleted_at = NULL, updated_at = ?, version = version + 1, sync_status = 'pending' WHERE id = ?`,
+      [ts, id]
+    );
+    const row = await db.getFirstAsync<Record<string, unknown>>(
+      `SELECT * FROM ${spec.table} WHERE id = ?`,
+      [id]
+    );
+    if (row) {
+      await enqueueSyncOperation({
+        entityType: entityType as RecordEntityType,
+        entityId: id,
+        operationType: 'RESTORE',
+        payload: row,
+        targetFolderKey: spec.driveFolderKey,
+      });
+    }
+  },
+
+  /**
+   * Permanently deletes an item ONLY from the Master Trash Bin:
+   * erases SQLite row, unreferenced local file, and linked Drive file.
+   */
+  async permanentlyDeleteItem(entityType: TrashEntityType, id: string): Promise<void> {
+    const spec = getSpec(entityType);
+    const db = await getDatabase();
+    const fileExpr = spec.fileCol ? spec.fileCol : `NULL`;
+    const meta = await db.getFirstAsync<{
+      local_file_path: string | null;
+      cloud_file_id: string | null;
+    }>(
+      `SELECT ${fileExpr} AS local_file_path, cloud_file_id FROM ${spec.table} WHERE id = ?`,
+      [id]
+    );
+
+    if (meta?.cloud_file_id) {
+      await googleDriveApi.deleteFile(meta.cloud_file_id).catch(() => undefined);
+    }
+
+    await db.runAsync(`DELETE FROM ${spec.table} WHERE id = ?`, [id]);
+    await db.runAsync(
+      `DELETE FROM sync_operations WHERE entity_type = ? AND entity_id = ? AND status = 'queued'`,
+      [entityType, id]
+    );
+
+    if (meta?.local_file_path && spec.fileCol) {
+      const refRow = await db.getFirstAsync<{ c: number }>(
+        `SELECT COUNT(*) AS c FROM ${spec.table} WHERE ${spec.fileCol} = ?`,
+        [meta.local_file_path]
+      );
+      if ((refRow?.c ?? 0) === 0) {
+        deleteLocalFileIfExists(meta.local_file_path);
+      }
+    }
+  },
+
+  async emptyAll(): Promise<number> {
+    const all = await this.listAll('all');
+    for (const item of all) {
+      await this.permanentlyDeleteItem(item.entityType, item.id);
+    }
+    return all.length;
+  },
+};

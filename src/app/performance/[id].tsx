@@ -24,6 +24,7 @@ import { audioPlayerService } from '@/services/audioPlayerService';
 import { useAppStore } from '@/stores/useAppStore';
 import { useTheme } from '@/theme/ThemeProvider';
 import type { Bhajan, MusicTrack, PDFBook, PerformanceList, PerformanceListItem } from '@/types/models';
+import { confirmMoveToTrash } from '@/utils/confirmDialog';
 
 export default function PerformanceListDetailScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
@@ -216,18 +217,11 @@ export default function PerformanceListDetailScreen() {
                     />
                   </Pressable>
                   <Pressable
-                    onPress={() => {
-                      Alert.alert('Remove Item', `Remove "${item.title}" from this list?`, [
-                        { text: 'Cancel', style: 'cancel' },
-                        {
-                          text: 'Remove',
-                          style: 'destructive',
-                          onPress: async () => {
-                            await performanceRepo.removeItem(item.id);
-                            bumpRevision();
-                          },
-                        },
-                      ]);
+                    onPress={async () => {
+                      const ok = await confirmMoveToTrash(item.title);
+                      if (!ok) return;
+                      await performanceRepo.removeItem(item.id);
+                      bumpRevision();
                     }}
                   >
                     <Ionicons name="trash-outline" size={18} color={colors.danger} />

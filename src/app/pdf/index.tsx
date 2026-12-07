@@ -20,6 +20,7 @@ import {
   getDocumentFileUri,
 } from '@/utils/platformFile';
 import { AppHeader, Card, Chip, EmptyState, PrimaryButton, SearchInput } from '@/components/ui';
+import { confirmMoveToTrash } from '@/utils/confirmDialog';
 import { pdfRepo } from '@/db/repositories/pdfRepo';
 import { googleDriveApi, type DriveFileMeta } from '@/services/googleDriveApi';
 import { useAppStore } from '@/stores/useAppStore';
@@ -142,21 +143,11 @@ export default function PdfBooksLibraryScreen() {
       {
         text: 'Delete Book',
         style: 'destructive',
-        onPress: () => {
-          Alert.alert('Confirm Delete', `Delete "${book.title}"?`, [
-            { text: 'Cancel', style: 'cancel' },
-            {
-              text: 'Delete',
-              style: 'destructive',
-              onPress: async () => {
-                await pdfRepo.softDeleteBook(book.id);
-                if (book.cloudFileId) {
-                  await googleDriveApi.deleteFile(book.cloudFileId).catch(() => undefined);
-                }
-                bumpRevision();
-              },
-            },
-          ]);
+        onPress: async () => {
+          const ok = await confirmMoveToTrash(book.title);
+          if (!ok) return;
+          await pdfRepo.softDeleteBook(book.id);
+          bumpRevision();
         },
       },
       { text: 'Cancel', style: 'cancel' },

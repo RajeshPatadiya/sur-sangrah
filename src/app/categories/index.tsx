@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { Alert, FlatList, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
+import { FlatList, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { AppHeader, Card, Chip, PrimaryButton } from '@/components/ui';
@@ -7,6 +7,7 @@ import { categoryRepo } from '@/db/repositories/categoryRepo';
 import { useAppStore } from '@/stores/useAppStore';
 import { useTheme } from '@/theme/ThemeProvider';
 import type { Category } from '@/types/models';
+import { confirmMoveToTrash } from '@/utils/confirmDialog';
 
 export default function CategoriesManagerScreen() {
   const { colors, gujaratiFontBold } = useTheme();
@@ -79,19 +80,13 @@ export default function CategoriesManagerScreen() {
               </View>
               {!item.isDefault ? (
                 <Pressable
-                  onPress={() =>
-                    Alert.alert('Delete Category', `Remove "${item.name}"?`, [
-                      { text: 'Cancel', style: 'cancel' },
-                      {
-                        text: 'Delete',
-                        style: 'destructive',
-                        onPress: async () => {
-                          await categoryRepo.deleteCategory(item.id);
-                          load();
-                        },
-                      },
-                    ])
-                  }
+                  onPress={async () => {
+                    const ok = await confirmMoveToTrash(item.name);
+                    if (!ok) return;
+                    await categoryRepo.deleteCategory(item.id);
+                    bumpRevision();
+                    load();
+                  }}
                 >
                   <Ionicons name="trash-outline" size={19} color={colors.danger} />
                 </Pressable>

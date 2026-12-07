@@ -7,6 +7,7 @@ import { useFonts } from 'expo-font';
 import { Stack } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 import * as Network from 'expo-network';
+import * as SplashScreen from 'expo-splash-screen';
 import {
   NotoSansGujarati_400Regular,
   NotoSansGujarati_600SemiBold,
@@ -17,10 +18,10 @@ import {
   NotoSerifGujarati_700Bold,
 } from '@expo-google-fonts/noto-serif-gujarati';
 import { NotoSansDevanagari_400Regular } from '@expo-google-fonts/noto-sans-devanagari';
+import { AnimatedMusicSplash } from '@/components/AnimatedMusicSplash';
 import { ErrorBoundary } from '@/components/ErrorBoundary';
 import { MiniAudioPlayer } from '@/components/MiniAudioPlayer';
 import { PinLockGate } from '@/components/PinLockGate';
-import { LoadingView } from '@/components/ui';
 import { initializeDatabase } from '@/db/migrations';
 import { activityRepo } from '@/db/repositories/activityRepo';
 import { settingsRepo } from '@/db/repositories/settingsRepo';
@@ -29,6 +30,7 @@ import { useAppStore } from '@/stores/useAppStore';
 import { ThemeProvider, useTheme } from '@/theme/ThemeProvider';
 
 const queryClient = new QueryClient();
+SplashScreen.preventAutoHideAsync().catch(() => undefined);
 
 function AppShell() {
   const { isDark, colors } = useTheme();
@@ -46,9 +48,12 @@ function AppShell() {
 }
 
 export default function RootLayout() {
+  const settings = useAppStore((s) => s.settings);
   const refreshSettings = useAppStore((s) => s.refreshSettings);
   const lockApp = useAppStore((s) => s.lockApp);
   const [dbReady, setDbReady] = useState(false);
+  const [minSplashDone, setMinSplashDone] = useState(false);
+  const [splashDismissed, setSplashDismissed] = useState(false);
 
   const [fontsLoaded] = useFonts({
     NotoSansGujarati_400Regular,
@@ -58,6 +63,12 @@ export default function RootLayout() {
     NotoSerifGujarati_700Bold,
     NotoSansDevanagari_400Regular,
   });
+
+  useEffect(() => {
+    SplashScreen.hideAsync().catch(() => undefined);
+    const t = setTimeout(() => setMinSplashDone(true), 1250);
+    return () => clearTimeout(t);
+  }, []);
 
   useEffect(() => {
     let mounted = true;
@@ -104,11 +115,14 @@ export default function RootLayout() {
         <QueryClientProvider client={queryClient}>
           <ErrorBoundary>
             <ThemeProvider>
-              {!dbReady || !fontsLoaded ? (
-                <LoadingView label="Preparing Sur Sangrah studio..." />
-              ) : (
-                <AppShell />
-              )}
+              {dbReady && fontsLoaded ? <AppShell /> : <View style={{ flex: 1, backgroundColor: '#09071B' }} />}
+              {!splashDismissed ? (
+                <AnimatedMusicSplash
+                  ready={dbReady && fontsLoaded && minSplashDone}
+                  appName={settings?.appName}
+                  onFinish={() => setSplashDismissed(true)}
+                />
+              ) : null}
             </ThemeProvider>
           </ErrorBoundary>
         </QueryClientProvider>

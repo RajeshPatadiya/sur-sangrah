@@ -19,8 +19,9 @@ Sur Sangrah uses the user's personal **Google Drive** as its cloud storage backe
      - `https://www.googleapis.com/auth/drive.metadata.readonly` (search/browse existing PDFs & audio selected by the user)
 4. Navigate to **APIs & Services -> Credentials -> Create Credentials -> OAuth client ID**:
    - **Android**: Package name `com.sursangrah.app`, plus your debug/release SHA-1 certificate fingerprint.
-   - **iOS**: Bundle ID `com.sursangrah.app`.
-   - **Web** (for Expo web / auth fallback): Add authorized redirect URI if testing on web.
+   - **iOS**: Bundle ID `com.sursangrah.app`. The app automatically derives Google's reversed client scheme (`com.googleusercontent.apps.<CLIENT_ID_PREFIX>:/oauth2redirect/google`) for standalone/development IPA & APK builds (registered via `app.config.js`).
+   - **Web**: Add your Web origin (e.g. `http://localhost:8081` or your HTTPS domain) to **Authorized redirect URIs**.
+   - **Note for Expo Go on iPhone**: Google rejects `exp://` redirect URIs with `Error 400: invalid_request`. Inside **Cloud Storage & Sync**, use **Token Connect** (paste an access token from Google OAuth 2.0 Playground) when testing in Expo Go, or install the standalone IPA/APK build for 1-tap browser OAuth.
 5. Copy `.env.example` to `.env` and set:
    ```env
    EXPO_PUBLIC_GOOGLE_IOS_CLIENT_ID=...
