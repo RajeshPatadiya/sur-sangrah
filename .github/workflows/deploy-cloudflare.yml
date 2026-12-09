@@ -49,13 +49,13 @@ jobs:
       - name: Export Expo Static Web Bundle
         run: npm run build:web
 
-      - name: Verify Cloudflare Pages bundle files
+      - name: Verify Cloudflare Static Web bundle files
         run: |
+          test -f wrangler.jsonc
           test -f dist/index.html
           test -f dist/_headers
-          test -f dist/_redirects
           find dist/assets -name "wa-sqlite*.wasm" | grep -q .
-          echo "Static web bundle verified (index.html, _headers, _redirects, wa-sqlite.wasm present)."
+          echo "Static web bundle verified (wrangler.jsonc, index.html, _headers, wa-sqlite.wasm present)."
 
       - name: Cleanup build .env
         if: always()
@@ -80,18 +80,18 @@ jobs:
             echo "enabled=false" >> "$GITHUB_OUTPUT"
           fi
 
-      - name: Deploy to Cloudflare Pages (if API secrets configured)
+      - name: Deploy to Cloudflare Workers Static Assets (if API secrets configured)
         if: steps.cf_check.outputs.enabled == 'true'
         uses: cloudflare/wrangler-action@v3
         with:
           apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-          command: pages deploy dist --project-name=${{ inputs.project_name || vars.CLOUDFLARE_PROJECT_NAME || 'sur-sangrah' }} --branch=${{ github.ref_name }} --commit-dirty=true
+          command: deploy
 
       - name: Deployment setup notice (when Cloudflare API secrets are not set)
         if: steps.cf_check.outputs.enabled != 'true'
         run: |
           echo "Web export succeeded and SurSangrah-Web-Dist artifact was uploaded."
-          echo "To auto-deploy free forever on Cloudflare Pages, either:"
-          echo "  1) Connect RajeshPatadiya/sur-sangrah in Cloudflare Dashboard (Pages -> Connect to Git, command: npm run build:web, output: dist, NODE_VERSION=22), OR"
+          echo "To auto-deploy free forever on Cloudflare, either:"
+          echo "  1) Connect RajeshPatadiya/sur-sangrah in Cloudflare Dashboard (Root directory: /, Build command: npm run build:web, Deploy command: npx wrangler deploy, Build var NODE_VERSION=22), OR"
           echo "  2) Add CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID in GitHub Repository Secrets."
