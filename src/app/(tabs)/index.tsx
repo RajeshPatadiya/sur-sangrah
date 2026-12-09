@@ -34,7 +34,7 @@ import {
 } from '@/stores/useAuthStore';
 import { useTheme } from '@/theme/ThemeProvider';
 import type { AppModuleKey, Bhajan, DriveAccount, MusicTrack, PDFBook, PerformanceList, Raag, RiyazSession } from '@/types/models';
-import { formatDuration, safeJsonParse } from '@/utils/format';
+import { formatClockRange, formatClockTime, formatDuration, safeJsonParse } from '@/utils/format';
 
 interface ShortcutMeta {
   key: string;
@@ -52,7 +52,7 @@ const SHORTCUT_CATALOG: Record<string, ShortcutMeta> = {
   pdf_books: { key: 'pdf_books', moduleKey: 'pdf_books', label: 'PDF Books', gujLabel: 'પુસ્તકો', icon: 'document-text', color: '#B45309', route: '/pdf' },
   performance_lists: { key: 'performance_lists', moduleKey: 'performance_lists', label: 'Performance Lists', gujLabel: 'કાર્યક્રમ', icon: 'mic', color: '#4338CA', route: '/(tabs)/performance' },
   event_calendar: { key: 'event_calendar', moduleKey: 'event_calendar', label: 'Event Calendar', gujLabel: 'કાર્યક્રમ કેલેન્ડર', icon: 'calendar', color: '#DC2626', route: '/events' },
-  music_library: { key: 'music_library', moduleKey: 'music_library', label: 'Music Library', gujLabel: 'સંગીત', icon: 'disc', color: '#0F766E', route: '/music' },
+  music_library: { key: 'music_library', moduleKey: 'music_library', label: 'Master Music', gujLabel: 'માસ્ટર મ્યુઝિક', icon: 'disc', color: '#0F766E', route: '/music' },
   taal_kit: { key: 'taal_kit', moduleKey: 'taal_kit', label: 'Taal Kit', gujLabel: 'તાલ કિટ', icon: 'pulse', color: '#B45309', route: '/taal-kit' },
   raag_database: { key: 'raag_database', moduleKey: 'raags', label: 'Raag Database', gujLabel: 'રાગ જ્ઞાન', icon: 'sparkles', color: '#7C3AED', route: '/raag' },
   ai_music_studio: { key: 'ai_music_studio', moduleKey: 'riyaz', label: 'AI Pitch & Song', gujLabel: 'AI સ્વર/ગીત', icon: 'analytics', color: '#2563EB', route: '/ai-studio' },
@@ -132,16 +132,54 @@ export default function HomeDashboardScreen() {
     settings?.shortcutOrderJson,
     Object.keys(SHORTCUT_CATALOG)
   );
+  const hiddenShortcutKeys = new Set(
+    safeJsonParse<string[]>(settings?.hiddenShortcutsJson, [])
+  );
   const shortcutKeys = [
     ...savedShortcutKeys,
     ...Object.keys(SHORTCUT_CATALOG).filter((k) => !savedShortcutKeys.includes(k)),
   ];
-  const shortcuts = shortcutKeys
+  const allAllowedShortcuts = shortcutKeys
     .map((k) => SHORTCUT_CATALOG[k])
     .filter(
       (item): item is ShortcutMeta =>
         Boolean(item) && hasModuleAccess(cloudUser, perms, item.moduleKey)
     );
+  const shortcuts = reorderingShortcuts
+    ? allAllowedShortcuts
+    : allAllowedShortcuts.filter((item) => !hiddenShortcutKeys.has(item.key));
+
+  const timeFormat: '12h' | '24h' = settings?.timeFormat === '24h' ? '24h' : '12h';
+
+  const moveShortcut = async (key: string, delta: -1 | 1) => {
+    const visibleList = allAllowedShortcuts.map((s) => s.key);
+    const idx = visibleList.indexOf(key);
+    const target = idx + delta;
+    if (idx < 0 || target < 0 || target >= visibleList.length) return;
+    const targetKey = visibleList[target];
+    const fullCopy = [...shortcutKeys];
+    const a = fullCopy.indexOf(key);
+    const b = fullCopy.indexOf(targetKey);
+    if (a >= 0 && b >= 0) {
+      [fullCopy[a], fullCopy[b]] = [fullCopy[b], fullCopy[a]];
+      await settingsRepo.updateSettings({ shortcutOrderJson: JSON.stringify(fullCopy) });
+      await refreshSettings();
+    }
+  };
+
+  const toggleShortcutVisibility = async (key: string) => {
+    const nextHidden = new Set(hiddenShortcutKeys);
+    if (nextHidden.has(key)) nextHidden.delete(key);
+    else nextHidden.add(key);
+    await settingsRepo.updateSettings({ hiddenShortcutsJson: JSON.stringify([...nextHidden]) });
+    await refreshSettings();
+  };
+
+  const showAllShortcuts = async () => {
+    await settingsRepo.updateSettings({ hiddenShortcutsJson: '[]' });
+    await refreshSettings();
+  };
+
   const visibleBhajans = hasModuleAccess(cloudUser, perms, 'bhajan_library')
     ? recentBhajans.filter((b) => isCategoryAccessible(cloudUser, perms, b.categoryId))
     : [];
@@ -151,16 +189,6 @@ export default function HomeDashboardScreen() {
   const canDrive = hasModuleAccess(cloudUser, perms, 'drive_sync');
   const canSettings = hasModuleAccess(cloudUser, perms, 'settings');
   const canLists = hasModuleAccess(cloudUser, perms, 'performance_lists');
-
-  const moveShortcut = async (index: number, delta: -1 | 1) => {
-    const target = index + delta;
-    if (target < 0 || target >= shortcutKeys.length) return;
-    const copy = [...shortcutKeys];
-    const [item] = copy.splice(index, 1);
-    copy.splice(target, 0, item);
-    await settingsRepo.updateSettings({ shortcutOrderJson: JSON.stringify(copy) });
-    await refreshSettings();
-  };
 
   const hour = new Date().getHours();
   const greeting =
@@ -316,7 +344,7 @@ export default function HomeDashboardScreen() {
                   {ev.title}
                 </Text>
                 <Text numberOfLines={1} style={styles.upcomingMeta}>
-                  {ev.eventDate} • {ev.eventTime}{ev.venue ? ` • ${ev.venue}` : ''}
+                  {ev.eventDate} • {formatClockTime(ev.eventTime, timeFormat)}{ev.venue ? ` • ${ev.venue}` : ''}
                 </Text>
               </View>
               <Ionicons name="chevron-forward" size={20} color="#FCD34D" />
@@ -346,8 +374,9 @@ export default function HomeDashboardScreen() {
               {prahar.currentPrahar.gujaratiName}
             </Text>
             <Text style={styles.praharSubtitle}>
-              {prahar.currentPrahar.name} ({prahar.currentPrahar.startTime24} – {prahar.currentPrahar.endTime24}) •{' '}
-              {prahar.formattedTime}
+              {prahar.currentPrahar.name} (
+              {formatClockRange(prahar.currentPrahar.startTime24, prahar.currentPrahar.endTime24, timeFormat)}
+              ) • {prahar.formattedTime}
             </Text>
 
             <View style={[styles.praharGrid, { flexDirection: width >= 620 ? 'row' : 'column' }]}>
@@ -392,8 +421,11 @@ export default function HomeDashboardScreen() {
                     </Pressable>
                   ) : null}
                 </View>
-                <Text style={{ color: '#FDE68A', fontSize: 12, fontWeight: '700', marginBottom: 8 }}>
+                <Text style={{ color: '#FDE68A', fontSize: 11, fontWeight: '700', marginBottom: 6 }}>
                   {prahar.nextPrahar?.name}
+                  {prahar.nextPrahar
+                    ? ` (${formatClockRange(prahar.nextPrahar.startTime24, prahar.nextPrahar.endTime24, timeFormat)})`
+                    : ''}
                 </Text>
                 <View style={styles.raagChipWrap}>
                   {prahar.nextRecommendedRaags.slice(0, 12).map((r) => (
@@ -433,51 +465,70 @@ export default function HomeDashboardScreen() {
           </LinearGradient>
         ) : null}
 
+        {/* AI Picks for Current Prahar (above Quick Studio Access) */}
+        <AiSuggestionsStrip module="home" />
+
         {/* Main Shortcuts Grid */}
         <SectionTitle
           title="Quick Studio Access"
-          actionLabel={reorderingShortcuts ? 'Done' : 'Customize Order'}
+          actionLabel={reorderingShortcuts ? 'Done' : 'Customize Display & Order'}
           onAction={() => setReorderingShortcuts((v) => !v)}
         />
-        <View style={styles.shortcutGrid}>
-          {shortcuts.map((sc, idx) => (
-            <Pressable
-              key={sc.key}
-              onPress={() => !reorderingShortcuts && router.push(sc.route as never)}
-              style={[
-                styles.shortcutTile,
-                {
-                  width: tileWidthPct,
-                  backgroundColor: colors.surface,
-                  borderColor: colors.border,
-                },
-              ]}
-            >
-              <View style={[styles.shortcutIconWrap, { backgroundColor: `${sc.color}18` }]}>
-                <Ionicons name={sc.icon} size={22} color={sc.color} />
-              </View>
-              <Text numberOfLines={1} style={[styles.shortcutGuj, { color: colors.text, fontFamily: gujaratiFontBold }]}>
-                {sc.gujLabel}
-              </Text>
-              <Text numberOfLines={1} style={[styles.shortcutLabel, { color: colors.textSecondary }]}>
-                {sc.label}
-              </Text>
-              {reorderingShortcuts ? (
-                <View style={styles.reorderBtns}>
-                  <Pressable onPress={() => moveShortcut(idx, -1)} style={styles.miniArrow}>
-                    <Ionicons name="chevron-back" size={14} color={colors.primary} />
-                  </Pressable>
-                  <Pressable onPress={() => moveShortcut(idx, 1)} style={styles.miniArrow}>
-                    <Ionicons name="chevron-forward" size={14} color={colors.primary} />
-                  </Pressable>
-                </View>
-              ) : null}
+        {reorderingShortcuts && hiddenShortcutKeys.size > 0 ? (
+          <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 8 }}>
+            <Text style={{ color: colors.textMuted, fontSize: 11 }}>
+              {hiddenShortcutKeys.size} shortcut(s) hidden. Tap eye icon to show/hide.
+            </Text>
+            <Pressable onPress={() => void showAllShortcuts()}>
+              <Text style={{ color: colors.primary, fontSize: 12, fontWeight: '800' }}>Show All</Text>
             </Pressable>
-          ))}
+          </View>
+        ) : null}
+        <View style={styles.shortcutGrid}>
+          {shortcuts.map((sc) => {
+            const isHidden = hiddenShortcutKeys.has(sc.key);
+            return (
+              <Pressable
+                key={sc.key}
+                onPress={() => !reorderingShortcuts && router.push(sc.route as never)}
+                style={[
+                  styles.shortcutTile,
+                  {
+                    width: tileWidthPct,
+                    backgroundColor: colors.surface,
+                    borderColor: isHidden ? colors.warning : colors.border,
+                    opacity: isHidden ? 0.48 : 1,
+                  },
+                ]}
+              >
+                <View style={[styles.shortcutIconWrap, { backgroundColor: `${sc.color}18` }]}>
+                  <Ionicons name={sc.icon} size={22} color={sc.color} />
+                </View>
+                <Text numberOfLines={1} style={[styles.shortcutGuj, { color: colors.text, fontFamily: gujaratiFontBold }]}>
+                  {sc.gujLabel}
+                </Text>
+                <Text numberOfLines={1} style={[styles.shortcutLabel, { color: colors.textSecondary }]}>
+                  {sc.label}
+                </Text>
+                {reorderingShortcuts ? (
+                  <View style={styles.reorderBtns}>
+                    <Pressable onPress={() => void moveShortcut(sc.key, -1)} style={styles.miniArrow} accessibilityLabel="Move Left">
+                      <Ionicons name="chevron-back" size={14} color={colors.primary} />
+                    </Pressable>
+                    <Pressable onPress={() => void toggleShortcutVisibility(sc.key)} style={styles.miniArrow} accessibilityLabel="Toggle Visibility">
+                      <Ionicons name={isHidden ? 'eye-off-outline' : 'eye-outline'} size={14} color={isHidden ? colors.danger : colors.success} />
+                    </Pressable>
+                    <Pressable onPress={() => void moveShortcut(sc.key, 1)} style={styles.miniArrow} accessibilityLabel="Move Right">
+                      <Ionicons name="chevron-forward" size={14} color={colors.primary} />
+                    </Pressable>
+                  </View>
+                ) : null}
+              </Pressable>
+            );
+          })}
         </View>
 
         {/* Home Recommendations */}
-        <AiSuggestionsStrip module="home" />
         {hasModuleAccess(cloudUser, perms, 'bhajan_library') ? (
           <>
             <SectionTitle
@@ -654,35 +705,35 @@ const styles = StyleSheet.create({
   upcomingTag: { color: '#FCD34D', fontSize: 10, fontWeight: '900', letterSpacing: 0.6 },
   upcomingTitle: { color: '#FFFFFF', fontSize: 15, fontWeight: '800', marginTop: 2 },
   upcomingMeta: { color: '#FDE68A', fontSize: 12, marginTop: 1 },
-  praharCard: { borderRadius: 18, padding: 18, marginBottom: 10 },
-  praharHeader: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 },
+  praharCard: { borderRadius: 16, padding: 14, marginBottom: 10 },
+  praharHeader: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 6 },
   praharBadge: { flexDirection: 'row', alignItems: 'center', gap: 6 },
-  praharBadgeText: { color: '#FCD34D', fontSize: 11, fontWeight: '800', letterSpacing: 0.6 },
+  praharBadgeText: { color: '#FCD34D', fontSize: 10.5, fontWeight: '800', letterSpacing: 0.5 },
   configureLink: { color: '#FDE68A', fontSize: 12, fontWeight: '700', textDecorationLine: 'underline' },
-  praharTitle: { color: '#FFFFFF', fontSize: 22, fontWeight: '800' },
-  praharSubtitle: { color: '#E2E8F0', fontSize: 12, marginTop: 3, marginBottom: 14 },
-  praharGrid: { flexDirection: 'row', gap: 12 },
+  praharTitle: { color: '#FFFFFF', fontSize: 21, fontWeight: '800' },
+  praharSubtitle: { color: '#E2E8F0', fontSize: 11.5, marginTop: 2, marginBottom: 10 },
+  praharGrid: { flexDirection: 'row', gap: 10 },
   praharBox: {
     flex: 1,
     backgroundColor: 'rgba(255,255,255,0.1)',
-    borderRadius: 14,
+    borderRadius: 12,
     borderWidth: 1,
-    borderColor: 'rgba(255,255,255,0.16)',
-    padding: 14,
+    borderColor: 'rgba(255,255,255,0.14)',
+    padding: 11,
   },
-  praharBoxLabel: { color: '#FDE68A', fontSize: 12, fontWeight: '800' },
-  praharBoxHdr: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 10, gap: 8 },
-  viewAllLink: { color: '#FCD34D', fontSize: 11, fontWeight: '800', textDecorationLine: 'underline' },
-  raagChipWrap: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginTop: 2, paddingBottom: 2 },
+  praharBoxLabel: { color: '#FDE68A', fontSize: 11, fontWeight: '800' },
+  praharBoxHdr: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 6, gap: 6 },
+  viewAllLink: { color: '#FCD34D', fontSize: 10.5, fontWeight: '800', textDecorationLine: 'underline' },
+  raagChipWrap: { flexDirection: 'row', flexWrap: 'wrap', gap: 6, marginTop: 2 },
   miniRaagPill: {
-    backgroundColor: 'rgba(255,255,255,0.16)',
+    backgroundColor: 'rgba(255,255,255,0.15)',
     borderWidth: 1,
-    borderColor: 'rgba(252,211,77,0.28)',
-    paddingHorizontal: 12,
-    paddingVertical: 7,
-    borderRadius: 10,
+    borderColor: 'rgba(252,211,77,0.25)',
+    paddingHorizontal: 9,
+    paddingVertical: 4.5,
+    borderRadius: 8,
   },
-  miniRaagText: { color: '#FFFFFF', fontSize: 11.5, fontWeight: '700', letterSpacing: 0.2 },
+  miniRaagText: { color: '#FFFFFF', fontSize: 10.5, fontWeight: '700' },
   praharBoxValue: { color: '#FFFFFF', fontSize: 12, fontWeight: '600', lineHeight: 17 },
   praharQuickBtns: { flexDirection: 'row', gap: 10, marginTop: 12 },
   praharActionPill: {

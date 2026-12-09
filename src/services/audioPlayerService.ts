@@ -1,3 +1,4 @@
+import { Platform } from 'react-native';
 import { createAudioPlayer, setAudioModeAsync, type AudioPlayer } from 'expo-audio';
 import { activityRepo } from '@/db/repositories/activityRepo';
 import { musicRepo } from '@/db/repositories/musicRepo';
@@ -19,6 +20,7 @@ type PlayerListener = (snapshot: PlayerSnapshot) => void;
 
 class AudioPlayerService {
   private player: AudioPlayer | null = null;
+  private webAudio: HTMLAudioElement | null = null;
   private pollTimer: ReturnType<typeof setInterval> | null = null;
   private listeners = new Set<PlayerListener>();
   private state: PlayerSnapshot = {
@@ -51,11 +53,13 @@ class AudioPlayerService {
 
   async playTrack(track: MusicTrack): Promise<void> {
     try {
-      await setAudioModeAsync({
-        playsInSilentMode: true,
-        shouldPlayInBackground: true,
-        interruptionMode: 'doNotMix',
-      });
+      if (Platform.OS !== 'web') {
+        await setAudioModeAsync({
+          playsInSilentMode: true,
+          shouldPlayInBackground: true,
+          interruptionMode: 'doNotMix',
+        }).catch(() => undefined);
+      }
 
       let sourceUri = track.localPath;
       if (sourceUri && !localFileExists(sourceUri)) {
@@ -82,42 +86,86 @@ class AudioPlayerService {
           currentTrack: track,
           isPlaying: false,
           isBuffering: false,
-          error: 'Audio file is not cached offline and has no Google Drive file ID.',
+          error: 'No audio file linked yet — tap "+" to upload an MP3/WAV or import from Google Drive.',
         });
         return;
       }
 
-      if (this.player) {
-        this.player.replace({ uri: sourceUri });
+      if (Platform.OS === 'web' && typeof window !== 'undefined' && typeof window.Audio === 'function') {
+        if (this.webAudio) {
+          this.webAudio.pause();
+          this.webAudio.src = '';
+        }
+        const audio = new window.Audio(sourceUri);
+        audio.volume = this.state.volume;
+        audio.onloadedmetadata = () => {
+          this.emit({ durationSeconds: audio.duration || track.durationSeconds || 0 });
+        };
+        audio.ontimeupdate = () => {
+          this.emit({
+            positionSeconds: audio.currentTime || 0,
+            durationSeconds: audio.duration || this.state.durationSeconds,
+          });
+        };
+        audio.onended = () => {
+          this.emit({ isPlaying: false, positionSeconds: 0 });
+        };
+        audio.onerror = () => {
+          this.emit({
+            isPlaying: false,
+            isBuffering: false,
+            error: 'Browser could not decode this audio format. Try MP3/WAV/M4A.',
+          });
+        };
+        this.webAudio = audio;
+        await audio.play();
+        this.emit({
+          currentTrack: track,
+          isPlaying: true,
+          isBuffering: false,
+          durationSeconds: track.durationSeconds || audio.duration || 0,
+          error: null,
+        });
       } else {
-        this.player = createAudioPlayer({ uri: sourceUri }, { updateInterval: 400, keepAudioSessionActive: true });
+        if (this.player) {
+          this.player.replace({ uri: sourceUri });
+        } else {
+          this.player = createAudioPlayer({ uri: sourceUri }, { updateInterval: 400, keepAudioSessionActive: true });
+        }
+
+        this.player.volume = this.state.volume;
+        try {
+          this.player.setActiveForLockScreen(true, {
+            title: track.title,
+            artist: track.singer || track.albumName || 'Sur Sangrah',
+            albumTitle: track.albumName || track.category,
+          });
+        } catch {
+          // Safe guard when lock-screen controls are unsupported
+        }
+        this.player.play();
+
+        this.startPolling();
+        this.emit({
+          currentTrack: track,
+          isPlaying: true,
+          isBuffering: false,
+          durationSeconds: track.durationSeconds || this.player.duration || 0,
+          error: null,
+        });
       }
 
-      this.player.volume = this.state.volume;
-      this.player.setActiveForLockScreen(true, {
-        title: track.title,
-        artist: track.singer || track.albumName || 'Sur Sangrah',
-        albumTitle: track.albumName || track.category,
-      });
-      this.player.play();
-
-      this.startPolling();
-      this.emit({
-        currentTrack: track,
-        isPlaying: true,
-        isBuffering: false,
-        durationSeconds: track.durationSeconds || this.player.duration || 0,
-        error: null,
-      });
-
-      await activityRepo.log({
-        eventType: 'music_play',
-        recordId: track.id,
-        recordTitle: track.title,
-        metadata: { raag: track.raagName, category: track.category },
-      });
+      await activityRepo
+        .log({
+          eventType: 'music_play',
+          recordId: track.id,
+          recordTitle: track.title,
+          metadata: { raag: track.raagName, category: track.category },
+        })
+        .catch(() => undefined);
     } catch (err) {
       this.emit({
+        currentTrack: track,
         isPlaying: false,
         isBuffering: false,
         error: err instanceof Error ? err.message : 'Unable to play audio track.',
@@ -126,6 +174,19 @@ class AudioPlayerService {
   }
 
   togglePlayPause(): void {
+    if (Platform.OS === 'web' && this.webAudio) {
+      if (this.state.isPlaying) {
+        this.webAudio.pause();
+        this.emit({ isPlaying: false });
+      } else {
+        void this.webAudio.play().catch((err) => {
+          this.emit({ error: err instanceof Error ? err.message : 'Playback blocked by browser.' });
+        });
+        this.emit({ isPlaying: true });
+      }
+      return;
+    }
+
     if (!this.player) return;
     if (this.state.isPlaying) {
       this.player.pause();
@@ -137,13 +198,22 @@ class AudioPlayerService {
   }
 
   async seekTo(seconds: number): Promise<void> {
+    const target = Math.max(0, seconds);
+    if (Platform.OS === 'web' && this.webAudio) {
+      this.webAudio.currentTime = target;
+      this.emit({ positionSeconds: target });
+      return;
+    }
     if (!this.player) return;
-    await this.player.seekTo(Math.max(0, seconds));
-    this.emit({ positionSeconds: seconds });
+    await this.player.seekTo(target);
+    this.emit({ positionSeconds: target });
   }
 
   setVolume(volume: number): void {
     const clamped = Math.max(0, Math.min(1, volume));
+    if (this.webAudio) {
+      this.webAudio.volume = clamped;
+    }
     if (this.player) {
       this.player.volume = clamped;
     }
@@ -151,15 +221,24 @@ class AudioPlayerService {
   }
 
   stop(): void {
+    if (this.webAudio) {
+      this.webAudio.pause();
+      this.webAudio.src = '';
+      this.webAudio = null;
+    }
     if (this.player) {
       this.player.pause();
-      this.player.clearLockScreenControls();
+      try {
+        this.player.clearLockScreenControls();
+      } catch {
+        // Ignore on unsupported platforms
+      }
     }
     if (this.pollTimer) {
       clearInterval(this.pollTimer);
       this.pollTimer = null;
     }
-    this.emit({ currentTrack: null, isPlaying: false, positionSeconds: 0, durationSeconds: 0 });
+    this.emit({ currentTrack: null, isPlaying: false, positionSeconds: 0, durationSeconds: 0, error: null });
   }
 
   private startPolling(): void {

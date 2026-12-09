@@ -15,6 +15,7 @@ export interface GujaratiPanchangDay {
   nakshatraGuj: string;
   nakshatraEn: string;
   festivals: string[];
+  publicHolidays: string[];
   isAuspicious: boolean;
   fullGujaratiLabel: string;
   fullEnglishLabel: string;
@@ -182,55 +183,123 @@ function getLunarLongitude(jd: number): number {
   return norm360(Lp + corr);
 }
 
-function getFestivalsForDay(params: {
+function getFestivalsAndHolidaysForDay(params: {
   monthIndex: number; // 0=Chaitra..11=Fagan
   pakshaEn: 'Shukla' | 'Krishna';
   tithiInPaksha: number;
   gregorianMonth: number;
   gregorianDay: number;
-}): string[] {
-  const { monthIndex, pakshaEn, tithiInPaksha, gregorianMonth, gregorianDay } = params;
+  dayOfWeek: number;
+}): { festivals: string[]; publicHolidays: string[] } {
+  const { monthIndex, pakshaEn, tithiInPaksha, gregorianMonth, gregorianDay, dayOfWeek } = params;
   const items: string[] = [];
+  const holidays: string[] = [];
 
   // Recurring monthly devotional observances
-  if (pakshaEn === 'Shukla' && tithiInPaksha === 2) items.push('રામાપીર બીજ (Ramdevpir Beej)');
-  if (tithiInPaksha === 11) items.push('એકાદશી (Ekadashi)');
+  if (pakshaEn === 'Shukla' && tithiInPaksha === 2) items.push('રામાપીર બીજ');
+  if (tithiInPaksha === 11) {
+    if (monthIndex === 7 && pakshaEn === 'Krishna') items.push('ઉત્પત્તિ એકાદશી');
+    else if (monthIndex === 8 && pakshaEn === 'Shukla') items.push('મોક્ષદા એકાદશી / ગીતા જયંતી');
+    else items.push('એકાદશી (Ekadashi)');
+  }
   if (pakshaEn === 'Shukla' && tithiInPaksha === 15) items.push('પૂનમ (Poonam)');
   if (pakshaEn === 'Krishna' && tithiInPaksha === 15) items.push('અમાસ (Amavasya)');
   if (pakshaEn === 'Shukla' && tithiInPaksha === 4) items.push('વિનાયક ચોથ');
   if (pakshaEn === 'Krishna' && tithiInPaksha === 4) items.push('સંકષ્ટ ચતુર્થી');
-  if (tithiInPaksha === 13) items.push('પ્રદોષ વ્રત');
+  if (tithiInPaksha === 13) {
+    if (dayOfWeek === 0) items.push('રવિ પ્રદોષ');
+    else if (dayOfWeek === 1) items.push('સોમ પ્રદોષ');
+    else items.push('પ્રદોષ વ્રત');
+  }
   if (pakshaEn === 'Krishna' && tithiInPaksha === 14) items.push('શિવરાત્રિ');
+  if (monthIndex === 7 && pakshaEn === 'Krishna' && tithiInPaksha === 8) items.push('કાળ ભૈરવ જયંતી');
+  if (monthIndex === 8 && pakshaEn === 'Shukla' && tithiInPaksha === 15) items.push('શ્રી દત્તાત્રેય જયંતી');
 
   // Major Annual Gujarati & Hindu Festivals (Amanta monthIndex: 0=Chaitra..11=Fagan)
   if (monthIndex === 0 && pakshaEn === 'Shukla' && tithiInPaksha === 1) items.push('ચૈત્રી નવરાત્રિ પ્રારંભ');
-  if (monthIndex === 0 && pakshaEn === 'Shukla' && tithiInPaksha === 9) items.push('શ્રી રામ નવમી (Ram Navami)');
+  if (monthIndex === 0 && pakshaEn === 'Shukla' && tithiInPaksha === 9) {
+    items.push('શ્રી રામ નવમી (Ram Navami)');
+    holidays.push('શ્રી રામ નવમી રજા');
+  }
   if (monthIndex === 0 && pakshaEn === 'Shukla' && tithiInPaksha === 15) items.push('હનુમાન જયંતી');
   if (monthIndex === 1 && pakshaEn === 'Shukla' && tithiInPaksha === 3) items.push('અખાત્રીજ (Akshaya Tritiya)');
   if (monthIndex === 3 && pakshaEn === 'Shukla' && tithiInPaksha === 15) items.push('ગુરુ પૂર્ણિમા (Guru Purnima)');
-  if (monthIndex === 4 && pakshaEn === 'Shukla' && tithiInPaksha === 15) items.push('રક્ષાબંધન (Raksha Bandhan)');
-  if (monthIndex === 4 && pakshaEn === 'Krishna' && tithiInPaksha === 8) items.push('જન્માષ્ટમી (Janmashtami)');
+  if (monthIndex === 4 && pakshaEn === 'Shukla' && tithiInPaksha === 15) {
+    items.push('રક્ષાબંધન (Raksha Bandhan)');
+    holidays.push('રક્ષાબંધન રજા');
+  }
+  if (monthIndex === 4 && pakshaEn === 'Krishna' && tithiInPaksha === 8) {
+    items.push('જન્માષ્ટમી (Janmashtami)');
+    holidays.push('જન્માષ્ટમી જાહેર રજા');
+  }
   if (monthIndex === 5 && pakshaEn === 'Shukla' && tithiInPaksha === 4) items.push('ગણેશ ચતુર્થી');
   if (monthIndex === 5 && pakshaEn === 'Shukla' && tithiInPaksha === 10) items.push('બાબા રામદેવપીર દશમ');
   if (monthIndex === 6 && pakshaEn === 'Shukla' && tithiInPaksha === 1) items.push('નવરાત્રિ પ્રારંભ (Navratri)');
   if (monthIndex === 6 && pakshaEn === 'Shukla' && tithiInPaksha === 8) items.push('મહાઅષ્ટમી');
-  if (monthIndex === 6 && pakshaEn === 'Shukla' && tithiInPaksha === 10) items.push('દશેરા / વિજયાદશમી');
+  if (monthIndex === 6 && pakshaEn === 'Shukla' && tithiInPaksha === 10) {
+    items.push('દશેરા / વિજયાદશમી');
+    holidays.push('દશેરા જાહેર રજા');
+  }
   if (monthIndex === 6 && pakshaEn === 'Shukla' && tithiInPaksha === 15) items.push('શરદ પૂનમ (Sharad Purnima)');
   if (monthIndex === 6 && pakshaEn === 'Krishna' && tithiInPaksha === 13) items.push('ધનતેરસ (Dhanteras)');
-  if (monthIndex === 6 && pakshaEn === 'Krishna' && tithiInPaksha === 15) items.push('દિવાળી (Diwali)');
-  if (monthIndex === 7 && pakshaEn === 'Shukla' && tithiInPaksha === 1) items.push('બેસતું વર્ષ / નૂતન વર્ષાભિનંદન');
-  if (monthIndex === 7 && pakshaEn === 'Shukla' && tithiInPaksha === 2) items.push('ભાઈબીજ');
+  if (monthIndex === 6 && pakshaEn === 'Krishna' && tithiInPaksha === 15) {
+    items.push('દિવાળી (Diwali)');
+    holidays.push('દિવાળી જાહેર રજા');
+  }
+  if (monthIndex === 7 && pakshaEn === 'Shukla' && tithiInPaksha === 1) {
+    items.push('બેસતું વર્ષ / નૂતન વર્ષાભિનંદન');
+    holidays.push('બેસતું વર્ષ રજા');
+  }
+  if (monthIndex === 7 && pakshaEn === 'Shukla' && tithiInPaksha === 2) {
+    items.push('ભાઈબીજ');
+    holidays.push('ભાઈબીજ રજા');
+  }
   if (monthIndex === 7 && pakshaEn === 'Shukla' && tithiInPaksha === 5) items.push('લાભ પાંચમ');
   if (monthIndex === 7 && pakshaEn === 'Shukla' && tithiInPaksha === 11) items.push('દેવ દિવાળી / તુલસી વિવાહ');
   if (monthIndex === 10 && pakshaEn === 'Shukla' && tithiInPaksha === 5) items.push('વસંત પંચમી');
-  if (monthIndex === 10 && pakshaEn === 'Krishna' && tithiInPaksha === 14) items.push('મહાશિવરાત્રિ (Maha Shivratri)');
+  if (monthIndex === 10 && pakshaEn === 'Krishna' && tithiInPaksha === 14) {
+    items.push('મહાશિવરાત્રિ (Maha Shivratri)');
+    holidays.push('મહાશિવરાત્રિ રજા');
+  }
   if (monthIndex === 11 && pakshaEn === 'Shukla' && tithiInPaksha === 15) items.push('હોળી (Holi)');
-  if (monthIndex === 11 && pakshaEn === 'Krishna' && tithiInPaksha === 1) items.push('ધૂળેટી');
+  if (monthIndex === 11 && pakshaEn === 'Krishna' && tithiInPaksha === 1) {
+    items.push('ધૂળેટી');
+    holidays.push('ધૂળેટી જાહેર રજા');
+  }
 
-  // Fixed solar festivals
-  if (gregorianMonth === 1 && gregorianDay === 14) items.push('ઉત્તરાયણ / મકર સંક્રાંતિ');
+  // Fixed solar & national/bank holidays
+  if (gregorianMonth === 1 && gregorianDay === 14) {
+    items.push('ઉત્તરાયણ / મકર સંક્રાંતિ');
+    holidays.push('ઉત્તરાયણ જાહેર રજા');
+  }
+  if (gregorianMonth === 1 && gregorianDay === 26) {
+    items.push('પ્રજાસત્તાક દિન');
+    holidays.push('પ્રજાસત્તાક દિન (26 Jan)');
+  }
+  if (gregorianMonth === 5 && gregorianDay === 1) {
+    items.push('ગુજરાત સ્થાપના દિન');
+    holidays.push('ગુજરાત સ્થાપના દિન રજા');
+  }
+  if (gregorianMonth === 8 && gregorianDay === 15) {
+    items.push('સ્વાતંત્ર્ય દિન');
+    holidays.push('સ્વાતંત્ર્ય દિન (15 Aug)');
+  }
+  if (gregorianMonth === 10 && gregorianDay === 2) {
+    items.push('ગાંધી જયંતી');
+    holidays.push('ગાંધી જયંતી (2 Oct)');
+  }
+  if (gregorianMonth === 12 && gregorianDay === 25) {
+    items.push('નાતાલ (Christmas)');
+    holidays.push('નાતાલ જાહેર રજા');
+  }
 
-  return items;
+  if (dayOfWeek === 6) {
+    const satOrdinal = Math.ceil(gregorianDay / 7);
+    if (satOrdinal === 2) holidays.push('મહિનાનો બીજો શનિવાર');
+    else if (satOrdinal === 4) holidays.push('મહિનાનો ચોથો શનિવાર');
+  }
+
+  return { festivals: items, publicHolidays: holidays };
 }
 
 export function getGujaratiPanchangForYmd(ymd: string): GujaratiPanchangDay {
@@ -296,12 +365,13 @@ export function getGujaratiPanchangForYmd(ymd: string): GujaratiPanchangDay {
   const vaarGuj = VAAR_GUJ[dow];
   const vaarEn = VAAR_EN[dow];
 
-  const festivals = getFestivalsForDay({
+  const { festivals, publicHolidays } = getFestivalsAndHolidaysForDay({
     monthIndex: gujMonthIdx,
     pakshaEn,
     tithiInPaksha,
     gregorianMonth: month,
     gregorianDay: day,
+    dayOfWeek: dow,
   });
 
   const isAuspicious =
@@ -327,8 +397,33 @@ export function getGujaratiPanchangForYmd(ymd: string): GujaratiPanchangDay {
     nakshatraGuj,
     nakshatraEn,
     festivals,
+    publicHolidays,
     isAuspicious,
     fullGujaratiLabel: `વિ.સં. ${toGujDigits(vikramSamvat)} • ${monthMeta.guj} ${pakshaGuj} ${tithiNameGuj} • ${vaarGuj}`,
     fullEnglishLabel: `VS ${vikramSamvat} • ${monthMeta.en} ${pakshaEn} ${tithiNameEn} • ${nakshatraEn}`,
   };
+}
+
+export interface MonthObservanceItem {
+  ymd: string;
+  day: number;
+  kind: 'festival' | 'holiday';
+  label: string;
+}
+
+export function getMonthFestivalsAndHolidays(year: number, monthIndex0to11: number): MonthObservanceItem[] {
+  const monthNum = monthIndex0to11 + 1;
+  const daysInMonth = new Date(year, monthNum, 0).getDate();
+  const out: MonthObservanceItem[] = [];
+  for (let d = 1; d <= daysInMonth; d++) {
+    const ymd = `${year}-${String(monthNum).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
+    const p = getGujaratiPanchangForYmd(ymd);
+    for (const h of p.publicHolidays) {
+      out.push({ ymd, day: d, kind: 'holiday', label: h });
+    }
+    for (const f of p.festivals) {
+      out.push({ ymd, day: d, kind: 'festival', label: f });
+    }
+  }
+  return out;
 }

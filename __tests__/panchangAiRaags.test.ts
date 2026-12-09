@@ -52,6 +52,7 @@ import { setDatabaseAdapter } from '@/db/client';
 import { initializeDatabase, resetDatabaseInitFlag } from '@/db/migrations';
 import { EXTENDED_RAAG_CATALOG } from '@/db/raagCatalog';
 import { raagRepo } from '@/db/repositories/raagRepo';
+import { settingsRepo } from '@/db/repositories/settingsRepo';
 import {
   detectPitchFromPcm,
   estimateBpmFromOnsets,
@@ -59,8 +60,9 @@ import {
   matchAudioSignatureToLibrary,
 } from '@/services/audioAiAnalyzer';
 import { getContextualAiSuggestions } from '@/services/aiSuggestionService';
-import { getGujaratiPanchangForYmd } from '@/services/gujaratiPanchang';
+import { getGujaratiPanchangForYmd, getMonthFestivalsAndHolidays } from '@/services/gujaratiPanchang';
 import { buildDevotionalPrompt, buildThemedPosterPreset } from '@/services/posterAiService';
+import { formatClockRange, formatClockTime } from '@/utils/format';
 import { handleApiRequest } from '../worker/router';
 import { resetWorkerSchemaFlag } from '../worker/schema';
 import type { D1DatabaseLike, D1PreparedStatementLike, WorkerEnv } from '../worker/types';
@@ -264,5 +266,24 @@ describe('Panchang Calendar, 8-Prahar Raags, AI Audio DSP, Admin Self-Login & Po
 
     const prompt = buildDevotionalPrompt('ramapir_santvani', preset.updatedFields);
     expect(prompt).toContain('Ramapir Santvani');
+  });
+
+  test('Global 12h/24h time formatter, hidden shortcuts persistence, and month festivals/holidays work cleanly', async () => {
+    expect(formatClockTime('00:00', '12h')).toBe('12:00 AM');
+    expect(formatClockTime('21:30', '12h')).toBe('9:30 PM');
+    expect(formatClockTime('21:30', '24h')).toBe('21:30');
+    expect(formatClockRange('00:00', '03:00', '12h')).toBe('12:00 AM–3:00 AM');
+
+    const decItems = getMonthFestivalsAndHolidays(2026, 11);
+    expect(decItems.some((item) => item.kind === 'holiday' && item.day === 25)).toBe(true);
+    expect(decItems.some((item) => item.kind === 'festival')).toBe(true);
+
+    await settingsRepo.updateSettings({
+      timeFormat: '24h',
+      hiddenShortcutsJson: JSON.stringify(['recent_activity']),
+    });
+    const updated = await settingsRepo.getSettings();
+    expect(updated.timeFormat).toBe('24h');
+    expect(updated.hiddenShortcutsJson).toContain('recent_activity');
   });
 });

@@ -3,6 +3,7 @@ import { eventRepo } from '@/db/repositories/eventRepo';
 import { musicRepo } from '@/db/repositories/musicRepo';
 import { raagRepo } from '@/db/repositories/raagRepo';
 import type { Bhajan, EventBooking, MusicTrack, Prahar, Raag } from '@/types/models';
+import { formatClockRange } from '@/utils/format';
 import { getGujaratiPanchangForYmd, type GujaratiPanchangDay } from './gujaratiPanchang';
 import { getCurrentPraharSnapshot } from './praharEngine';
 import { secureBackendCredentials } from './storageBackends/secureBackendCredentials';
@@ -130,7 +131,7 @@ export async function getContextualAiSuggestions(options: {
     .slice(0, 6);
 
   const praharLabel = currentPrahar
-    ? `${currentPrahar.gujaratiName} (${currentPrahar.startTime24}–${currentPrahar.endTime24})`
+    ? `${currentPrahar.gujaratiName} (${formatClockRange(currentPrahar.startTime24, currentPrahar.endTime24, snap.timeFormat)})`
     : 'Any Time';
 
   const moduleHeadlines: Record<AiContextModule, string> = {

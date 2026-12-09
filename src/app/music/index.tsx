@@ -1,6 +1,5 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import {
-  Alert,
   FlatList,
   Modal,
   Pressable,
@@ -21,7 +20,7 @@ import {
 } from '@/utils/platformFile';
 import { AiSuggestionsStrip } from '@/components/AiSuggestionsStrip';
 import { AppHeader, Card, Chip, EmptyState, PrimaryButton, SearchInput } from '@/components/ui';
-import { confirmMoveToTrash } from '@/utils/confirmDialog';
+import { confirmMoveToTrash, showNotice } from '@/utils/confirmDialog';
 import { favoriteRepo } from '@/db/repositories/favoriteRepo';
 import { musicRepo } from '@/db/repositories/musicRepo';
 import { SEED_IDS } from '@/db/seed';
@@ -79,34 +78,44 @@ export default function MasterMusicLibraryScreen() {
 
   const handleImportDeviceAudio = async () => {
     if (!canCreateEdit) {
-      Alert.alert('Read-Only Package', 'Your current Access Package does not permit uploading new audio tracks.');
+      showNotice('Read-Only Package', 'Your current Access Package does not permit uploading new audio tracks.');
       return;
     }
-    const res = await DocumentPicker.getDocumentAsync({
-      type: ['audio/mpeg', 'audio/mp4', 'audio/wav', 'audio/aac', 'audio/*'],
-      copyToCacheDirectory: true,
-    });
-    if (res.canceled || res.assets.length === 0) return;
+    try {
+      const res = await DocumentPicker.getDocumentAsync({
+        type: ['audio/*', 'audio/mpeg', 'audio/mp4', 'audio/wav', 'audio/aac'],
+        copyToCacheDirectory: true,
+      });
+      if (res.canceled || res.assets.length === 0) return;
 
-    const asset = res.assets[0];
-    const safeName = asset.name || `track_${Date.now()}.mp3`;
-    const stored = await copyPickedFileToAppStorage('music_library', `${Date.now()}_${safeName}`, asset.uri, asset.size);
+      const asset = res.assets[0];
+      const safeName = asset.name || `track_${Date.now()}.mp3`;
+      const stored = await copyPickedFileToAppStorage(
+        'music_library',
+        `${Date.now()}_${safeName}`,
+        asset.uri,
+        asset.size,
+        asset.mimeType || 'audio/mpeg'
+      );
 
-    const created = await musicRepo.createTrack({
-      title: safeName.replace(/\.[^.]+$/, ''),
-      category: category === 'All' ? 'Audio' : category,
-      mimeType: asset.mimeType || 'audio/mpeg',
-      fileSizeBytes: stored.size,
-      localPath: stored.uri,
-      isDownloaded: true,
-    });
-    bumpRevision();
-    setEditTrack(created);
+      const created = await musicRepo.createTrack({
+        title: safeName.replace(/\.[^.]+$/, ''),
+        category: category === 'All' ? 'Audio' : category,
+        mimeType: asset.mimeType || 'audio/mpeg',
+        fileSizeBytes: stored.size,
+        localPath: stored.uri,
+        isDownloaded: true,
+      });
+      bumpRevision();
+      setEditTrack(created);
+    } catch (err) {
+      showNotice('Upload Audio Error', err instanceof Error ? err.message : 'Unable to upload audio file.');
+    }
   };
 
   const handleBrowseDriveAudio = async () => {
     if (!canCreateEdit) {
-      Alert.alert('Read-Only Package', 'Your current Access Package does not permit importing new Drive audio tracks.');
+      showNotice('Read-Only Package', 'Your current Access Package does not permit importing new Drive audio tracks.');
       return;
     }
     try {
@@ -115,14 +124,14 @@ export default function MasterMusicLibraryScreen() {
       setDriveFiles(audioFiles);
       setDriveModal(true);
     } catch (err) {
-      Alert.alert('Google Drive', err instanceof Error ? err.message : 'Connect Google Drive first.');
+      showNotice('Google Drive', err instanceof Error ? err.message : 'Connect Google Drive first in Cloud Drive settings.');
     }
   };
 
   const handleDownloadOffline = async (track: MusicTrack) => {
     if (!track.cloudFileId) return;
     if (track.isDrmProtected && !canDownloadMedia) {
-      Alert.alert(
+      showNotice(
         'DRM Read-Only Content',
         'This track is DRM protected and can only be streamed inside Sur Sangrah unless Admin grants Download permission.'
       );
@@ -134,7 +143,7 @@ export default function MasterMusicLibraryScreen() {
       await musicRepo.updateTrack(track.id, { localPath: uri, isDownloaded: true });
       bumpRevision();
     } catch (err) {
-      Alert.alert('Download Error', err instanceof Error ? err.message : 'Unable to download track.');
+      showNotice('Download Error', err instanceof Error ? err.message : 'Unable to download track.');
     }
   };
 
@@ -204,6 +213,27 @@ export default function MasterMusicLibraryScreen() {
           </View>
         </View>
         <AiSuggestionsStrip module="music" compact />
+        {playerSnap.error ? (
+          <View
+            style={{
+              backgroundColor: `${colors.warning}1A`,
+              borderColor: colors.warning,
+              borderWidth: 1,
+              borderRadius: 10,
+              paddingHorizontal: 12,
+              paddingVertical: 8,
+              flexDirection: 'row',
+              alignItems: 'center',
+              gap: 8,
+            }}
+          >
+            <Ionicons name="information-circle" size={18} color={colors.warning} />
+            <Text style={{ color: colors.text, fontSize: 12, flex: 1 }}>{playerSnap.error}</Text>
+            <Pressable onPress={() => audioPlayerService.stop()} accessibilityLabel="Dismiss player alert">
+              <Ionicons name="close" size={16} color={colors.textMuted} />
+            </Pressable>
+          </View>
+        ) : null}
       </View>
 
       <FlatList
@@ -223,12 +253,15 @@ export default function MasterMusicLibraryScreen() {
           const isCurrent = playerSnap.currentTrack?.id === item.id;
           return (
             <Card>
-              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}>
+              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
                 <Pressable
                   onPress={() =>
-                    isCurrent ? audioPlayerService.togglePlayPause() : audioPlayerService.playTrack(item)
+                    isCurrent && (playerSnap.isPlaying || playerSnap.error)
+                      ? audioPlayerService.togglePlayPause()
+                      : audioPlayerService.playTrack(item)
                   }
                   style={[styles.playCircle, { backgroundColor: isCurrent ? colors.primary : colors.indigo }]}
+                  accessibilityLabel={isCurrent && playerSnap.isPlaying ? 'Pause Track' : 'Play Track'}
                 >
                   <Ionicons
                     name={isCurrent && playerSnap.isPlaying ? 'pause' : 'play'}
@@ -236,7 +269,7 @@ export default function MasterMusicLibraryScreen() {
                     color="#FFFFFF"
                   />
                 </Pressable>
-                <View style={{ flex: 1 }}>
+                <Pressable onPress={() => handleTrackMenu(item)} style={{ flex: 1 }}>
                   <Text numberOfLines={1} style={{ color: colors.text, fontWeight: '700', fontSize: 15, fontFamily: gujaratiFontBold }}>
                     {item.title}
                   </Text>
@@ -247,10 +280,34 @@ export default function MasterMusicLibraryScreen() {
                   </Text>
                   <Text style={{ color: colors.textMuted, fontSize: 11, marginTop: 2 }}>
                     {item.durationSeconds ? formatDuration(item.durationSeconds) : formatBytes(item.fileSizeBytes)} •{' '}
-                    {item.isDownloaded ? 'Offline Cached' : 'Cloud'}
+                    {item.isDownloaded ? 'Offline Cached' : item.cloudFileId ? 'Cloud Drive' : 'Metadata Only'}
                   </Text>
-                </View>
-                <Pressable onPress={() => handleTrackMenu(item)} style={{ padding: 6 }}>
+                </Pressable>
+                <Pressable
+                  onPress={async () => {
+                    const nextFav = !item.isFavorite;
+                    await musicRepo.updateTrack(item.id, { isFavorite: nextFav });
+                    if (nextFav) {
+                      await favoriteRepo.addToGroup({
+                        groupId: SEED_IDS.favGroupMusic,
+                        targetType: 'music_track',
+                        targetId: item.id,
+                        title: item.title,
+                        subtitle: item.singer || item.category,
+                      });
+                    }
+                    bumpRevision();
+                  }}
+                  style={{ padding: 6 }}
+                  accessibilityLabel="Toggle Favorite"
+                >
+                  <Ionicons
+                    name={item.isFavorite ? 'heart' : 'heart-outline'}
+                    size={19}
+                    color={item.isFavorite ? '#E11D48' : colors.textMuted}
+                  />
+                </Pressable>
+                <Pressable onPress={() => handleTrackMenu(item)} style={{ padding: 6 }} accessibilityLabel="Track Actions">
                   <Ionicons name="ellipsis-vertical" size={18} color={colors.textMuted} />
                 </Pressable>
               </View>
@@ -266,8 +323,9 @@ export default function MasterMusicLibraryScreen() {
         animationType="fade"
         onRequestClose={() => setMenuTrack(null)}
       >
-        <Pressable style={styles.sheetBackdrop} onPress={() => setMenuTrack(null)}>
-          <Pressable style={[styles.sheetCard, { backgroundColor: colors.surface }]} onPress={() => undefined}>
+        <View style={styles.sheetBackdrop}>
+          <Pressable style={StyleSheet.absoluteFill} onPress={() => setMenuTrack(null)} />
+          <View style={[styles.sheetCard, { backgroundColor: colors.surface }]}>
             <Text numberOfLines={1} style={{ color: colors.text, fontWeight: '800', fontSize: 16 }}>
               {menuTrack?.title}
             </Text>
@@ -374,8 +432,8 @@ export default function MasterMusicLibraryScreen() {
               />
             ) : null}
             <PrimaryButton title="Cancel" variant="outline" onPress={() => setMenuTrack(null)} />
-          </Pressable>
-        </Pressable>
+          </View>
+        </View>
       </Modal>
 
       {/* Edit Metadata Modal */}
@@ -444,7 +502,7 @@ export default function MasterMusicLibraryScreen() {
                 title="Save Metadata"
                 onPress={async () => {
                   if (!canCreateEdit) {
-                    Alert.alert('Read-Only', 'Your package does not allow editing metadata.');
+                    showNotice('Read-Only', 'Your package does not allow editing metadata.');
                     return;
                   }
                   await musicRepo.updateTrack(editTrack.id, editTrack);

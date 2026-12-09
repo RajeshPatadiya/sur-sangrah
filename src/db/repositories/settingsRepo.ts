@@ -47,7 +47,9 @@ interface RawSettingsRow {
   drive_root_folder_name: string;
   drive_folder_structure_json: string;
   shortcut_order_json: string;
+  hidden_shortcuts_json?: string;
   bhajan_visible_fields_json: string;
+  time_format?: '12h' | '24h';
   notifications_enabled: number;
   reminder_config_json: string;
   app_lock_enabled: number;
@@ -83,7 +85,9 @@ function mapSettings(row: RawSettingsRow): AppSettings {
     driveRootFolderName: row.drive_root_folder_name || DEFAULT_DRIVE_STRUCTURE.rootName,
     driveFolderStructureJson: row.drive_folder_structure_json,
     shortcutOrderJson: row.shortcut_order_json,
+    hiddenShortcutsJson: row.hidden_shortcuts_json || '[]',
     bhajanVisibleFieldsJson: row.bhajan_visible_fields_json,
+    timeFormat: row.time_format === '24h' ? '24h' : '12h',
     notificationsEnabled: Boolean(row.notifications_enabled),
     reminderConfigJson: row.reminder_config_json,
     appLockEnabled: Boolean(row.app_lock_enabled),
@@ -129,7 +133,7 @@ export const settingsRepo = {
         default_metronome_bpm = ?, default_volume = ?, auto_sync_enabled = ?,
         sync_wifi_only = ?, sync_on_mobile_data = ?, sync_paused = ?,
         sync_modules_json = ?, drive_root_folder_name = ?, drive_folder_structure_json = ?,
-        shortcut_order_json = ?, bhajan_visible_fields_json = ?, notifications_enabled = ?,
+        shortcut_order_json = ?, hidden_shortcuts_json = ?, bhajan_visible_fields_json = ?, time_format = ?, notifications_enabled = ?,
         reminder_config_json = ?, app_lock_enabled = ?, biometric_enabled = ?,
         log_retention_days = ?, media_storage_backend = ?, structured_database_backend = ?,
         remote_db_config_json = ?, updated_at = ?
@@ -156,7 +160,9 @@ export const settingsRepo = {
         next.driveRootFolderName,
         next.driveFolderStructureJson,
         next.shortcutOrderJson,
+        next.hiddenShortcutsJson || '[]',
         next.bhajanVisibleFieldsJson,
+        next.timeFormat === '24h' ? '24h' : '12h',
         next.notificationsEnabled ? 1 : 0,
         next.reminderConfigJson,
         next.appLockEnabled ? 1 : 0,

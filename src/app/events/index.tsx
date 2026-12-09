@@ -24,11 +24,12 @@ import {
   type UpcomingHighlightSummary,
 } from '@/db/repositories/eventRepo';
 import { performanceRepo } from '@/db/repositories/performanceRepo';
-import { getGujaratiPanchangForYmd } from '@/services/gujaratiPanchang';
+import { getGujaratiPanchangForYmd, getMonthFestivalsAndHolidays } from '@/services/gujaratiPanchang';
 import { useAppStore } from '@/stores/useAppStore';
 import { useTheme } from '@/theme/ThemeProvider';
 import type { EventBooking, EventBookingStatus, PerformanceList } from '@/types/models';
 import { confirmMoveToTrash } from '@/utils/confirmDialog';
+import { formatClockTime } from '@/utils/format';
 
 const EVENT_CATEGORIES = [
   'Santvani',
@@ -40,11 +41,11 @@ const EVENT_CATEGORIES = [
   'Private Event',
 ];
 
-const STATUS_OPTIONS: { key: EventBookingStatus; label: string; color: string }[] = [
-  { key: 'booked', label: 'Booked', color: '#D97706' },
-  { key: 'confirmed', label: 'Confirmed', color: '#059669' },
-  { key: 'completed', label: 'Completed', color: '#475569' },
-  { key: 'cancelled', label: 'Cancelled', color: '#DC2626' },
+const STATUS_OPTIONS: { key: EventBookingStatus; label: string; color: string; shortTag: string }[] = [
+  { key: 'booked', label: 'Booked', color: '#EA580C', shortTag: 'BOOKED' },
+  { key: 'confirmed', label: 'Confirmed', color: '#16A34A', shortTag: 'CONF' },
+  { key: 'completed', label: 'Completed', color: '#64748B', shortTag: 'DONE' },
+  { key: 'cancelled', label: 'Cancelled', color: '#DC2626', shortTag: 'CANC' },
 ];
 
 const REMINDER_LEADS: { mins: number; label: string }[] = [
@@ -54,16 +55,18 @@ const REMINDER_LEADS: { mins: number; label: string }[] = [
   { mins: 4320, label: '3 days before' },
 ];
 
-const WEEKDAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+const WEEKDAYS_GUJ = ['રવિ', 'સોમ', 'મંગળ', 'બુધ', 'ગુરુ', 'શુક્ર', 'શનિ'];
 const MONTH_NAMES = [
   'January', 'February', 'March', 'April', 'May', 'June',
   'July', 'August', 'September', 'October', 'November', 'December',
 ];
 
 export default function EventsCalendarScreen() {
-  const { colors, gujaratiFontBold } = useTheme();
+  const { isDark, colors, gujaratiFontBold } = useTheme();
+  const settings = useAppStore((s) => s.settings);
   const dataRevision = useAppStore((s) => s.dataRevision);
   const bumpRevision = useAppStore((s) => s.bumpRevision);
+  const timeFormat: '12h' | '24h' = settings?.timeFormat === '24h' ? '24h' : '12h';
 
   const today = useMemo(() => new Date(), []);
   const todayYmd = useMemo(() => formatLocalYmd(today), [today]);
@@ -254,6 +257,16 @@ export default function EventsCalendarScreen() {
     [selectedDate, todayYmd]
   );
 
+  const monthObservances = useMemo(
+    () => getMonthFestivalsAndHolidays(calYear, calMonth),
+    [calYear, calMonth]
+  );
+
+  const monthPanchangMeta = useMemo(
+    () => getGujaratiPanchangForYmd(`${monthPrefix}-15`),
+    [monthPrefix]
+  );
+
   return (
     <SafeAreaView style={{ flex: 1, backgroundColor: colors.background }} edges={['top']}>
       <AppHeader
@@ -301,7 +314,7 @@ export default function EventsCalendarScreen() {
                   {nextEv.title}
                 </Text>
                 <Text style={styles.highlightMeta}>
-                  {nextEv.eventDate} • {nextEv.eventTime}
+                  {nextEv.eventDate} • {formatClockTime(nextEv.eventTime, timeFormat)}
                   {nextEv.venue ? ` • ${nextEv.venue}` : ''}
                 </Text>
                 {nextEv.organizerName ? (
@@ -331,8 +344,66 @@ export default function EventsCalendarScreen() {
               </LinearGradient>
             ) : null}
 
-            {/* Interactive Monthly Calendar */}
-            <Card style={{ marginTop: 10 }}>
+            {/* Top Festivals & Public Holidays Strip ("તહેવારો અને જાહેર રજાઓ") */}
+            <View
+              style={[
+                styles.observanceBar,
+                { backgroundColor: isDark ? '#1E1B4B' : '#FFFBF5', borderColor: '#C2410C' },
+              ]}
+            >
+              <View style={styles.observanceTitlePill}>
+                <Text style={[styles.observanceTitleText, { fontFamily: gujaratiFontBold }]}>
+                  તહેવારો અને જાહેર રજાઓ
+                </Text>
+              </View>
+              <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ flex: 1 }}>
+                <View style={{ flexDirection: 'row', gap: 8, alignItems: 'center' }}>
+                  {monthObservances.length === 0 ? (
+                    <Text style={{ color: colors.textMuted, fontSize: 11 }}>No major festivals listed</Text>
+                  ) : (
+                    monthObservances.slice(0, 18).map((obs, idx) => (
+                      <Pressable
+                        key={`${obs.ymd}_${idx}`}
+                        onPress={() => {
+                          setSelectedDate(obs.ymd);
+                          setFilterMode('selected');
+                        }}
+                        style={[
+                          styles.obsChip,
+                          {
+                            backgroundColor: isDark ? '#0F172A' : '#FFFFFF',
+                            borderColor: obs.kind === 'holiday' ? '#DC2626' : '#F59E0B',
+                          },
+                        ]}
+                      >
+                        <Text style={{ color: colors.textMuted, fontSize: 10, fontWeight: '700' }}>
+                          {String(obs.day).padStart(2, '0')} {MONTH_NAMES[calMonth].slice(0, 3)}
+                        </Text>
+                        <View
+                          style={[
+                            styles.obsKindTag,
+                            { backgroundColor: obs.kind === 'holiday' ? '#DC2626' : '#F59E0B' },
+                          ]}
+                        >
+                          <Text style={styles.obsKindText}>
+                            {obs.kind === 'holiday' ? 'રજા' : 'તહેવાર'}
+                          </Text>
+                        </View>
+                        <Text
+                          numberOfLines={1}
+                          style={{ color: colors.text, fontSize: 11, fontWeight: '800', fontFamily: gujaratiFontBold }}
+                        >
+                          {obs.label}
+                        </Text>
+                      </Pressable>
+                    ))
+                  )}
+                </View>
+              </ScrollView>
+            </View>
+
+            {/* Interactive Gujarati Panchang & Event Booking Calendar */}
+            <Card style={{ marginTop: 10, padding: 10, backgroundColor: isDark ? colors.surface : '#FFFDF9' }}>
               <View style={styles.calHeader}>
                 <Pressable onPress={() => shiftMonth(-1)} style={styles.calNavBtn}>
                   <Ionicons name="chevron-back" size={18} color={colors.text} />
@@ -344,9 +415,13 @@ export default function EventsCalendarScreen() {
                     setSelectedDate(todayYmd);
                     setFilterMode('selected');
                   }}
+                  style={{ alignItems: 'center' }}
                 >
-                  <Text style={{ color: colors.text, fontWeight: '800', fontSize: 15 }}>
+                  <Text style={{ color: colors.text, fontWeight: '900', fontSize: 15 }}>
                     {MONTH_NAMES[calMonth]} {calYear}
+                  </Text>
+                  <Text style={{ color: '#B45309', fontSize: 11, fontWeight: '800', fontFamily: gujaratiFontBold }}>
+                    {monthPanchangMeta.gujaratiMonth} • વિ.સં. {monthPanchangMeta.vikramSamvat}
                   </Text>
                 </Pressable>
                 <Pressable onPress={() => shiftMonth(1)} style={styles.calNavBtn}>
@@ -355,34 +430,62 @@ export default function EventsCalendarScreen() {
               </View>
 
               <View style={styles.weekRow}>
-                {WEEKDAYS.map((wd) => (
-                  <Text key={wd} style={[styles.weekCell, { color: colors.textMuted }]}>
-                    {wd}
-                  </Text>
+                {WEEKDAYS_GUJ.map((wd) => (
+                  <View key={wd} style={styles.weekHeaderCell}>
+                    <Text style={[styles.weekCellText, { fontFamily: gujaratiFontBold }]}>{wd}</Text>
+                  </View>
                 ))}
               </View>
 
-              <View style={styles.calGrid}>
-                {calendarCells.map((cell) => {
+              <View style={[styles.calGrid, { borderColor: isDark ? colors.border : '#E5D5C5' }]}>
+                {calendarCells.map((cell, idx) => {
+                  const isSunday = idx % 7 === 0;
                   if (!cell.day || !cell.ymd) {
-                    return <View key={cell.key} style={styles.dayCell} />;
+                    return (
+                      <View
+                        key={cell.key}
+                        style={[
+                          styles.dayCell,
+                          {
+                            borderColor: isDark ? colors.border : '#F0E4D7',
+                            backgroundColor: isDark ? 'rgba(255,255,255,0.02)' : '#FAF5EE',
+                          },
+                        ]}
+                      />
+                    );
                   }
                   const dayEvents = eventsByDate.get(cell.ymd) || [];
                   const panchang = getGujaratiPanchangForYmd(cell.ymd);
                   const isToday = cell.ymd === todayYmd;
                   const isSelected = filterMode === 'selected' && selectedDate === cell.ymd;
-                  const hasUrgent = dayEvents.some(
-                    (ev) =>
-                      (ev.status === 'booked' || ev.status === 'confirmed') &&
-                      describeDaysUntilEvent(ev.eventDate, today).isUrgent
-                  );
-                  const dotColor = hasUrgent
-                    ? '#DC2626'
+
+                  const primaryStatus: EventBookingStatus | null = dayEvents.some((e) => e.status === 'booked')
+                    ? 'booked'
                     : dayEvents.some((e) => e.status === 'confirmed')
-                      ? '#059669'
-                      : dayEvents.length > 0
-                        ? colors.primary
-                        : 'transparent';
+                      ? 'confirmed'
+                      : dayEvents.some((e) => e.status === 'completed')
+                        ? 'completed'
+                        : null;
+                  const statusColor =
+                    primaryStatus === 'booked'
+                      ? '#EA580C'
+                      : primaryStatus === 'confirmed'
+                        ? '#16A34A'
+                        : primaryStatus === 'completed'
+                          ? '#64748B'
+                          : null;
+                  const statusShort =
+                    primaryStatus === 'booked'
+                      ? 'BOOKED'
+                      : primaryStatus === 'confirmed'
+                        ? 'CONF'
+                        : primaryStatus === 'completed'
+                          ? 'DONE'
+                          : null;
+
+                  const hasHoliday = panchang.publicHolidays.length > 0;
+                  const hasFestival = panchang.festivals.length > 0;
+                  const primaryNote = panchang.festivals[0] || panchang.publicHolidays[0] || '';
 
                   return (
                     <Pressable
@@ -393,48 +496,131 @@ export default function EventsCalendarScreen() {
                       }}
                       style={[
                         styles.dayCell,
-                        isToday && !isSelected
-                          ? { borderWidth: 1.5, borderColor: colors.primary }
-                          : null,
-                        panchang.festivals.length > 0 && !isSelected
-                          ? { backgroundColor: `${colors.saffron}14` }
-                          : null,
-                        isSelected ? { backgroundColor: colors.indigo } : null,
+                        {
+                          borderColor: isSelected
+                            ? '#D97706'
+                            : statusColor
+                              ? statusColor
+                              : isDark
+                                ? colors.border
+                                : '#ECDDCF',
+                          borderWidth: isSelected || statusColor ? 1.5 : 0.75,
+                          backgroundColor: isSelected
+                            ? isDark
+                              ? '#312E81'
+                              : '#FEF3C7'
+                            : statusColor
+                              ? `${statusColor}16`
+                              : isSunday && !isDark
+                                ? '#FFF5F5'
+                                : isDark
+                                  ? colors.surface
+                                  : '#FFFFFF',
+                        },
                       ]}
                     >
-                      <Text
-                        style={{
-                          color: isSelected ? '#FFFFFF' : hasUrgent ? '#DC2626' : colors.text,
-                          fontWeight: isToday || dayEvents.length > 0 ? '800' : '600',
-                          fontSize: 13,
-                        }}
-                      >
-                        {cell.day}
-                      </Text>
+                      {/* Top: Day Number + Moon/Booking Pill */}
+                      <View style={styles.cellTopRow}>
+                        <View
+                          style={[
+                            styles.dayNumCircle,
+                            isToday ? { backgroundColor: '#9A3412' } : null,
+                          ]}
+                        >
+                          <Text
+                            style={{
+                              color: isToday
+                                ? '#FFFFFF'
+                                : isSunday
+                                  ? '#B91C1C'
+                                  : isDark
+                                    ? '#F8FAFC'
+                                    : '#1F2937',
+                              fontWeight: '800',
+                              fontSize: 12,
+                            }}
+                          >
+                            {cell.day}
+                          </Text>
+                        </View>
+                        {panchang.tithiNumber === 15 ? (
+                          <View style={[styles.moonDot, { backgroundColor: '#F59E0B' }]} />
+                        ) : panchang.tithiNumber === 30 ? (
+                          <View style={[styles.moonDot, { backgroundColor: '#334155' }]} />
+                        ) : null}
+                      </View>
+
+                      {/* Middle: Tithi & Nakshatra */}
                       <Text
                         numberOfLines={1}
                         style={{
                           fontSize: 8.5,
-                          color: isSelected ? '#FDE68A' : panchang.festivals.length > 0 ? colors.saffron : colors.textMuted,
-                          fontWeight: panchang.festivals.length > 0 ? '800' : '500',
+                          color: isDark ? '#FDE68A' : '#451A03',
+                          fontWeight: '800',
                           fontFamily: gujaratiFontBold,
+                          textAlign: 'center',
                         }}
                       >
-                        {panchang.shortBadge}
+                        {panchang.pakshaGuj} {panchang.tithiNameGuj}
                       </Text>
-                      {dayEvents.length > 0 || panchang.festivals.length > 0 ? (
-                        <View style={{ flexDirection: 'row', gap: 3, marginTop: 1 }}>
-                          {dayEvents.length > 0 ? (
-                            <View style={[styles.eventDot, { backgroundColor: isSelected ? '#FCD34D' : dotColor }]} />
-                          ) : null}
-                          {panchang.festivals.length > 0 ? (
-                            <View style={[styles.eventDot, { backgroundColor: isSelected ? '#FFFFFF' : '#F59E0B' }]} />
-                          ) : null}
+                      <Text
+                        numberOfLines={1}
+                        style={{
+                          fontSize: 7.5,
+                          color: isDark ? '#94A3B8' : '#78716C',
+                          textAlign: 'center',
+                        }}
+                      >
+                        {panchang.nakshatraGuj}
+                      </Text>
+
+                      {/* Bottom: Booking Highlight OR Festival/Holiday */}
+                      {statusColor && statusShort ? (
+                        <View style={[styles.bookingTag, { backgroundColor: statusColor }]}>
+                          <Text numberOfLines={1} style={styles.bookingTagText}>
+                            {statusShort}{dayEvents.length > 1 ? ` +${dayEvents.length - 1}` : ''}
+                          </Text>
                         </View>
+                      ) : primaryNote ? (
+                        <Text
+                          numberOfLines={1}
+                          style={{
+                            fontSize: 7.5,
+                            color: hasHoliday ? '#DC2626' : '#B45309',
+                            fontWeight: '700',
+                            fontFamily: gujaratiFontBold,
+                            marginTop: 1,
+                          }}
+                        >
+                          {hasHoliday ? '🏛 ' : hasFestival ? '✦ ' : ''}
+                          {primaryNote}
+                        </Text>
                       ) : null}
                     </Pressable>
                   );
                 })}
+              </View>
+
+              {/* Status & Panchang Legend */}
+              <View style={styles.legendRow}>
+                <View style={styles.legendItem}>
+                  <View style={[styles.legendDot, { backgroundColor: '#EA580C' }]} />
+                  <Text style={[styles.legendText, { color: colors.textSecondary }]}>Booked</Text>
+                </View>
+                <View style={styles.legendItem}>
+                  <View style={[styles.legendDot, { backgroundColor: '#16A34A' }]} />
+                  <Text style={[styles.legendText, { color: colors.textSecondary }]}>Confirmed</Text>
+                </View>
+                <View style={styles.legendItem}>
+                  <View style={[styles.legendDot, { backgroundColor: '#64748B' }]} />
+                  <Text style={[styles.legendText, { color: colors.textSecondary }]}>Completed</Text>
+                </View>
+                <View style={styles.legendItem}>
+                  <Text style={{ color: '#B45309', fontSize: 10, fontWeight: '800' }}>✦ તહેવાર</Text>
+                </View>
+                <View style={styles.legendItem}>
+                  <Text style={{ color: '#DC2626', fontSize: 10, fontWeight: '800' }}>🏛 રજા</Text>
+                </View>
               </View>
 
               {/* Active Date Gujarati Hindu Panchang Card */}
@@ -453,12 +639,19 @@ export default function EventsCalendarScreen() {
                 <Text style={{ color: colors.textSecondary, fontSize: 11, marginTop: 2 }}>
                   {activePanchang.fullEnglishLabel}
                 </Text>
-                {activePanchang.festivals.length > 0 ? (
+                {activePanchang.festivals.length > 0 || activePanchang.publicHolidays.length > 0 ? (
                   <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6, marginTop: 6 }}>
+                    {activePanchang.publicHolidays.map((hol) => (
+                      <View key={`h_${hol}`} style={[styles.festBadge, { backgroundColor: '#DC262620' }]}>
+                        <Text style={{ color: '#DC2626', fontSize: 11, fontWeight: '800', fontFamily: gujaratiFontBold }}>
+                          🏛 {hol}
+                        </Text>
+                      </View>
+                    ))}
                     {activePanchang.festivals.map((fest) => (
-                      <View key={fest} style={[styles.festBadge, { backgroundColor: '#F59E0B22' }]}>
+                      <View key={`f_${fest}`} style={[styles.festBadge, { backgroundColor: '#F59E0B22' }]}>
                         <Text style={{ color: '#B45309', fontSize: 11, fontWeight: '800', fontFamily: gujaratiFontBold }}>
-                          🪔 {fest}
+                          ✦ {fest}
                         </Text>
                       </View>
                     ))}
@@ -569,8 +762,8 @@ export default function EventsCalendarScreen() {
                 {item.title}
               </Text>
               <Text style={{ color: colors.textSecondary, fontSize: 13, marginTop: 3 }}>
-                📅 {item.eventDate} • ⏰ {item.eventTime}
-                {item.endTime ? ` – ${item.endTime}` : ''}
+                📅 {item.eventDate} • ⏰ {formatClockTime(item.eventTime, timeFormat)}
+                {item.endTime ? ` – ${formatClockTime(item.endTime, timeFormat)}` : ''}
               </Text>
               <Text style={{ color: colors.saffron, fontSize: 11, fontWeight: '700', marginTop: 2, fontFamily: gujaratiFontBold }}>
                 🪔 {evPanchang.fullGujaratiLabel}
@@ -857,20 +1050,71 @@ const styles = StyleSheet.create({
     borderRadius: 14,
   },
   bannerBtnGlassText: { color: '#FFFFFF', fontSize: 12, fontWeight: '700' },
+  observanceBar: {
+    marginTop: 10,
+    borderWidth: 1.5,
+    borderRadius: 12,
+    padding: 8,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  observanceTitlePill: {
+    backgroundColor: '#7C2D12',
+    paddingHorizontal: 10,
+    paddingVertical: 7,
+    borderRadius: 8,
+  },
+  observanceTitleText: { color: '#FFFFFF', fontSize: 11, fontWeight: '800' },
+  obsChip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    borderWidth: 1,
+    borderRadius: 8,
+    paddingHorizontal: 8,
+    paddingVertical: 5,
+  },
+  obsKindTag: { paddingHorizontal: 5, paddingVertical: 1.5, borderRadius: 4 },
+  obsKindText: { color: '#FFFFFF', fontSize: 9, fontWeight: '900' },
   calHeader: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 },
   calNavBtn: { padding: 6 },
-  weekRow: { flexDirection: 'row', marginBottom: 4 },
-  weekCell: { width: '14.28%', textAlign: 'center', fontSize: 11, fontWeight: '700' },
-  calGrid: { flexDirection: 'row', flexWrap: 'wrap' },
+  weekRow: { flexDirection: 'row', backgroundColor: '#7C2D12', borderTopLeftRadius: 8, borderTopRightRadius: 8, overflow: 'hidden' },
+  weekHeaderCell: { width: '14.28%', paddingVertical: 6, alignItems: 'center' },
+  weekCellText: { color: '#FFFFFF', fontSize: 11.5, fontWeight: '800' },
+  calGrid: { flexDirection: 'row', flexWrap: 'wrap', borderLeftWidth: 0.75, borderBottomWidth: 0.75 },
   dayCell: {
     width: '14.28%',
-    minHeight: 50,
+    minHeight: 68,
+    paddingHorizontal: 3,
     paddingVertical: 4,
+    justifyContent: 'space-between',
+    borderRightWidth: 0.75,
+    borderTopWidth: 0.75,
+  },
+  cellTopRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
+  dayNumCircle: {
+    minWidth: 20,
+    height: 20,
+    borderRadius: 10,
     alignItems: 'center',
     justifyContent: 'center',
-    borderRadius: 10,
-    marginVertical: 1,
+    paddingHorizontal: 3,
   },
+  moonDot: { width: 7, height: 7, borderRadius: 4 },
+  bookingTag: { borderRadius: 4, paddingHorizontal: 3, paddingVertical: 1.5, alignItems: 'center', marginTop: 2 },
+  bookingTagText: { color: '#FFFFFF', fontSize: 7.5, fontWeight: '900', letterSpacing: 0.2 },
+  legendRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 10,
+    alignItems: 'center',
+    marginTop: 10,
+    paddingHorizontal: 4,
+  },
+  legendItem: { flexDirection: 'row', alignItems: 'center', gap: 4 },
+  legendDot: { width: 9, height: 9, borderRadius: 5 },
+  legendText: { fontSize: 10.5, fontWeight: '700' },
   panchangBox: {
     marginTop: 10,
     padding: 10,

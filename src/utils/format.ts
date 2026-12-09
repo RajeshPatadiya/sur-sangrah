@@ -47,3 +47,33 @@ export function normalizeSearchText(input: string): string {
     .toLowerCase()
     .trim();
 }
+
+export function formatClockTime(
+  hhmm: string | null | undefined,
+  mode: '12h' | '24h' = '12h'
+): string {
+  if (!hhmm || !hhmm.includes(':')) return hhmm || '';
+  const [hRaw, mRaw] = hhmm.trim().split(':');
+  const hNum = Number(hRaw);
+  const mNum = Number(mRaw);
+  if (Number.isNaN(hNum) || Number.isNaN(mNum)) return hhmm;
+  const h = ((hNum % 24) + 24) % 24;
+  const m = Math.max(0, Math.min(59, mNum));
+  if (mode === '24h') {
+    return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}`;
+  }
+  const period = h >= 12 ? 'PM' : 'AM';
+  const h12 = h % 12 === 0 ? 12 : h % 12;
+  return `${h12}:${String(m).padStart(2, '0')} ${period}`;
+}
+
+export function formatClockRange(
+  start24: string | null | undefined,
+  end24: string | null | undefined,
+  mode: '12h' | '24h' = '12h'
+): string {
+  const s = formatClockTime(start24, mode);
+  const e = formatClockTime(end24, mode);
+  if (s && e) return `${s}–${e}`;
+  return s || e || '';
+}

@@ -72,3 +72,13 @@ export function confirmPermanentDelete(itemLabel: string): Promise<boolean> {
     destructive: true,
   });
 }
+
+export function showNotice(title: string, message: string): void {
+  if (Platform.OS === 'web') {
+    if (typeof window !== 'undefined' && typeof window.alert === 'function') {
+      window.alert(`${title}\n\n${message}`);
+    }
+    return;
+  }
+  Alert.alert(title, message);
+}

@@ -76,6 +76,20 @@ const MIGRATIONS: Migration[] = [
       }
     },
   },
+  {
+    version: 6,
+    name: 'add_global_time_format_and_hidden_shortcuts',
+    up: async (db) => {
+      const cols = await db.getAllAsync<{ name: string }>('PRAGMA table_info(app_settings)');
+      const names = new Set(cols.map((c) => c.name));
+      if (!names.has('time_format')) {
+        await db.execAsync("ALTER TABLE app_settings ADD COLUMN time_format TEXT NOT NULL DEFAULT '12h';");
+      }
+      if (!names.has('hidden_shortcuts_json')) {
+        await db.execAsync("ALTER TABLE app_settings ADD COLUMN hidden_shortcuts_json TEXT NOT NULL DEFAULT '[]';");
+      }
+    },
+  },
 ];
 
 let initialized = false;

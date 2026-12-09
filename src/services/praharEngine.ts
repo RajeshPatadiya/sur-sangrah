@@ -6,6 +6,7 @@ import type { Bhajan, MusicTrack, Prahar, Raag } from '@/types/models';
 
 export interface PraharSnapshot {
   timezone: string;
+  timeFormat: '12h' | '24h';
   formattedTime: string;
   formattedDate: string;
   currentMinutesOfDay: number;
@@ -27,7 +28,11 @@ export function parseTime24ToMinutes(hhmm: string): number {
   return h * 60 + m;
 }
 
-export function getZonedClockParts(date: Date, timezone: string): {
+export function getZonedClockParts(
+  date: Date,
+  timezone: string,
+  timeFormat: '12h' | '24h' = '12h'
+): {
   hours: number;
   minutes: number;
   seconds: number;
@@ -39,7 +44,7 @@ export function getZonedClockParts(date: Date, timezone: string): {
       timeZone: timezone,
       hour: '2-digit',
       minute: '2-digit',
-      hour12: true,
+      hour12: timeFormat !== '24h',
     });
     const dateFmt = new Intl.DateTimeFormat('en-IN', {
       timeZone: timezone,
@@ -131,7 +136,8 @@ export function formatRemainingMinutes(mins: number): string {
 export async function getCurrentPraharSnapshot(referenceDate: Date = new Date()): Promise<PraharSnapshot> {
   const settings = await settingsRepo.getSettings();
   const timezone = settings.timezone || 'Asia/Kolkata';
-  const clock = getZonedClockParts(referenceDate, timezone);
+  const timeFormat: '12h' | '24h' = settings.timeFormat === '24h' ? '24h' : '12h';
+  const clock = getZonedClockParts(referenceDate, timezone, timeFormat);
   const currentMinutesOfDay = clock.hours * 60 + clock.minutes;
 
   const [prahars, raags, allBhajans, allTracks] = await Promise.all([
@@ -165,6 +171,7 @@ export async function getCurrentPraharSnapshot(referenceDate: Date = new Date())
 
   return {
     timezone,
+    timeFormat,
     formattedTime: clock.formattedTime,
     formattedDate: clock.formattedDate,
     currentMinutesOfDay,

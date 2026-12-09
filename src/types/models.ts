@@ -120,7 +120,9 @@ export interface AppSettings {
   driveRootFolderName: string;
   driveFolderStructureJson: string;
   shortcutOrderJson: string;
+  hiddenShortcutsJson?: string;
   bhajanVisibleFieldsJson: string;
+  timeFormat?: '12h' | '24h';
   notificationsEnabled: boolean;
   reminderConfigJson: string;
   appLockEnabled: boolean;
