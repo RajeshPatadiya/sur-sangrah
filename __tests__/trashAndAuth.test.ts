@@ -52,6 +52,8 @@ import { pdfRepo } from '@/db/repositories/pdfRepo';
 import { trashRepo } from '@/db/repositories/trashRepo';
 import { APP_CONFIG } from '@/config/appConfig';
 import {
+  buildWebGoogleImplicitAuthUrl,
+  consumeWebOAuthHashCallback,
   getGoogleOAuthRuntimeConfig,
   getReversedGoogleClientScheme,
 } from '@/services/googleDriveAuth';
@@ -123,5 +125,80 @@ describe('Master Trash Bin & Google Drive OAuth Runtime Guard', () => {
     expect(nativeCfg.redirectUri).toBe('com.googleusercontent.apps.99999-xyz:/oauth2redirect/google');
 
     mutableOauth.iosClientId = prevIos;
+  });
+
+  test('Builds Web implicit OAuth URL without client_secret and consumes hash callback', async () => {
+    const { Platform } = require('react-native') as { Platform: { OS: string } };
+    const prevOs = Platform.OS;
+    const prevWindow = (globalThis as { window?: unknown }).window;
+    const prevFetch = globalThis.fetch;
+
+    const sessionMap = new Map<string, string>();
+    const mockWindow = {
+      location: {
+        origin: 'https://sur-sangrah.example.workers.dev',
+        pathname: '/drive',
+        search: '',
+        hash: '',
+      },
+      sessionStorage: {
+        getItem: (k: string) => sessionMap.get(k) ?? null,
+        setItem: (k: string, v: string) => {
+          sessionMap.set(k, v);
+        },
+        removeItem: (k: string) => {
+          sessionMap.delete(k);
+        },
+      },
+      history: {
+        replaceState: jest.fn((_s, _t, url: string) => {
+          mockWindow.location.hash = '';
+          expect(url).toBe('/drive');
+        }),
+      },
+    };
+    (globalThis as { window?: unknown }).window = mockWindow;
+    Platform.OS = 'web';
+
+    const mutableOauth = APP_CONFIG.oauth as { webClientId: string };
+    const prevWeb = mutableOauth.webClientId;
+    mutableOauth.webClientId = 'web-123.apps.googleusercontent.com';
+
+    try {
+      const built = buildWebGoogleImplicitAuthUrl();
+      expect(built.redirectUri).toBe('https://sur-sangrah.example.workers.dev/drive');
+      const authUrl = new URL(built.authUrl);
+      expect(authUrl.searchParams.get('response_type')).toBe('token');
+      expect(authUrl.searchParams.get('client_id')).toBe('web-123.apps.googleusercontent.com');
+      expect(authUrl.searchParams.get('state')).toBe(built.state);
+
+      sessionMap.set('sur_sangrah_web_oauth_state', built.state);
+      mockWindow.location.hash = `#access_token=tok_abc&expires_in=3600&state=${built.state}`;
+
+      globalThis.fetch = jest.fn(async (url: RequestInfo | URL) => {
+        const s = String(url);
+        if (s.includes('userinfo')) {
+          return {
+            ok: true,
+            json: async () => ({ sub: 'u1', email: 'test@example.com', name: 'Test User' }),
+          } as Response;
+        }
+        return {
+          ok: true,
+          json: async () => ({ storageQuota: { limit: '1000', usage: '100' }, user: {} }),
+        } as Response;
+      }) as typeof fetch;
+
+      const res = await consumeWebOAuthHashCallback();
+      expect(res.handled).toBe(true);
+      expect(res.error).toBeUndefined();
+      expect(res.account?.email).toBe('test@example.com');
+      expect(mockWindow.history.replaceState).toHaveBeenCalledTimes(1);
+    } finally {
+      mutableOauth.webClientId = prevWeb;
+      Platform.OS = prevOs;
+      (globalThis as { window?: unknown }).window = prevWindow;
+      globalThis.fetch = prevFetch;
+    }
   });
 });

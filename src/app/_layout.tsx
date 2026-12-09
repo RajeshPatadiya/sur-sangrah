@@ -1,10 +1,10 @@
 import React, { useEffect, useState } from 'react';
-import { AppState, View } from 'react-native';
+import { AppState, Platform, View } from 'react-native';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { useFonts } from 'expo-font';
-import { Stack } from 'expo-router';
+import { router, Stack } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 import * as Network from 'expo-network';
 import * as SplashScreen from 'expo-splash-screen';
@@ -25,6 +25,7 @@ import { PinLockGate } from '@/components/PinLockGate';
 import { initializeDatabase } from '@/db/migrations';
 import { activityRepo } from '@/db/repositories/activityRepo';
 import { settingsRepo } from '@/db/repositories/settingsRepo';
+import { consumeWebOAuthHashCallback } from '@/services/googleDriveAuth';
 import { registerBackgroundSyncTask, syncEngine } from '@/services/syncEngine';
 import { useAppStore } from '@/stores/useAppStore';
 import { ThemeProvider, useTheme } from '@/theme/ThemeProvider';
@@ -74,6 +75,16 @@ export default function RootLayout() {
     let mounted = true;
     (async () => {
       await initializeDatabase();
+      if (
+        Platform.OS === 'web' &&
+        typeof window !== 'undefined' &&
+        !window.location.pathname.endsWith('/drive')
+      ) {
+        const oauthRes = await consumeWebOAuthHashCallback().catch(() => ({ handled: false }));
+        if (oauthRes.handled) {
+          setTimeout(() => router.replace('/drive'), 0);
+        }
+      }
       await refreshSettings();
       registerBackgroundSyncTask();
       await activityRepo.log({ eventType: 'app_open', recordTitle: 'App Launch' });

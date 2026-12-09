@@ -24,9 +24,11 @@ import { googleDriveApi, type DriveFileMeta } from '@/services/googleDriveApi';
 import {
   completeGoogleSignIn,
   connectWithAccessToken,
+  consumeWebOAuthHashCallback,
   disconnectGoogleDrive,
   getGoogleOAuthRuntimeConfig,
   GOOGLE_DISCOVERY,
+  startWebGoogleImplicitSignIn,
 } from '@/services/googleDriveAuth';
 import { describeStorageMode } from '@/services/storageBackends/backendRegistry';
 import { enableBackgroundSyncSchedule, syncEngine } from '@/services/syncEngine';
@@ -58,6 +60,7 @@ export default function GoogleDriveSyncScreen() {
   const [tokenModal, setTokenModal] = useState(false);
   const [manualToken, setManualToken] = useState('');
   const [connectingToken, setConnectingToken] = useState(false);
+  const [authNotice, setAuthNotice] = useState<string | null>(null);
 
   const oauthRuntime = useMemo(() => getGoogleOAuthRuntimeConfig(), []);
   const effectiveClientId = oauthRuntime.clientId || 'unconfigured-client-id';
@@ -93,15 +96,34 @@ export default function GoogleDriveSyncScreen() {
 
   useEffect(() => {
     void Promise.resolve().then(load);
+    if (Platform.OS === 'web') {
+      consumeWebOAuthHashCallback()
+        .then(async (res) => {
+          if (!res.handled) return;
+          if (res.error) {
+            setAuthNotice(res.error);
+            return;
+          }
+          setAuthNotice(null);
+          await enableBackgroundSyncSchedule();
+          await syncEngine.runSyncNow().catch(() => undefined);
+          bumpRevision();
+          load();
+        })
+        .catch((err) => {
+          setAuthNotice(err instanceof Error ? err.message : 'Unable to finish Google Sign-In.');
+        });
+    }
     return syncEngine.subscribe((st) => {
       setSyncingState({ isSyncing: st.isSyncing, currentItem: st.currentItem });
       if (!st.isSyncing) {
         load().catch(() => undefined);
       }
     });
-  }, [load]);
+  }, [load, bumpRevision]);
 
   useEffect(() => {
+    if (Platform.OS === 'web') return;
     if (response?.type === 'error') {
       Alert.alert(
         'Google Sign-In Error',
@@ -131,15 +153,24 @@ export default function GoogleDriveSyncScreen() {
   }, [response, request?.codeVerifier, oauthRuntime.redirectUri, oauthRuntime.clientId, bumpRevision, load]);
 
   const handleConnect = async () => {
+    setAuthNotice(null);
     if (!oauthRuntime.canUseBrowserOAuth) {
       if (oauthRuntime.blockReason?.includes('Expo Go')) {
         setTokenModal(true);
       } else {
-        Alert.alert(
-          'Google OAuth Configuration Required',
+        const msg =
           oauthRuntime.blockReason ||
-            'Set your Google Cloud OAuth 2.0 Client IDs in .env before connecting Google Drive.'
-        );
+          'Set your Google Cloud OAuth 2.0 Client IDs in .env before connecting Google Drive.';
+        setAuthNotice(msg);
+        Alert.alert('Google OAuth Configuration Required', msg);
+      }
+      return;
+    }
+    if (Platform.OS === 'web') {
+      try {
+        startWebGoogleImplicitSignIn(oauthRuntime.redirectUri);
+      } catch (err) {
+        setAuthNotice(err instanceof Error ? err.message : 'Unable to start Google Sign-In.');
       }
       return;
     }
@@ -282,6 +313,11 @@ export default function GoogleDriveSyncScreen() {
                     OAuth Redirect URI: {oauthRuntime.redirectUri}
                   </Text>
                 )}
+                {authNotice ? (
+                  <Text style={{ color: colors.danger, fontSize: 11, lineHeight: 16 }}>
+                    {authNotice}
+                  </Text>
+                ) : null}
               </View>
             )}
           </View>

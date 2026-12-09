@@ -8,9 +8,14 @@ import { isRunningInExpoGo } from '@/utils/expoRuntime';
 import { nowIso } from '@/utils/id';
 import { deleteSecureItem, getSecureItem, setSecureItem } from '@/utils/secureStorage';
 
-WebBrowser.maybeCompleteAuthSession();
+try {
+  WebBrowser.maybeCompleteAuthSession();
+} catch {
+  // Ignore COOP popup restrictions on web; same-tab redirect handles web OAuth.
+}
 
 const SECURE_KEY_TOKENS = 'sur_sangrah_google_oauth_tokens';
+const WEB_OAUTH_STATE_KEY = 'sur_sangrah_web_oauth_state';
 
 export interface StoredOAuthTokens {
   accessToken: string;
@@ -49,7 +54,10 @@ export function getGoogleOAuthRuntimeConfig(): {
   const webId = APP_CONFIG.oauth.webClientId;
 
   if (Platform.OS === 'web') {
-    const redirectUri = explicitRedirect || AuthSession.makeRedirectUri();
+    const origin =
+      typeof window !== 'undefined' && window.location?.origin ? window.location.origin : '';
+    const redirectUri =
+      explicitRedirect || (origin ? `${origin}/drive` : AuthSession.makeRedirectUri({ path: 'drive' }));
     const configured = Boolean(webId && !webId.startsWith('your-'));
     return {
       clientId: webId,
@@ -263,6 +271,107 @@ export async function completeGoogleSignIn(params: {
   await saveStoredTokens(tokens);
 
   return await fetchAndSaveGoogleProfile(tokens.accessToken);
+}
+
+export function generateWebOAuthState(): string {
+  if (typeof globalThis !== 'undefined' && globalThis.crypto?.getRandomValues) {
+    const bytes = new Uint8Array(16);
+    globalThis.crypto.getRandomValues(bytes);
+    return Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
+  }
+  return `${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 12)}`;
+}
+
+/**
+ * Web SPAs with COOP same-origin headers cannot safely use popup window.opener
+ * or confidential Web Client code exchange without exposing client_secret.
+ * Same-tab OAuth 2.0 token flow avoids both issues cleanly on static web hosts.
+ */
+export function buildWebGoogleImplicitAuthUrl(redirectUri?: string): {
+  authUrl: string;
+  state: string;
+  redirectUri: string;
+} {
+  const cfg = getGoogleOAuthRuntimeConfig();
+  const targetRedirect = redirectUri || cfg.redirectUri;
+  if (!cfg.clientId || cfg.clientId.startsWith('your-')) {
+    throw new Error(
+      'Google Web OAuth Client ID is not configured. Set EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID in Cloudflare Build variables.'
+    );
+  }
+  const state = generateWebOAuthState();
+  const params = new URLSearchParams({
+    client_id: cfg.clientId,
+    redirect_uri: targetRedirect,
+    response_type: 'token',
+    scope: APP_CONFIG.oauth.scopes.join(' '),
+    include_granted_scopes: 'true',
+    prompt: 'select_account',
+    state,
+  });
+  return {
+    authUrl: `${GOOGLE_DISCOVERY.authorizationEndpoint}?${params.toString()}`,
+    state,
+    redirectUri: targetRedirect,
+  };
+}
+
+export function startWebGoogleImplicitSignIn(redirectUri?: string): void {
+  if (typeof window === 'undefined') {
+    throw new Error('Web OAuth redirect is only available in a browser.');
+  }
+  const { authUrl, state } = buildWebGoogleImplicitAuthUrl(redirectUri);
+  window.sessionStorage.setItem(WEB_OAUTH_STATE_KEY, state);
+  window.location.assign(authUrl);
+}
+
+export async function consumeWebOAuthHashCallback(): Promise<{
+  handled: boolean;
+  account?: DriveAccount;
+  error?: string;
+}> {
+  if (Platform.OS !== 'web' || typeof window === 'undefined') {
+    return { handled: false };
+  }
+  const rawHash = window.location.hash;
+  if (!rawHash || rawHash.length < 2) {
+    return { handled: false };
+  }
+
+  const params = new URLSearchParams(rawHash.slice(1));
+  const accessToken = params.get('access_token');
+  const oauthError = params.get('error');
+  const expectedState = window.sessionStorage.getItem(WEB_OAUTH_STATE_KEY);
+
+  if (!accessToken && !(oauthError && expectedState)) {
+    return { handled: false };
+  }
+
+  window.history.replaceState(null, '', `${window.location.pathname}${window.location.search}`);
+  window.sessionStorage.removeItem(WEB_OAUTH_STATE_KEY);
+
+  const returnedState = params.get('state');
+  if (expectedState && returnedState !== expectedState) {
+    return { handled: true, error: 'OAuth state verification failed. Please try connecting again.' };
+  }
+
+  if (oauthError || !accessToken) {
+    return {
+      handled: true,
+      error: params.get('error_description') || oauthError || 'Google authorization was cancelled.',
+    };
+  }
+
+  const expiresInSec = Math.max(60, Number(params.get('expires_in') || 3600));
+  const tokens: StoredOAuthTokens = {
+    accessToken,
+    refreshToken: null,
+    expiresAtMs: Date.now() + expiresInSec * 1000,
+    scope: params.get('scope') || APP_CONFIG.oauth.scopes.join(' '),
+  };
+  await saveStoredTokens(tokens);
+  const account = await fetchAndSaveGoogleProfile(accessToken);
+  return { handled: true, account };
 }
 
 export async function disconnectGoogleDrive(): Promise<void> {
