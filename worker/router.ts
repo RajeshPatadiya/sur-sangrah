@@ -64,6 +64,7 @@ interface RawGlobalSettingsRow {
   default_package_id: string;
   default_storage_mode: CloudGlobalSettings['defaultStorageMode'];
   maintenance_mode: number;
+  allow_admin_self_login?: number;
   updated_at: string;
   updated_by: string | null;
 }
@@ -162,6 +163,7 @@ function mapGlobalSettings(row: RawGlobalSettingsRow): CloudGlobalSettings {
     defaultPackageId: row.default_package_id || 'pkg_reader',
     defaultStorageMode: row.default_storage_mode || 'central_cloud_only',
     maintenanceMode: Boolean(row.maintenance_mode),
+    allowAdminSelfLogin: row.allow_admin_self_login !== 0,
     updatedAt: row.updated_at,
     updatedBy: row.updated_by,
   };
@@ -414,6 +416,7 @@ export async function handleApiRequest(request: Request, env: WorkerEnv): Promis
     const body = (await request.json().catch(() => ({}))) as {
       identifier?: string;
       password?: string;
+      source?: 'end_user_app' | 'admin_portal';
     };
     const identifier = (body.identifier || '').trim().toLowerCase();
     const password = body.password || '';
@@ -434,6 +437,19 @@ export async function handleApiRequest(request: Request, env: WorkerEnv): Promis
     const valid = await verifyPassword(password, uRow.password_hash);
     if (!valid) {
       return json({ error: 'Invalid username/email or password.' }, 401);
+    }
+
+    if (uRow.role === 'admin' && body.source === 'end_user_app') {
+      const gsCheck = await getGlobalSettings(db);
+      if (gsCheck.allowAdminSelfLogin === false) {
+        return json(
+          {
+            error:
+              'Admin login inside the End-User App is disabled by Master Admin settings. Please sign in using the dedicated Master Admin Portal (/admin-portal).',
+          },
+          403
+        );
+      }
     }
 
     const secret = resolveSigningSecret(env);
@@ -941,6 +957,7 @@ export async function handleApiRequest(request: Request, env: WorkerEnv): Promis
             default_accent_color = ?, default_gujarati_font = ?, default_font_scale = ?,
             allow_self_registration = ?, require_admin_approval = ?,
             default_package_id = ?, default_storage_mode = ?, maintenance_mode = ?,
+            allow_admin_self_login = ?,
             updated_at = ?, updated_by = ?
           WHERE id = 'global'`
         )
@@ -958,6 +975,7 @@ export async function handleApiRequest(request: Request, env: WorkerEnv): Promis
           body.defaultPackageId || current.defaultPackageId,
           body.defaultStorageMode || current.defaultStorageMode,
           (body.maintenanceMode ?? current.maintenanceMode) ? 1 : 0,
+          (body.allowAdminSelfLogin ?? current.allowAdminSelfLogin ?? true) ? 1 : 0,
           now,
           ctx.user.id
         )

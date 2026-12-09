@@ -121,11 +121,15 @@ export const cloudApi = {
     return requestJson<CloudBootstrapResponse>('/api/bootstrap', { token: null, baseUrl });
   },
 
-  login(identifier: string, password: string): Promise<CloudAuthSession> {
+  login(
+    identifier: string,
+    password: string,
+    source: 'end_user_app' | 'admin_portal' = 'end_user_app'
+  ): Promise<CloudAuthSession> {
     return requestJson<CloudAuthSession>('/api/auth/login', {
       method: 'POST',
       token: null,
-      body: { identifier, password },
+      body: { identifier, password, source },
     });
   },
 

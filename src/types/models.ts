@@ -534,14 +534,29 @@ export interface PosterLayer {
   opacity: number; // 0..1
   visible: boolean;
   locked?: boolean;
+  zIndex?: number;
   text?: string;
   fontSize?: number;
-  fontFamily?: 'noto_sans_gujarati' | 'noto_serif_gujarati' | 'devanagari' | 'system_bold' | 'system_serif';
+  fontFamily?:
+    | 'noto_sans_gujarati'
+    | 'noto_serif_gujarati'
+    | 'gujarati_calligraphy'
+    | 'english_calligraphy'
+    | 'devanagari'
+    | 'system_bold'
+    | 'system_serif';
+  fontStyle?: 'normal' | 'italic';
+  letterSpacing?: number;
+  textShadowColor?: string;
+  textShadowRadius?: number;
   color?: string;
   align?: 'left' | 'center' | 'right';
   imageUri?: string;
-  cropMode?: 'cover' | 'contain' | 'circle';
-  shapeKind?: 'rect' | 'rounded' | 'circle' | 'divider';
+  cropMode?: 'cover' | 'contain' | 'circle' | 'arch' | 'cutout_glow';
+  faceGlowColor?: string;
+  faceGlowRadius?: number;
+  isLogoLayer?: boolean;
+  shapeKind?: 'rect' | 'rounded' | 'circle' | 'divider' | 'arch_frame';
   fillColor?: string;
   strokeColor?: string;
   strokeWidth?: number;
@@ -554,17 +569,28 @@ export interface PosterLayer {
     | 'temple_bell'
     | 'saffron_flag'
     | 'jyot_diya'
-    | 'om_lotus';
+    | 'om_lotus'
+    | 'thirty_three_jyot'
+    | 'garland_shradhanjali'
+    | 'ramapir_ghodo'
+    | 'trishul_damru';
 }
 
 export interface PosterEventFields {
   artistName: string;
+  heading?: string;
+  subtitle?: string;
   programTitle: string;
   eventDate: string;
   gujaratiDate: string;
+  tithi?: string;
   dayName: string;
   venue: string;
   address: string;
+  locationTheme?: string;
+  dateTheme?: string;
+  socialTheme?: string;
+  posterThemeName?: string;
   startTime: string;
   jyotPragatyaTime: string;
   santvaniStartTime: string;
@@ -583,6 +609,9 @@ export interface PosterTemplate extends BaseEntity {
     | 'garba'
     | 'birthday'
     | 'memorial'
+    | 'shradhanjali'
+    | 'thirty_three_jyot'
+    | 'diwa_jyot'
     | 'artist_promo';
   formatId: PosterFormatId;
   backgroundColor: string;
@@ -768,6 +797,7 @@ export interface CloudGlobalSettings {
   defaultPackageId: string;
   defaultStorageMode: StorageArchitecturePreset;
   maintenanceMode: boolean;
+  allowAdminSelfLogin?: boolean;
   updatedAt: string;
   updatedBy: string | null;
 }

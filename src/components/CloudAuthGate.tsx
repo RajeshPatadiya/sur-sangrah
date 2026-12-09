@@ -49,7 +49,7 @@ export function CloudAuthGate({ children }: { children: React.ReactNode }) {
   const [error, setError] = useState<string | null>(null);
   const [info, setInfo] = useState<string | null>(null);
 
-  if (pathname.startsWith('/auth')) {
+  if (pathname.startsWith('/auth') || pathname.startsWith('/admin-portal')) {
     return <>{children}</>;
   }
 
@@ -78,7 +78,7 @@ export function CloudAuthGate({ children }: { children: React.ReactNode }) {
     setBusy(true);
     try {
       if (mode === 'login') {
-        const session = await login(identifier.trim(), password);
+        const session = await login(identifier.trim(), password, 'end_user_app');
         if (session.user.status === 'approved') {
           await syncEngine.runSyncNow().catch(() => undefined);
           bumpRevision();
@@ -255,6 +255,12 @@ export function CloudAuthGate({ children }: { children: React.ReactNode }) {
               <Pressable onPress={enableOfflineSetupBypass} style={{ marginTop: 12 }}>
                 <Text style={{ color: colors.textMuted, fontSize: 12 }}>
                   Continue in Offline Local Mode
+                </Text>
+              </Pressable>
+
+              <Pressable onPress={() => router.push('/admin-portal' as never)} style={{ marginTop: 10 }}>
+                <Text style={{ color: colors.primary, fontSize: 12, fontWeight: '700' }}>
+                  Master Admin Portal →
                 </Text>
               </Pressable>
             </View>

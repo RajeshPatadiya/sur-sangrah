@@ -38,12 +38,14 @@ export default function PdfBooksLibraryScreen() {
   const bumpRevision = useAppStore((s) => s.bumpRevision);
   const cloudUser = useAuthStore((s) => s.user);
   const effectivePerms = useAuthStore((s) => s.effectivePermissions);
-  const canCreateEdit = canPerformCapability(cloudUser, effectivePerms, 'canCreateEdit');
-  const canDelete = canPerformCapability(cloudUser, effectivePerms, 'canDelete');
-  const canDownloadMedia = canPerformCapability(cloudUser, effectivePerms, 'canDownloadMedia');
-  const canViewDrm = canPerformCapability(cloudUser, effectivePerms, 'canViewDrmContent');
+  const isAdmin = cloudUser?.role === 'admin';
+  const canCreateEdit = isAdmin || canPerformCapability(cloudUser, effectivePerms, 'canCreateEdit');
+  const canDelete = isAdmin || canPerformCapability(cloudUser, effectivePerms, 'canDelete');
+  const canDownloadMedia = isAdmin || canPerformCapability(cloudUser, effectivePerms, 'canDownloadMedia');
+  const canViewDrm = isAdmin || canPerformCapability(cloudUser, effectivePerms, 'canViewDrmContent');
 
   const [books, setBooks] = useState<PDFBook[]>([]);
+  const [menuBook, setMenuBook] = useState<PDFBook | null>(null);
   const [renameDrm, setRenameDrm] = useState(false);
   const [search, setSearch] = useState('');
   const [cat, setCat] = useState('All');
@@ -141,51 +143,7 @@ export default function PdfBooksLibraryScreen() {
   };
 
   const handleBookMenu = (book: PDFBook) => {
-    Alert.alert(book.title, 'PDF Options', [
-      {
-        text: 'Open Reader',
-        onPress: () => router.push(`/pdf/${book.id}?page=${book.lastOpenedPage}` as never),
-      },
-      {
-        text: 'Rename Book',
-        onPress: () => {
-          setRenameBook(book);
-          setRenameTitle(book.title);
-        },
-      },
-      book.isDownloaded && book.cloudFileId
-        ? {
-            text: 'Remove Local Download (Keep Cloud)',
-            onPress: async () => {
-              deleteLocalFileIfExists(book.localPath);
-              await pdfRepo.removeLocalCache(book.id);
-              bumpRevision();
-            },
-          }
-        : book.cloudFileId
-          ? book.isDrmProtected && !canDownloadMedia
-            ? {
-                text: 'DRM Read-Only (Stream In-App)',
-                onPress: () => router.push(`/pdf/${book.id}?page=${book.lastOpenedPage}` as never),
-              }
-            : { text: 'Download Offline', onPress: () => handleDownloadOffline(book) }
-          : { text: 'Offline Copy Only', onPress: () => undefined },
-      ...(canDelete
-        ? [
-            {
-              text: 'Delete Book',
-              style: 'destructive' as const,
-              onPress: async () => {
-                const ok = await confirmMoveToTrash(book.title);
-                if (!ok) return;
-                await pdfRepo.softDeleteBook(book.id);
-                bumpRevision();
-              },
-            },
-          ]
-        : []),
-      { text: 'Cancel', style: 'cancel' },
-    ]);
+    setMenuBook(book);
   };
 
   return (
@@ -299,6 +257,109 @@ export default function PdfBooksLibraryScreen() {
         </SafeAreaView>
       </Modal>
 
+      {/* Triple-Dot Action Sheet Modal (Works on Web, Tablet & Mobile) */}
+      <Modal
+        visible={Boolean(menuBook)}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setMenuBook(null)}
+      >
+        <Pressable style={styles.sheetBackdrop} onPress={() => setMenuBook(null)}>
+          <Pressable style={[styles.sheetCard, { backgroundColor: colors.surface }]} onPress={() => undefined}>
+            <Text numberOfLines={1} style={{ color: colors.text, fontWeight: '800', fontSize: 16 }}>
+              {menuBook?.title}
+            </Text>
+            <Text style={{ color: colors.textMuted, fontSize: 12, marginBottom: 6 }}>
+              {menuBook?.bookCategory} • {formatBytes(menuBook?.fileSizeBytes ?? 0)}
+              {menuBook?.isDrmProtected ? ' • DRM Protected' : ''}
+            </Text>
+
+            <PrimaryButton
+              title="Open Inbuilt Book Reader"
+              icon="book-outline"
+              onPress={() => {
+                if (!menuBook) return;
+                const b = menuBook;
+                setMenuBook(null);
+                router.push(`/pdf/${b.id}?page=${b.lastOpenedPage}` as never);
+              }}
+            />
+
+            {canCreateEdit && menuBook ? (
+              <PrimaryButton
+                title="Rename / Configure DRM"
+                icon="create-outline"
+                variant="outline"
+                onPress={() => {
+                  const b = menuBook;
+                  setMenuBook(null);
+                  setRenameBook(b);
+                  setRenameTitle(b.title);
+                  setRenameDrm(Boolean(b.isDrmProtected));
+                }}
+              />
+            ) : null}
+
+            {menuBook?.isDownloaded && menuBook?.cloudFileId ? (
+              <PrimaryButton
+                title="Remove Local Cache (Keep Cloud)"
+                icon="cloud-done-outline"
+                variant="outline"
+                onPress={async () => {
+                  const b = menuBook;
+                  setMenuBook(null);
+                  deleteLocalFileIfExists(b.localPath);
+                  await pdfRepo.removeLocalCache(b.id);
+                  bumpRevision();
+                }}
+              />
+            ) : menuBook?.cloudFileId ? (
+              menuBook.isDrmProtected && !canDownloadMedia ? (
+                <PrimaryButton
+                  title="DRM Read-Only (Stream In-App)"
+                  icon="lock-closed-outline"
+                  variant="outline"
+                  onPress={() => {
+                    const b = menuBook;
+                    setMenuBook(null);
+                    router.push(`/pdf/${b.id}?page=${b.lastOpenedPage}` as never);
+                  }}
+                />
+              ) : (
+                <PrimaryButton
+                  title="Download Offline"
+                  icon="cloud-download-outline"
+                  variant="outline"
+                  onPress={async () => {
+                    const b = menuBook;
+                    setMenuBook(null);
+                    await handleDownloadOffline(b);
+                  }}
+                />
+              )
+            ) : null}
+
+            {canDelete && menuBook ? (
+              <PrimaryButton
+                title="Move to Master Trash Bin"
+                icon="trash-outline"
+                variant="danger"
+                onPress={async () => {
+                  const b = menuBook;
+                  setMenuBook(null);
+                  const ok = await confirmMoveToTrash(b.title);
+                  if (!ok) return;
+                  await pdfRepo.softDeleteBook(b.id);
+                  bumpRevision();
+                }}
+              />
+            ) : null}
+
+            <PrimaryButton title="Cancel" variant="outline" onPress={() => setMenuBook(null)} />
+          </Pressable>
+        </Pressable>
+      </Modal>
+
       {/* Rename / DRM Modal */}
       <Modal
         visible={Boolean(renameBook)}
@@ -349,5 +410,7 @@ const styles = StyleSheet.create({
   badge: { paddingHorizontal: 8, paddingVertical: 2, borderRadius: 6 },
   backdrop: { flex: 1, backgroundColor: 'rgba(0,0,0,0.5)', alignItems: 'center', justifyContent: 'center', padding: 20 },
   dialog: { width: '100%', maxWidth: 360, borderRadius: 16, padding: 18, gap: 12 },
+  sheetBackdrop: { flex: 1, backgroundColor: 'rgba(0,0,0,0.55)', justifyContent: 'flex-end', padding: 12 },
+  sheetCard: { borderRadius: 20, padding: 18, gap: 8, maxWidth: 520, width: '100%', alignSelf: 'center' },
   input: { borderWidth: 1, borderRadius: 10, padding: 11, fontSize: 15 },
 });

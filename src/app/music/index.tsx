@@ -19,6 +19,7 @@ import {
   deleteLocalFileIfExists,
   getDocumentFileUri,
 } from '@/utils/platformFile';
+import { AiSuggestionsStrip } from '@/components/AiSuggestionsStrip';
 import { AppHeader, Card, Chip, EmptyState, PrimaryButton, SearchInput } from '@/components/ui';
 import { confirmMoveToTrash } from '@/utils/confirmDialog';
 import { favoriteRepo } from '@/db/repositories/favoriteRepo';
@@ -40,12 +41,14 @@ export default function MasterMusicLibraryScreen() {
   const bumpRevision = useAppStore((s) => s.bumpRevision);
   const cloudUser = useAuthStore((s) => s.user);
   const effectivePerms = useAuthStore((s) => s.effectivePermissions);
-  const canCreateEdit = canPerformCapability(cloudUser, effectivePerms, 'canCreateEdit');
-  const canDelete = canPerformCapability(cloudUser, effectivePerms, 'canDelete');
-  const canDownloadMedia = canPerformCapability(cloudUser, effectivePerms, 'canDownloadMedia');
-  const canViewDrm = canPerformCapability(cloudUser, effectivePerms, 'canViewDrmContent');
+  const isAdmin = cloudUser?.role === 'admin';
+  const canCreateEdit = isAdmin || canPerformCapability(cloudUser, effectivePerms, 'canCreateEdit');
+  const canDelete = isAdmin || canPerformCapability(cloudUser, effectivePerms, 'canDelete');
+  const canDownloadMedia = isAdmin || canPerformCapability(cloudUser, effectivePerms, 'canDownloadMedia');
+  const canViewDrm = isAdmin || canPerformCapability(cloudUser, effectivePerms, 'canViewDrmContent');
 
   const [tracks, setTracks] = useState<MusicTrack[]>([]);
+  const [menuTrack, setMenuTrack] = useState<MusicTrack | null>(null);
   const [playlists, setPlaylists] = useState<Playlist[]>([]);
   const [search, setSearch] = useState('');
   const [category, setCategory] = useState('All');
@@ -136,56 +139,7 @@ export default function MasterMusicLibraryScreen() {
   };
 
   const handleTrackMenu = (track: MusicTrack) => {
-    Alert.alert(track.title, 'Track Actions', [
-      { text: 'Play Track', onPress: () => audioPlayerService.playTrack(track) },
-      ...(canCreateEdit ? [{ text: 'Edit Metadata', onPress: () => setEditTrack(track) }] : []),
-      {
-        text: track.isFavorite ? 'Unfavorite' : 'Add to Favorites',
-        onPress: async () => {
-          const nextFav = !track.isFavorite;
-          await musicRepo.updateTrack(track.id, { isFavorite: nextFav });
-          if (nextFav) {
-            await favoriteRepo.addToGroup({
-              groupId: SEED_IDS.favGroupMusic,
-              targetType: 'music_track',
-              targetId: track.id,
-              title: track.title,
-              subtitle: track.singer || track.category,
-            });
-          }
-          bumpRevision();
-        },
-      },
-      track.isDownloaded && track.cloudFileId
-        ? {
-            text: 'Clear Local Cache (Keep Cloud)',
-            onPress: async () => {
-              deleteLocalFileIfExists(track.localPath);
-              await musicRepo.clearLocalCache(track.id);
-              bumpRevision();
-            },
-          }
-        : track.cloudFileId
-          ? track.isDrmProtected && !canDownloadMedia
-            ? { text: 'DRM Stream Only', onPress: () => audioPlayerService.playTrack(track) }
-            : { text: 'Download Offline', onPress: () => handleDownloadOffline(track) }
-          : { text: 'Local Track', onPress: () => undefined },
-      ...(canDelete
-        ? [
-            {
-              text: 'Delete Track',
-              style: 'destructive' as const,
-              onPress: async () => {
-                const ok = await confirmMoveToTrash(track.title);
-                if (!ok) return;
-                await musicRepo.softDeleteTrack(track.id);
-                bumpRevision();
-              },
-            },
-          ]
-        : []),
-      { text: 'Cancel', style: 'cancel' },
-    ]);
+    setMenuTrack(track);
   };
 
   return (
@@ -249,6 +203,7 @@ export default function MasterMusicLibraryScreen() {
             </Pressable>
           </View>
         </View>
+        <AiSuggestionsStrip module="music" compact />
       </View>
 
       <FlatList
@@ -303,6 +258,125 @@ export default function MasterMusicLibraryScreen() {
           );
         }}
       />
+
+      {/* Track Action Sheet Modal */}
+      <Modal
+        visible={Boolean(menuTrack)}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setMenuTrack(null)}
+      >
+        <Pressable style={styles.sheetBackdrop} onPress={() => setMenuTrack(null)}>
+          <Pressable style={[styles.sheetCard, { backgroundColor: colors.surface }]} onPress={() => undefined}>
+            <Text numberOfLines={1} style={{ color: colors.text, fontWeight: '800', fontSize: 16 }}>
+              {menuTrack?.title}
+            </Text>
+            <Text style={{ color: colors.textMuted, fontSize: 12, marginBottom: 6 }}>
+              {menuTrack?.singer || menuTrack?.category || 'Music Track'}
+              {menuTrack?.isDrmProtected ? ' • DRM Protected' : ''}
+            </Text>
+            <PrimaryButton
+              title="Play Track"
+              icon="play"
+              onPress={() => {
+                if (!menuTrack) return;
+                const t = menuTrack;
+                setMenuTrack(null);
+                void audioPlayerService.playTrack(t);
+              }}
+            />
+            {canCreateEdit && menuTrack ? (
+              <PrimaryButton
+                title="Edit Metadata & DRM"
+                icon="create-outline"
+                variant="outline"
+                onPress={() => {
+                  const t = menuTrack;
+                  setMenuTrack(null);
+                  setEditTrack(t);
+                }}
+              />
+            ) : null}
+            {menuTrack ? (
+              <PrimaryButton
+                title={menuTrack.isFavorite ? 'Remove from Favorites' : 'Add to Favorites'}
+                icon={menuTrack.isFavorite ? 'heart-dislike-outline' : 'heart-outline'}
+                variant="outline"
+                onPress={async () => {
+                  const t = menuTrack;
+                  setMenuTrack(null);
+                  const nextFav = !t.isFavorite;
+                  await musicRepo.updateTrack(t.id, { isFavorite: nextFav });
+                  if (nextFav) {
+                    await favoriteRepo.addToGroup({
+                      groupId: SEED_IDS.favGroupMusic,
+                      targetType: 'music_track',
+                      targetId: t.id,
+                      title: t.title,
+                      subtitle: t.singer || t.category,
+                    });
+                  }
+                  bumpRevision();
+                }}
+              />
+            ) : null}
+            {menuTrack?.isDownloaded && menuTrack?.cloudFileId ? (
+              <PrimaryButton
+                title="Clear Local Cache (Keep Cloud)"
+                icon="cloud-done-outline"
+                variant="outline"
+                onPress={async () => {
+                  const t = menuTrack;
+                  setMenuTrack(null);
+                  deleteLocalFileIfExists(t.localPath);
+                  await musicRepo.clearLocalCache(t.id);
+                  bumpRevision();
+                }}
+              />
+            ) : menuTrack?.cloudFileId ? (
+              menuTrack.isDrmProtected && !canDownloadMedia ? (
+                <PrimaryButton
+                  title="DRM Stream Only"
+                  icon="lock-closed-outline"
+                  variant="outline"
+                  onPress={() => {
+                    const t = menuTrack;
+                    setMenuTrack(null);
+                    void audioPlayerService.playTrack(t);
+                  }}
+                />
+              ) : (
+                <PrimaryButton
+                  title="Download Offline"
+                  icon="cloud-download-outline"
+                  variant="outline"
+                  onPress={async () => {
+                    const t = menuTrack;
+                    setMenuTrack(null);
+                    await handleDownloadOffline(t);
+                  }}
+                />
+              )
+            ) : null}
+            {canDelete && menuTrack ? (
+              <PrimaryButton
+                title="Move to Master Trash Bin"
+                icon="trash-outline"
+                variant="danger"
+                onPress={async () => {
+                  const t = menuTrack;
+                  setMenuTrack(null);
+                  const ok = await confirmMoveToTrash(t.title);
+                  if (!ok) return;
+                  await musicRepo.softDeleteTrack(t.id);
+                  bumpRevision();
+                }}
+              />
+            ) : null}
+            <PrimaryButton title="Cancel" variant="outline" onPress={() => setMenuTrack(null)} />
+          </Pressable>
+        </Pressable>
+      </Modal>
 
       {/* Edit Metadata Modal */}
       <Modal visible={Boolean(editTrack)} animationType="slide" onRequestClose={() => setEditTrack(null)}>
@@ -470,5 +544,7 @@ const styles = StyleSheet.create({
   volBar: { flexDirection: 'row', alignItems: 'center', gap: 8, padding: 10, borderRadius: 12, borderWidth: 1 },
   volBtn: { width: 28, height: 28, borderRadius: 8, alignItems: 'center', justifyContent: 'center' },
   playCircle: { width: 44, height: 44, borderRadius: 22, alignItems: 'center', justifyContent: 'center' },
+  sheetBackdrop: { flex: 1, backgroundColor: 'rgba(0,0,0,0.55)', justifyContent: 'flex-end', padding: 12 },
+  sheetCard: { borderRadius: 20, padding: 18, gap: 8, maxWidth: 520, width: '100%', alignSelf: 'center' },
   input: { borderWidth: 1, borderRadius: 10, padding: 11, fontSize: 15 },
 });

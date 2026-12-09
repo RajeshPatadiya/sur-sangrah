@@ -59,7 +59,7 @@ export default function CloudAccountScreen() {
     setStatusMsg(null);
     try {
       if (mode === 'login') {
-        const s = await login(identifier.trim(), password);
+        const s = await login(identifier.trim(), password, 'end_user_app');
         if (s.user.status === 'approved') {
           await syncEngine.runSyncNow().catch(() => undefined);
           bumpRevision();

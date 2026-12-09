@@ -1,4 +1,5 @@
 import { getDatabase, type DatabaseAdapter } from './client';
+import { seedExtendedRaagCatalog } from './raagCatalog';
 import { EVENT_BOOKINGS_TABLE_SQL, SCHEMA_V1_SQL, TAAL_KIT_TABLE_SQL } from './schema';
 import { seedInitialData } from './seed';
 
@@ -62,6 +63,16 @@ const MIGRATIONS: Migration[] = [
         await db.execAsync(
           'ALTER TABLE music_tracks ADD COLUMN is_drm_protected INTEGER NOT NULL DEFAULT 0;'
         );
+      }
+    },
+  },
+  {
+    version: 5,
+    name: 'expand_eight_prahar_raag_catalog',
+    up: async (db) => {
+      const existingCount = await db.getFirstAsync<{ c: number }>('SELECT COUNT(*) as c FROM prahars');
+      if ((existingCount?.c ?? 0) > 0) {
+        await seedExtendedRaagCatalog(db, new Date().toISOString());
       }
     },
   },

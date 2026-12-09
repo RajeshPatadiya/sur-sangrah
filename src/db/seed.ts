@@ -1,5 +1,6 @@
 import { APP_CONFIG, DEFAULT_DRIVE_STRUCTURE } from '@/config/appConfig';
 import type { DatabaseAdapter } from './client';
+import { seedExtendedRaagCatalog } from './raagCatalog';
 
 export const SEED_IDS = {
   settings: 'default-settings',
@@ -218,41 +219,8 @@ export async function seedInitialData(db: DatabaseAdapter): Promise<void> {
       );
     }
 
-    // 5. Classical Raags
-    const raags: [string, string, string, string, string, string, string, string, string, string, string, string, string, string, string, string, string, string, string, number][] = [
-      ['raag-bhairav', 'Bhairav', 'ભૈરવ', 'भैरव', 'Bhairav', 'Sampurna-Sampurna', 'Dha (d)', 'Re (r)', 'S r G M P d N S\'', 'S\' N d P M G r S', 'G M d P, G M r S', '06:00 - 09:00', 'prahar-1', 'Pratham Prahar (Day)', 'Devotional & Solemn', 'Devotional', 'sunrise', '#F59E0B', 'A foundational morning raag evoking deep Bhakti and serenity. Commonly used in Prabhatiya and morning Bhajans.', 1],
-      ['raag-bilawal', 'Alhaiya Bilawal', 'અલ્હૈયા બિલાવલ', 'अल्हैया बिलावल', 'Bilawal', 'Audav-Sampurna', 'Dha (D)', 'Ga (G)', 'S R G P D N S\'', 'S\' n D P, D n D P M G M R S', 'G R G P D N S\'', '06:00 - 09:00', 'prahar-1', 'Pratham Prahar (Day)', 'Peaceful & Bright', 'Classical', 'sunrise', '#EAB308', 'Bright morning raag with gentle komal Nishad touch in descent.', 0],
-      ['raag-jaunpuri', 'Jaunpuri', 'જૌનપુરી', 'जौनपुरी', 'Asavari', 'Shadav-Sampurna', 'Dha (d)', 'Ga (g)', 'S R M P d n S\'', 'S\' n d P M g R S', 'R M P d P, n d P, M g R S', '09:00 - 12:00', 'prahar-2', 'Dwitiya Prahar (Day)', 'Devotional & Contemplative', 'Classical', 'sunny', '#F59E0B', 'Popular late-morning raag suited for classical bandish and traditional bhajans.', 0],
-      ['raag-bhimpalasi', 'Bhimpalasi', 'ભીમપલાસી', 'भीमपलासी', 'Kafi', 'Audav-Sampurna', 'Ma (M)', 'Sa (S)', 'n S g M P n S\'', 'S\' n D P M g R S', 'n S g M P, g M g R S', '12:00 - 15:00', 'prahar-3', 'Tritiya Prahar (Day)', 'Tender & Devotional', 'Classical', 'partly-sunny', '#EA580C', 'Expressive afternoon raag deeply loved in Santvani and classical compositions.', 1],
-      ['raag-multani', 'Multani', 'મુલતાની', 'मुलतानी', 'Todi', 'Audav-Sampurna', 'Pa (P)', 'Sa (S)', 'N S g M# P N S\'', 'S\' N d P M# g r S', 'N S M# g M# P, g r S', '15:00 - 18:00', 'prahar-4', 'Chaturtha Prahar (Day)', 'Introspective', 'Classical', 'sunset', '#D97706', 'Late afternoon sandhiprakash raag with rich resonance.', 0],
-      ['raag-marwa', 'Marwa', 'મારવા', 'मारवा', 'Marwa', 'Shadav-Shadav', 'Re (r)', 'Dha (D)', 'N r G M# D N S\'', 'S\' N D M# G r S', 'D M# G r, G M# D N r S', '15:00 - 18:00', 'prahar-4', 'Chaturtha Prahar (Day)', 'Serene Dusk', 'Classical', 'sunset', '#B45309', 'Sunset raag emphasizing komal Rishabh and shuddha Dhaivat.', 0],
-      ['raag-yaman', 'Yaman (Kalyan)', 'યમન', 'यमन', 'Kalyan', 'Sampurna-Sampurna', 'Ga (G)', 'Ni (N)', 'N R G M# D N S\'', 'S\' N D P M# G R S', 'N R G M# P, M# G R S', '18:00 - 21:00', 'prahar-5', 'Pratham Prahar (Night)', 'Peaceful & Auspicious', 'Devotional', 'moon', '#4338CA', 'Most beloved evening raag for Aarti, Bhajan Sandhya, and Riyaz.', 1],
-      ['raag-bhopali', 'Bhopali', 'ભૂપાલી', 'भूपाली', 'Kalyan', 'Audav-Audav', 'Ga (G)', 'Dha (D)', 'S R G P D S\'', 'S\' D P G R S', 'G R S D S R G, P G D P G R S', '18:00 - 21:00', 'prahar-5', 'Pratham Prahar (Night)', 'Joyful & Pure', 'Devotional', 'moon', '#6366F1', 'Pentatonic evening raag widely used in Bhajans, Garba, and beginner Riyaz.', 1],
-      ['raag-desh', 'Desh', 'દેશ', 'देश', 'Khamaj', 'Audav-Sampurna', 'Re (R)', 'Pa (P)', 'S R M P N S\'', 'S\' n D P M G R G N S', 'R M P N S\', n D P, M G R', '21:00 - 00:00', 'prahar-6', 'Dwitiya Prahar (Night)', 'Romantic & Patriotic', 'Devotional', 'moon', '#0F766E', 'Very popular night raag for Lokgeet, Santvani, and devotional songs.', 1],
-      ['raag-bageshri', 'Bageshri', 'બાગેશ્રી', 'बागेश्री', 'Kafi', 'Audav-Sampurna', 'Ma (M)', 'Sa (S)', 'n S g M D n S\'', 'S\' n D M P D g M g R S', 'D n S M, g M D n D M, g R S', '21:00 - 00:00', 'prahar-6', 'Dwitiya Prahar (Night)', 'Longing & Devotion', 'Classical', 'moon', '#312E81', 'Graceful night raag with emphasis on Madhyam and Dhaivat.', 0],
-      ['raag-darbari', 'Darbari Kanada', 'દરબારી કાનડા', 'दरबारी कानड़ा', 'Asavari', 'Sampurna-Sampurna', 'Re (R)', 'Pa (P)', 'S R g M P d n S\'', 'S\' d n P M P g M R S', 'R g~ R S, d n S, M P d n S\'', '00:00 - 03:00', 'prahar-7', 'Tritiya Prahar (Night)', 'Majestic & Deep', 'Classical', 'sparkles', '#1E1B4B', 'Majestic late-night raag with slow andolan on komal Gandhar.', 0],
-      ['raag-malkauns', 'Malkauns', 'માલકૌંસ', 'मालकौंस', 'Bhairavi', 'Audav-Audav', 'Ma (M)', 'Sa (S)', 'S g M d n S\'', 'S\' n d M g S', 'g M d n d M, g M g S', '00:00 - 03:00', 'prahar-7', 'Tritiya Prahar (Night)', 'Meditative & Energetic', 'Devotional', 'sparkles', '#7C3AED', 'Deep pentatonic midnight raag often used in meditative Santvani.', 0],
-      ['raag-bhairavi', 'Bhairavi', 'ભૈરવી', 'भैरवी', 'Bhairavi', 'Sampurna-Sampurna', 'Ma (M)', 'Sa (S)', 'S r g M P d n S\'', 'S\' n d P M g r S', 'g M d P, g M r S', '03:00 - 06:00 / Concluding', 'prahar-8', 'Chaturtha Prahar (Night)', 'Devotional & Surrender', 'Devotional', 'star', '#0F766E', 'Traditionally concluding raag of Santvani & classical concerts; deeply emotional.', 1],
-    ];
-
-    for (const [id, name, guj, hin, thaat, jaati, vadi, samvadi, aaroh, avaroh, pakad, time, pid, pname, mood, cat, icon, color, desc, fav] of raags) {
-      await db.runAsync(
-        `INSERT OR IGNORE INTO raags (
-          id, name, gujarati_name, hindi_name, thaat, jaati, vadi, samvadi,
-          aaroh, avaroh, pakad, singing_time, prahar_id, prahar_name,
-          mood_rasa, category, icon_key, color_hex, description,
-          special_characteristics, riyaz_notes, is_favorite,
-          created_at, updated_at, version, sync_status
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '', '', ?, ?, ?, 1, 'synced')`,
-        [id, name, guj, hin, thaat, jaati, vadi, samvadi, aaroh, avaroh, pakad, time, pid, pname, mood, cat, icon, color, desc, fav, ts, ts]
-      );
-
-      await db.runAsync(
-        `INSERT OR IGNORE INTO raag_prahar_mappings (id, raag_id, prahar_id, tradition, priority, notes, created_at, updated_at, version, sync_status)
-         VALUES (?, ?, ?, 'Hindustani Classical', 1, '', ?, ?, 1, 'synced')`,
-        [`map-${id}-${pid}`, id, pid, ts, ts]
-      );
-    }
+    // 5. Extended Classical & Devotional Raags across all 8 Prahars
+    await seedExtendedRaagCatalog(db, ts);
 
     // 6. Seed Bhajans & Santvani
     const bhajans: {

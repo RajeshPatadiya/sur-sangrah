@@ -11,10 +11,11 @@ import {
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
-import { router } from 'expo-router';
+import { router, useLocalSearchParams } from 'expo-router';
 import { AppHeader, Card, Chip, EmptyState, PrimaryButton, SearchInput } from '@/components/ui';
 import { raagRepo } from '@/db/repositories/raagRepo';
 import { useAppStore } from '@/stores/useAppStore';
+import { canPerformCapability, useAuthStore } from '@/stores/useAuthStore';
 import { useTheme } from '@/theme/ThemeProvider';
 import type { Prahar, Raag, Thaat } from '@/types/models';
 
@@ -29,16 +30,21 @@ const PRAHAR_ICON_MAP: Record<string, keyof typeof Ionicons.glyphMap> = {
 };
 
 export default function RaagDatabaseScreen() {
+  const { praharId: paramPraharId } = useLocalSearchParams<{ praharId?: string }>();
   const { colors, gujaratiFontBold } = useTheme();
   const dataRevision = useAppStore((s) => s.dataRevision);
   const bumpRevision = useAppStore((s) => s.bumpRevision);
+  const cloudUser = useAuthStore((s) => s.user);
+  const perms = useAuthStore((s) => s.effectivePermissions);
+  const canCreateEdit = cloudUser?.role === 'admin' || canPerformCapability(cloudUser, perms, 'canCreateEdit');
 
   const [raags, setRaags] = useState<Raag[]>([]);
   const [thaats, setThaats] = useState<Thaat[]>([]);
   const [prahars, setPrahars] = useState<Prahar[]>([]);
   const [search, setSearch] = useState('');
   const [thaatFilter, setThaatFilter] = useState('All');
-  const [praharFilter, setPraharFilter] = useState('All');
+  const [praharOverride, setPraharOverride] = useState<string | null>(null);
+  const praharFilter = praharOverride ?? paramPraharId ?? 'All';
   const [moodFilter, setMoodFilter] = useState('All');
   const [favOnly, setFavOnly] = useState(false);
   const [createModal, setCreateModal] = useState(false);
@@ -110,13 +116,15 @@ export default function RaagDatabaseScreen() {
             >
               <Ionicons name="time-outline" size={19} color={colors.primary} />
             </Pressable>
-            <Pressable
-              onPress={() => setCreateModal(true)}
-              style={[styles.hdrBtn, { backgroundColor: colors.primary }]}
-              accessibilityLabel="Add Raag"
-            >
-              <Ionicons name="add" size={22} color="#FFFFFF" />
-            </Pressable>
+            {canCreateEdit ? (
+              <Pressable
+                onPress={() => setCreateModal(true)}
+                style={[styles.hdrBtn, { backgroundColor: colors.primary }]}
+                accessibilityLabel="Add Raag"
+              >
+                <Ionicons name="add" size={22} color="#FFFFFF" />
+              </Pressable>
+            ) : null}
           </View>
         }
       />
@@ -131,14 +139,14 @@ export default function RaagDatabaseScreen() {
           ))}
         </ScrollView>
         <ScrollView horizontal showsHorizontalScrollIndicator={false}>
-          <Chip label="All Prahars" selected={praharFilter === 'All'} onPress={() => setPraharFilter('All')} />
+          <Chip label="All Prahars" selected={praharFilter === 'All'} onPress={() => setPraharOverride('All')} />
           {prahars.map((p) => (
             <Chip
               key={p.id}
               label={p.timeOfDayLabel}
               selected={praharFilter === p.id}
               color={p.colorHex}
-              onPress={() => setPraharFilter(p.id)}
+              onPress={() => setPraharOverride(p.id)}
             />
           ))}
         </ScrollView>

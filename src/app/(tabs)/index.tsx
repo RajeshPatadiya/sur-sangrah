@@ -12,6 +12,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { LinearGradient } from 'expo-linear-gradient';
 import { router } from 'expo-router';
+import { AiSuggestionsStrip } from '@/components/AiSuggestionsStrip';
 import { Card, SectionTitle } from '@/components/ui';
 import { bhajanRepo } from '@/db/repositories/bhajanRepo';
 import { describeDaysUntilEvent, eventRepo, type UpcomingHighlightSummary } from '@/db/repositories/eventRepo';
@@ -54,6 +55,7 @@ const SHORTCUT_CATALOG: Record<string, ShortcutMeta> = {
   music_library: { key: 'music_library', moduleKey: 'music_library', label: 'Music Library', gujLabel: 'સંગીત', icon: 'disc', color: '#0F766E', route: '/music' },
   taal_kit: { key: 'taal_kit', moduleKey: 'taal_kit', label: 'Taal Kit', gujLabel: 'તાલ કિટ', icon: 'pulse', color: '#B45309', route: '/taal-kit' },
   raag_database: { key: 'raag_database', moduleKey: 'raags', label: 'Raag Database', gujLabel: 'રાગ જ્ઞાન', icon: 'sparkles', color: '#7C3AED', route: '/raag' },
+  ai_music_studio: { key: 'ai_music_studio', moduleKey: 'riyaz', label: 'AI Pitch & Song', gujLabel: 'AI સ્વર/ગીત', icon: 'analytics', color: '#2563EB', route: '/ai-studio' },
   riyaz_studio: { key: 'riyaz_studio', moduleKey: 'riyaz', label: 'Riyaz Studio', gujLabel: 'રિયાઝ', icon: 'school', color: '#0284C7', route: '/riyaz/studio' },
   tanpura: { key: 'tanpura', moduleKey: 'riyaz', label: 'Tanpura', gujLabel: 'તાનપુરા', icon: 'radio', color: '#EA580C', route: '/riyaz/tanpura' },
   metronome: { key: 'metronome', moduleKey: 'riyaz', label: 'Metronome', gujLabel: 'તાલ / લય', icon: 'speedometer', color: '#DC2626', route: '/riyaz/metronome' },
@@ -335,21 +337,67 @@ export default function HomeDashboardScreen() {
               {prahar.formattedTime}
             </Text>
 
-            <View style={styles.praharGrid}>
+            <View style={[styles.praharGrid, { flexDirection: width >= 620 ? 'row' : 'column' }]}>
               <View style={styles.praharBox}>
-                <Text style={styles.praharBoxLabel}>Recommended Raags</Text>
-                <Text numberOfLines={2} style={styles.praharBoxValue}>
-                  {prahar.recommendedRaags.length > 0
-                    ? prahar.recommendedRaags.map((r) => `${r.name} (${r.gujaratiName})`).join(', ')
-                    : 'Configure Raags for this Prahar'}
-                </Text>
+                <View style={styles.praharBoxHdr}>
+                  <Text style={styles.praharBoxLabel}>Recommended Raags</Text>
+                  <Pressable
+                    onPress={() =>
+                      router.push(`/raag?praharId=${prahar.currentPrahar?.id}` as never)
+                    }
+                  >
+                    <Text style={styles.viewAllLink}>View All ({prahar.recommendedRaags.length})</Text>
+                  </Pressable>
+                </View>
+                <View style={styles.raagChipWrap}>
+                  {prahar.recommendedRaags.slice(0, 12).map((r) => (
+                    <Pressable
+                      key={r.id}
+                      onPress={() => router.push(`/raag/${r.id}` as never)}
+                      style={styles.miniRaagPill}
+                    >
+                      <Text numberOfLines={1} style={styles.miniRaagText}>
+                        {r.name} ({r.gujaratiName})
+                      </Text>
+                    </Pressable>
+                  ))}
+                  {prahar.recommendedRaags.length === 0 ? (
+                    <Text style={styles.praharBoxValue}>Configure Raags for this Prahar</Text>
+                  ) : null}
+                </View>
               </View>
               <View style={styles.praharBox}>
-                <Text style={styles.praharBoxLabel}>Next Prahar in {prahar.remainingFormatted}</Text>
-                <Text numberOfLines={2} style={styles.praharBoxValue}>
-                  {prahar.nextPrahar?.name}:{' '}
-                  {prahar.nextRecommendedRaags.map((r) => r.name).join(', ') || 'Custom'}
+                <View style={styles.praharBoxHdr}>
+                  <Text style={styles.praharBoxLabel}>Next Prahar ({prahar.remainingFormatted})</Text>
+                  {prahar.nextPrahar ? (
+                    <Pressable
+                      onPress={() =>
+                        router.push(`/raag?praharId=${prahar.nextPrahar?.id}` as never)
+                      }
+                    >
+                      <Text style={styles.viewAllLink}>View All ({prahar.nextRecommendedRaags.length})</Text>
+                    </Pressable>
+                  ) : null}
+                </View>
+                <Text style={{ color: '#FDE68A', fontSize: 11, fontWeight: '700', marginBottom: 4 }}>
+                  {prahar.nextPrahar?.name}
                 </Text>
+                <View style={styles.raagChipWrap}>
+                  {prahar.nextRecommendedRaags.slice(0, 12).map((r) => (
+                    <Pressable
+                      key={r.id}
+                      onPress={() => router.push(`/raag/${r.id}` as never)}
+                      style={styles.miniRaagPill}
+                    >
+                      <Text numberOfLines={1} style={styles.miniRaagText}>
+                        {r.name} ({r.gujaratiName})
+                      </Text>
+                    </Pressable>
+                  ))}
+                  {prahar.nextRecommendedRaags.length === 0 ? (
+                    <Text style={styles.praharBoxValue}>Custom</Text>
+                  ) : null}
+                </View>
               </View>
             </View>
 
@@ -416,6 +464,7 @@ export default function HomeDashboardScreen() {
         </View>
 
         {/* Home Recommendations */}
+        <AiSuggestionsStrip module="home" />
         {hasModuleAccess(cloudUser, perms, 'bhajan_library') ? (
           <>
             <SectionTitle
@@ -607,6 +656,16 @@ const styles = StyleSheet.create({
     padding: 10,
   },
   praharBoxLabel: { color: '#FDE68A', fontSize: 11, fontWeight: '700', marginBottom: 3 },
+  praharBoxHdr: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 4, gap: 4 },
+  viewAllLink: { color: '#FCD34D', fontSize: 11, fontWeight: '800', textDecorationLine: 'underline' },
+  raagChipWrap: { flexDirection: 'row', flexWrap: 'wrap', gap: 4 },
+  miniRaagPill: {
+    backgroundColor: 'rgba(255,255,255,0.14)',
+    paddingHorizontal: 7,
+    paddingVertical: 3,
+    borderRadius: 8,
+  },
+  miniRaagText: { color: '#FFFFFF', fontSize: 10, fontWeight: '600' },
   praharBoxValue: { color: '#FFFFFF', fontSize: 12, fontWeight: '600', lineHeight: 17 },
   praharQuickBtns: { flexDirection: 'row', gap: 10, marginTop: 12 },
   praharActionPill: {

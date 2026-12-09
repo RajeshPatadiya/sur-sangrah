@@ -81,6 +81,46 @@ export function PosterMotifSvg({
           <Polygon points="18,10 54,20 34,27 52,36 18,40" fill="#EA580C" stroke={color} strokeWidth="1.5" />
         </Svg>
       );
+    case 'thirty_three_jyot':
+      return (
+        <Svg width={size} height={size} viewBox="0 0 64 64">
+          <Circle cx="32" cy="32" r="26" fill={color} opacity={0.14} stroke={color} strokeWidth="1.5" />
+          {[0, 1, 2, 3, 4, 5, 6, 7].map((i) => {
+            const ang = (i * Math.PI * 2) / 8;
+            const cx = 32 + Math.cos(ang) * 18;
+            const cy = 32 + Math.sin(ang) * 18;
+            return <Circle key={i} cx={cx} cy={cy} r="3.3" fill="#FDE047" stroke="#EA580C" strokeWidth="1" />;
+          })}
+          <Path d="M32 18 C36 25, 36 31, 32 35 C28 31, 28 25, 32 18 Z" fill="#FDE047" />
+          <Path d="M22 39 C25 46, 39 46, 42 39 Z" fill={color} />
+        </Svg>
+      );
+    case 'garland_shradhanjali':
+      return (
+        <Svg width={size} height={size} viewBox="0 0 64 64">
+          <Circle cx="32" cy="32" r="21" fill="none" stroke="#FBBF24" strokeWidth="5" strokeDasharray="4,3" />
+          <Circle cx="32" cy="32" r="16" fill="none" stroke="#FFFFFF" strokeWidth="2.5" opacity={0.85} />
+          <Path d="M32 21 C35 26, 35 30, 32 33 C29 30, 29 26, 32 21 Z" fill="#FDE047" />
+          <Rect x="29" y="34" width="6" height="10" rx="1.5" fill="#F8FAFC" />
+        </Svg>
+      );
+    case 'ramapir_ghodo':
+      return (
+        <Svg width={size} height={size} viewBox="0 0 64 64">
+          <Line x1="15" y1="10" x2="15" y2="54" stroke={color} strokeWidth="3" />
+          <Polygon points="16,11 42,17 28,22 40,28 16,31" fill="#EA580C" stroke="#FDE047" strokeWidth="1" />
+          <Path d="M24 48 L26 35 L34 30 L42 26 L47 29 L43 35 L48 48 L43 48 L41 40 L31 40 L29 48 Z" fill={color} />
+        </Svg>
+      );
+    case 'trishul_damru':
+      return (
+        <Svg width={size} height={size} viewBox="0 0 64 64">
+          <Line x1="32" y1="8" x2="32" y2="56" stroke={color} strokeWidth="3" />
+          <Path d="M20 12 C20 24, 44 24, 44 12" fill="none" stroke={color} strokeWidth="3" />
+          <Polygon points="24,33 40,33 32,39" fill="#EA580C" />
+          <Polygon points="24,45 40,45 32,39" fill="#EA580C" />
+        </Svg>
+      );
     case 'om_lotus':
     default:
       return (

@@ -23,6 +23,7 @@ const MORE_ITEMS: {
   { moduleKey: 'event_calendar', title: 'Programs & Event Calendar', subtitle: 'Book events, organizer details, advance fees & early reminders', icon: 'calendar', color: '#DC2626', route: '/events' },
   { moduleKey: 'pdf_books', title: 'PDF Books & Reader', subtitle: 'Bhajan & Santvani books, bookmarks, add pages to Performance Lists', icon: 'document-text', color: '#B45309', route: '/pdf' },
   { moduleKey: 'raags', title: 'Raag & Prahar Database', subtitle: 'Classical Raag details, Thaat, Vadi/Samvadi & configurable timetable', icon: 'sparkles', color: '#7C3AED', route: '/raag' },
+  { moduleKey: 'riyaz', title: 'AI Pitch, Tempo & Song Finder', subtitle: 'Detect live vocal pitch, BPM tempo, song identification & AI Prahar picks', icon: 'analytics', color: '#2563EB', route: '/ai-studio' },
   { moduleKey: 'posters', title: 'Master Poster Studio', subtitle: 'Create Santvani, Bhajan Sandhya & event posters with Gujarati fonts', icon: 'image', color: '#9333EA', route: '/poster' },
   { moduleKey: 'toolkit', title: 'Artist Toolkit', subtitle: 'Live stage mode shortcuts, teleprompter, scale & Prahar reference', icon: 'mic', color: '#EA580C', route: '/toolkit' },
   { moduleKey: 'favorites', title: 'Favorites & Collections', subtitle: 'Custom groups for Bhajans, Raags, PDF pages & Performance Lists', icon: 'heart', color: '#E11D48', route: '/favorites' },

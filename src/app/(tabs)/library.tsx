@@ -3,6 +3,7 @@ import { FlatList, Pressable, ScrollView, StyleSheet, Text, View } from 'react-n
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { router, useLocalSearchParams } from 'expo-router';
+import { AiSuggestionsStrip } from '@/components/AiSuggestionsStrip';
 import { MusicLinkButton } from '@/components/MusicLinkButton';
 import { AppHeader, Card, Chip, EmptyState, SearchInput } from '@/components/ui';
 import { bhajanRepo } from '@/db/repositories/bhajanRepo';
@@ -115,6 +116,10 @@ export default function LibraryScreen() {
             <Text style={{ color: colors.text, fontWeight: '600', fontSize: 12 }}>Collections</Text>
           </Pressable>
         </View>
+      </View>
+
+      <View style={{ paddingHorizontal: 14 }}>
+        <AiSuggestionsStrip module="bhajan_library" compact />
       </View>
 
       <FlatList

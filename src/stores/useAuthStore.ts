@@ -29,7 +29,11 @@ interface AuthState {
   globalSettings: CloudGlobalSettings | null;
   authError: string | null;
   initializeAuth: () => Promise<void>;
-  login: (identifier: string, password: string) => Promise<CloudAuthSession>;
+  login: (
+    identifier: string,
+    password: string,
+    source?: 'end_user_app' | 'admin_portal'
+  ) => Promise<CloudAuthSession>;
   register: (params: {
     username: string;
     email: string;
@@ -150,8 +154,8 @@ export const useAuthStore = create<AuthState>((set, get) => ({
     }
   },
 
-  login: async (identifier, password) => {
-    const session = await cloudApi.login(identifier, password);
+  login: async (identifier, password, source = 'end_user_app') => {
+    const session = await cloudApi.login(identifier, password, source);
     await saveCachedSession(session);
     await applyCentralGlobalSettings(session.globalSettings);
     set({

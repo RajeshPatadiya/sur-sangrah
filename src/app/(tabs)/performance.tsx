@@ -13,6 +13,7 @@ import {
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { router } from 'expo-router';
+import { AiSuggestionsStrip } from '@/components/AiSuggestionsStrip';
 import { AppHeader, Card, Chip, EmptyState, PrimaryButton, SearchInput } from '@/components/ui';
 import { performanceRepo } from '@/db/repositories/performanceRepo';
 import { useAppStore } from '@/stores/useAppStore';
@@ -136,6 +137,7 @@ export default function PerformanceListsScreen() {
             onPress={() => setShowArchived((v) => !v)}
           />
         </ScrollView>
+        <AiSuggestionsStrip module="performance" compact />
       </View>
 
       <FlatList

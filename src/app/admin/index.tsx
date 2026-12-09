@@ -13,9 +13,11 @@ import {
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
+import { router } from 'expo-router';
 import { AppHeader, Card, Chip, PrimaryButton, SectionTitle } from '@/components/ui';
 import { buildAllModulesMap, MODULE_CATALOG } from '@/config/accessControl';
 import { categoryRepo } from '@/db/repositories/categoryRepo';
+import { raagRepo } from '@/db/repositories/raagRepo';
 import {
   cloudApi,
   pushAllLocalMasterDataToCloud,
@@ -34,12 +36,14 @@ import type {
   CloudGlobalSettings,
   CloudUser,
   GujaratiFontFamily,
+  Prahar,
+  Raag,
   StorageArchitecturePreset,
   ThemeMode,
 } from '@/types/models';
-import { confirmAction } from '@/utils/confirmDialog';
+import { confirmAction, confirmMoveToTrash } from '@/utils/confirmDialog';
 
-type AdminTab = 'users' | 'packages' | 'settings' | 'master';
+type AdminTab = 'users' | 'packages' | 'settings' | 'raags' | 'master';
 
 export default function AdminControlPanelScreen() {
   const { colors } = useTheme();
@@ -60,6 +64,11 @@ export default function AdminControlPanelScreen() {
   const [masterStats, setMasterStats] = useState<AdminMasterStatsResponse | null>(null);
   const [cloudRecords, setCloudRecords] = useState<AdminCloudRecordItem[]>([]);
   const [selectedEntityFilter, setSelectedEntityFilter] = useState<string>('bhajan');
+  const [adminRaags, setAdminRaags] = useState<Raag[]>([]);
+  const [adminPrahars, setAdminPrahars] = useState<Prahar[]>([]);
+  const [raagSearch, setRaagSearch] = useState('');
+  const [raagPraharFilter, setRaagPraharFilter] = useState('All');
+  const [editingRaag, setEditingRaag] = useState<Partial<Raag> | null>(null);
 
   // Assign Package modal
   const [assigningUser, setAssigningUser] = useState<CloudUser | null>(null);
@@ -100,18 +109,22 @@ export default function AdminControlPanelScreen() {
   const loadAdminData = useCallback(async () => {
     setLoading(true);
     try {
-      const [uRes, pRes, boot, stats, cats] = await Promise.all([
+      const [uRes, pRes, boot, stats, cats, rList, prList] = await Promise.all([
         cloudApi.adminListUsers('all'),
         cloudApi.adminListPackages(),
         cloudApi.bootstrap(),
         cloudApi.adminGetMasterStats(),
         categoryRepo.listCategories(),
+        raagRepo.listRaags(),
+        raagRepo.listPrahars(),
       ]);
       setUsers(uRes.users);
       setPackages(pRes.packages);
       if (boot.globalSettings) setGlobalForm(boot.globalSettings);
       setMasterStats(stats);
       setCategories(cats);
+      setAdminRaags(rList);
+      setAdminPrahars(prList);
       const recRes = await cloudApi.adminListRecords(selectedEntityFilter);
       setCloudRecords(recRes.records);
       setStatusBanner(null);
@@ -295,6 +308,7 @@ export default function AdminControlPanelScreen() {
         />
         <Chip label={`Packages (${packages.length})`} selected={tab === 'packages'} onPress={() => setTab('packages')} />
         <Chip label="Common Config" selected={tab === 'settings'} onPress={() => setTab('settings')} />
+        <Chip label={`Raags & Prahars (${adminRaags.length})`} selected={tab === 'raags'} onPress={() => setTab('raags')} />
         <Chip label="Master Data" selected={tab === 'master'} onPress={() => setTab('master')} />
       </ScrollView>
 
@@ -629,6 +643,20 @@ export default function AdminControlPanelScreen() {
                   />
                 </View>
                 <View style={styles.switchRow}>
+                  <View style={{ flex: 1, paddingRight: 8 }}>
+                    <Text style={{ color: colors.text, fontWeight: '600' }}>
+                      Allow Admin Login in End-User App
+                    </Text>
+                    <Text style={{ color: colors.textMuted, fontSize: 11 }}>
+                      When enabled, Admin can sign in inside the normal user app with full unrestricted access; when disabled, Admin signs in via /admin-portal.
+                    </Text>
+                  </View>
+                  <Switch
+                    value={globalForm.allowAdminSelfLogin !== false}
+                    onValueChange={(v) => setGlobalForm({ ...globalForm, allowAdminSelfLogin: v })}
+                  />
+                </View>
+                <View style={styles.switchRow}>
                   <Text style={{ color: colors.danger, fontWeight: '700', flex: 1 }}>Maintenance Mode (Admin Only)</Text>
                   <Switch
                     value={globalForm.maintenanceMode}
@@ -642,7 +670,159 @@ export default function AdminControlPanelScreen() {
                   onPress={handleSaveGlobalSettings}
                   style={{ marginTop: 14 }}
                 />
+                <PrimaryButton
+                  title="Open Dedicated Admin Portal (/admin-portal)"
+                  icon="shield-checkmark-outline"
+                  variant="outline"
+                  onPress={() => router.push('/admin-portal' as never)}
+                  style={{ marginTop: 8 }}
+                />
               </Card>
+            </>
+          )}
+
+          {/* RAAG & PRAHAR MASTER MANAGEMENT */}
+          {tab === 'raags' && (
+            <>
+              <SectionTitle title="8-Prahar Time Schedule" />
+              <Card>
+                {adminPrahars.map((p, idx) => (
+                  <View key={p.id} style={[styles.statLine, { alignItems: 'center', gap: 8 }]}>
+                    <View style={{ flex: 1 }}>
+                      <Text style={{ color: colors.text, fontWeight: '700', fontSize: 13 }}>
+                        {p.indexNumber}. {p.gujaratiName}
+                      </Text>
+                      <Text style={{ color: colors.textMuted, fontSize: 11 }}>{p.name}</Text>
+                    </View>
+                    <TextInput
+                      value={p.startTime24}
+                      onChangeText={(v) =>
+                        setAdminPrahars((prev) => prev.map((x, i) => (i === idx ? { ...x, startTime24: v } : x)))
+                      }
+                      style={[...inputStyle, { width: 72, textAlign: 'center', paddingVertical: 5 }]}
+                    />
+                    <Text style={{ color: colors.textMuted }}>–</Text>
+                    <TextInput
+                      value={p.endTime24}
+                      onChangeText={(v) =>
+                        setAdminPrahars((prev) => prev.map((x, i) => (i === idx ? { ...x, endTime24: v } : x)))
+                      }
+                      style={[...inputStyle, { width: 72, textAlign: 'center', paddingVertical: 5 }]}
+                    />
+                  </View>
+                ))}
+                <PrimaryButton
+                  title="Save Prahar Timetable & Queue Sync"
+                  icon="time-outline"
+                  onPress={async () => {
+                    setBusyMsg('Updating Prahar timetable...');
+                    try {
+                      for (const p of adminPrahars) {
+                        await raagRepo.updatePraharSchedule(p.id, {
+                          startTime24: p.startTime24,
+                          endTime24: p.endTime24,
+                          name: p.name,
+                        });
+                      }
+                      bumpRevision();
+                      setStatusBanner('Prahar schedule saved locally and queued for sync.');
+                    } finally {
+                      setBusyMsg(null);
+                    }
+                  }}
+                  style={{ marginTop: 10 }}
+                />
+              </Card>
+
+              <SectionTitle
+                title={`Classical & Santvani Raags (${adminRaags.length})`}
+                actionLabel="+ Add Raag"
+                onAction={() =>
+                  setEditingRaag({
+                    name: '',
+                    gujaratiName: '',
+                    hindiName: '',
+                    thaat: 'Kalyan',
+                    jaati: 'Sampurna-Sampurna',
+                    vadi: 'Ga (G)',
+                    samvadi: 'Ni (N)',
+                    aaroh: "S R G M P D N S'",
+                    avaroh: "S' N D P M G R S",
+                    pakad: '',
+                    singingTime: '18:00 - 21:00',
+                    praharId: adminPrahars[4]?.id || 'prahar-5',
+                    praharName: adminPrahars[4]?.name || 'Pratham Prahar (Night)',
+                    moodRasa: 'Devotional',
+                  })
+                }
+              />
+              <TextInput
+                value={raagSearch}
+                onChangeText={setRaagSearch}
+                placeholder="Search Raag name, Gujarati, Thaat..."
+                placeholderTextColor={colors.textMuted}
+                style={[...inputStyle, { marginBottom: 8 }]}
+              />
+              <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ marginBottom: 10 }}>
+                <Chip
+                  label="All Prahars"
+                  selected={raagPraharFilter === 'All'}
+                  onPress={() => setRaagPraharFilter('All')}
+                />
+                {adminPrahars.map((p) => (
+                  <Chip
+                    key={p.id}
+                    label={`${p.indexNumber}. ${p.timeOfDayLabel}`}
+                    selected={raagPraharFilter === p.id}
+                    onPress={() => setRaagPraharFilter(p.id)}
+                  />
+                ))}
+              </ScrollView>
+
+              {adminRaags
+                .filter((r) => {
+                  if (raagPraharFilter !== 'All' && r.praharId !== raagPraharFilter) return false;
+                  if (raagSearch.trim()) {
+                    const q = raagSearch.trim().toLowerCase();
+                    return (
+                      r.name.toLowerCase().includes(q) ||
+                      r.gujaratiName.toLowerCase().includes(q) ||
+                      r.thaat.toLowerCase().includes(q)
+                    );
+                  }
+                  return true;
+                })
+                .map((r) => (
+                  <Card key={r.id}>
+                    <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 10 }}>
+                      <View style={{ flex: 1 }}>
+                        <Text style={{ color: colors.text, fontWeight: '800', fontSize: 15 }}>
+                          {r.name} {r.gujaratiName ? `(${r.gujaratiName})` : ''}
+                        </Text>
+                        <Text style={{ color: colors.textSecondary, fontSize: 12, marginTop: 2 }}>
+                          Thaat: {r.thaat} • {r.praharName} ({r.singingTime})
+                        </Text>
+                        <Text numberOfLines={1} style={{ color: colors.textMuted, fontSize: 11, marginTop: 2 }}>
+                          Aaroh: {r.aaroh} • Vadi: {r.vadi}
+                        </Text>
+                      </View>
+                      <View style={{ flexDirection: 'row', gap: 6 }}>
+                        <Chip label="Edit" selected onPress={() => setEditingRaag(r)} />
+                        <Chip
+                          label="Trash"
+                          color="#DC2626"
+                          onPress={async () => {
+                            const ok = await confirmMoveToTrash(r.name);
+                            if (!ok) return;
+                            await raagRepo.softDeleteRaag(r.id);
+                            bumpRevision();
+                            await loadAdminData();
+                          }}
+                        />
+                      </View>
+                    </View>
+                  </Card>
+                ))}
             </>
           )}
 
@@ -980,6 +1160,131 @@ export default function AdminControlPanelScreen() {
             <View style={{ flexDirection: 'row', gap: 10 }}>
               <PrimaryButton title="Cancel" variant="outline" onPress={() => setPkgModal(false)} style={{ flex: 1 }} />
               <PrimaryButton title="Save Package" onPress={handleSavePackage} style={{ flex: 1 }} />
+            </View>
+          </View>
+        </View>
+      </Modal>
+
+      {/* Create / Edit Raag Modal */}
+      <Modal visible={Boolean(editingRaag)} transparent animationType="slide" onRequestClose={() => setEditingRaag(null)}>
+        <View style={styles.modalBackdrop}>
+          <View style={[styles.modalBox, { backgroundColor: colors.surface, borderColor: colors.border, maxHeight: '90%' }]}>
+            <Text style={{ color: colors.text, fontWeight: '800', fontSize: 16, marginBottom: 8 }}>
+              {editingRaag?.id ? `Edit Raag: ${editingRaag.name}` : 'Create Master Raag'}
+            </Text>
+            {editingRaag ? (
+              <ScrollView style={{ marginBottom: 10 }}>
+                <TextInput
+                  style={inputStyle}
+                  placeholder="Raag Name (English) *"
+                  placeholderTextColor={colors.textMuted}
+                  value={editingRaag.name || ''}
+                  onChangeText={(v) => setEditingRaag({ ...editingRaag, name: v })}
+                />
+                <TextInput
+                  style={[...inputStyle, { marginTop: 8 }]}
+                  placeholder="Gujarati Name (e.g. યમન)"
+                  placeholderTextColor={colors.textMuted}
+                  value={editingRaag.gujaratiName || ''}
+                  onChangeText={(v) => setEditingRaag({ ...editingRaag, gujaratiName: v })}
+                />
+                <TextInput
+                  style={[...inputStyle, { marginTop: 8 }]}
+                  placeholder="Thaat (e.g. Kalyan, Bhairav, Kafi)"
+                  placeholderTextColor={colors.textMuted}
+                  value={editingRaag.thaat || ''}
+                  onChangeText={(v) => setEditingRaag({ ...editingRaag, thaat: v })}
+                />
+                <Text style={[styles.lbl, { color: colors.textSecondary }]}>Assign Prahar</Text>
+                <ScrollView horizontal showsHorizontalScrollIndicator={false}>
+                  {adminPrahars.map((p) => (
+                    <Chip
+                      key={p.id}
+                      label={`${p.indexNumber}. ${p.timeOfDayLabel}`}
+                      selected={editingRaag.praharId === p.id}
+                      onPress={() =>
+                        setEditingRaag({
+                          ...editingRaag,
+                          praharId: p.id,
+                          praharName: p.name,
+                          singingTime: `${p.startTime24} - ${p.endTime24}`,
+                        })
+                      }
+                    />
+                  ))}
+                </ScrollView>
+                <TextInput
+                  style={[...inputStyle, { marginTop: 8 }]}
+                  placeholder="Singing Time Window (e.g. 18:00 - 21:00)"
+                  placeholderTextColor={colors.textMuted}
+                  value={editingRaag.singingTime || ''}
+                  onChangeText={(v) => setEditingRaag({ ...editingRaag, singingTime: v })}
+                />
+                <View style={{ flexDirection: 'row', gap: 8, marginTop: 8 }}>
+                  <TextInput
+                    style={[...inputStyle, { flex: 1 }]}
+                    placeholder="Vadi (e.g. Ga)"
+                    placeholderTextColor={colors.textMuted}
+                    value={editingRaag.vadi || ''}
+                    onChangeText={(v) => setEditingRaag({ ...editingRaag, vadi: v })}
+                  />
+                  <TextInput
+                    style={[...inputStyle, { flex: 1 }]}
+                    placeholder="Samvadi (e.g. Ni)"
+                    placeholderTextColor={colors.textMuted}
+                    value={editingRaag.samvadi || ''}
+                    onChangeText={(v) => setEditingRaag({ ...editingRaag, samvadi: v })}
+                  />
+                </View>
+                <TextInput
+                  style={[...inputStyle, { marginTop: 8 }]}
+                  placeholder="Aaroh (S R G M# D N S')"
+                  placeholderTextColor={colors.textMuted}
+                  value={editingRaag.aaroh || ''}
+                  onChangeText={(v) => setEditingRaag({ ...editingRaag, aaroh: v })}
+                />
+                <TextInput
+                  style={[...inputStyle, { marginTop: 8 }]}
+                  placeholder="Avaroh (S' N D P M# G R S)"
+                  placeholderTextColor={colors.textMuted}
+                  value={editingRaag.avaroh || ''}
+                  onChangeText={(v) => setEditingRaag({ ...editingRaag, avaroh: v })}
+                />
+                <TextInput
+                  style={[...inputStyle, { marginTop: 8 }]}
+                  placeholder="Pakad & Notes"
+                  placeholderTextColor={colors.textMuted}
+                  value={editingRaag.pakad || ''}
+                  onChangeText={(v) => setEditingRaag({ ...editingRaag, pakad: v })}
+                />
+                <TextInput
+                  style={[...inputStyle, { marginTop: 8 }]}
+                  placeholder="Mood / Rasa"
+                  placeholderTextColor={colors.textMuted}
+                  value={editingRaag.moodRasa || ''}
+                  onChangeText={(v) => setEditingRaag({ ...editingRaag, moodRasa: v })}
+                />
+              </ScrollView>
+            ) : null}
+            <View style={{ flexDirection: 'row', gap: 10 }}>
+              <PrimaryButton title="Cancel" variant="outline" onPress={() => setEditingRaag(null)} style={{ flex: 1 }} />
+              <PrimaryButton
+                title="Save Raag"
+                onPress={async () => {
+                  if (!editingRaag?.name?.trim()) {
+                    Alert.alert('Required', 'Enter a Raag name.');
+                    return;
+                  }
+                  await raagRepo.createOrUpdateRaag({
+                    ...editingRaag,
+                    name: editingRaag.name.trim(),
+                  });
+                  setEditingRaag(null);
+                  bumpRevision();
+                  await loadAdminData();
+                }}
+                style={{ flex: 1 }}
+              />
             </View>
           </View>
         </View>

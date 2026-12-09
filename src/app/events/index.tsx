@@ -15,6 +15,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { LinearGradient } from 'expo-linear-gradient';
 import { router } from 'expo-router';
+import { AiSuggestionsStrip } from '@/components/AiSuggestionsStrip';
 import { AppHeader, Card, Chip, EmptyState, PrimaryButton, SearchInput, SectionTitle } from '@/components/ui';
 import {
   describeDaysUntilEvent,
@@ -23,6 +24,7 @@ import {
   type UpcomingHighlightSummary,
 } from '@/db/repositories/eventRepo';
 import { performanceRepo } from '@/db/repositories/performanceRepo';
+import { getGujaratiPanchangForYmd } from '@/services/gujaratiPanchang';
 import { useAppStore } from '@/stores/useAppStore';
 import { useTheme } from '@/theme/ThemeProvider';
 import type { EventBooking, EventBookingStatus, PerformanceList } from '@/types/models';
@@ -247,11 +249,16 @@ export default function EventsCalendarScreen() {
   const nextEv = highlight?.nextEvent ?? null;
   const nextCountdown = nextEv ? describeDaysUntilEvent(nextEv.eventDate, today) : null;
 
+  const activePanchang = useMemo(
+    () => getGujaratiPanchangForYmd(selectedDate || todayYmd),
+    [selectedDate, todayYmd]
+  );
+
   return (
     <SafeAreaView style={{ flex: 1, backgroundColor: colors.background }} edges={['top']}>
       <AppHeader
         title="Programs & Events"
-        subtitle="Bookings • Calendar • Early Alerts"
+        subtitle="Bookings • Gujarati Panchang • Alerts"
         showBack
         rightAction={
           <Pressable
@@ -361,6 +368,7 @@ export default function EventsCalendarScreen() {
                     return <View key={cell.key} style={styles.dayCell} />;
                   }
                   const dayEvents = eventsByDate.get(cell.ymd) || [];
+                  const panchang = getGujaratiPanchangForYmd(cell.ymd);
                   const isToday = cell.ymd === todayYmd;
                   const isSelected = filterMode === 'selected' && selectedDate === cell.ymd;
                   const hasUrgent = dayEvents.some(
@@ -388,24 +396,74 @@ export default function EventsCalendarScreen() {
                         isToday && !isSelected
                           ? { borderWidth: 1.5, borderColor: colors.primary }
                           : null,
+                        panchang.festivals.length > 0 && !isSelected
+                          ? { backgroundColor: `${colors.saffron}14` }
+                          : null,
                         isSelected ? { backgroundColor: colors.indigo } : null,
                       ]}
                     >
                       <Text
                         style={{
                           color: isSelected ? '#FFFFFF' : hasUrgent ? '#DC2626' : colors.text,
-                          fontWeight: isToday || dayEvents.length > 0 ? '800' : '500',
+                          fontWeight: isToday || dayEvents.length > 0 ? '800' : '600',
                           fontSize: 13,
                         }}
                       >
                         {cell.day}
                       </Text>
-                      {dayEvents.length > 0 ? (
-                        <View style={[styles.eventDot, { backgroundColor: isSelected ? '#FCD34D' : dotColor }]} />
+                      <Text
+                        numberOfLines={1}
+                        style={{
+                          fontSize: 8.5,
+                          color: isSelected ? '#FDE68A' : panchang.festivals.length > 0 ? colors.saffron : colors.textMuted,
+                          fontWeight: panchang.festivals.length > 0 ? '800' : '500',
+                          fontFamily: gujaratiFontBold,
+                        }}
+                      >
+                        {panchang.shortBadge}
+                      </Text>
+                      {dayEvents.length > 0 || panchang.festivals.length > 0 ? (
+                        <View style={{ flexDirection: 'row', gap: 3, marginTop: 1 }}>
+                          {dayEvents.length > 0 ? (
+                            <View style={[styles.eventDot, { backgroundColor: isSelected ? '#FCD34D' : dotColor }]} />
+                          ) : null}
+                          {panchang.festivals.length > 0 ? (
+                            <View style={[styles.eventDot, { backgroundColor: isSelected ? '#FFFFFF' : '#F59E0B' }]} />
+                          ) : null}
+                        </View>
                       ) : null}
                     </Pressable>
                   );
                 })}
+              </View>
+
+              {/* Active Date Gujarati Hindu Panchang Card */}
+              <View style={[styles.panchangBox, { backgroundColor: `${colors.primary}10`, borderColor: `${colors.primary}30` }]}>
+                <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+                  <Text style={{ color: colors.primary, fontSize: 11, fontWeight: '900' }}>
+                    ગુજરાતી પંચાંગ • {activePanchang.ymd}
+                  </Text>
+                  <Text style={{ color: colors.textMuted, fontSize: 11, fontWeight: '700' }}>
+                    {activePanchang.nakshatraGuj} ({activePanchang.nakshatraEn})
+                  </Text>
+                </View>
+                <Text style={{ color: colors.text, fontSize: 13, fontWeight: '700', marginTop: 3, fontFamily: gujaratiFontBold }}>
+                  {activePanchang.fullGujaratiLabel}
+                </Text>
+                <Text style={{ color: colors.textSecondary, fontSize: 11, marginTop: 2 }}>
+                  {activePanchang.fullEnglishLabel}
+                </Text>
+                {activePanchang.festivals.length > 0 ? (
+                  <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6, marginTop: 6 }}>
+                    {activePanchang.festivals.map((fest) => (
+                      <View key={fest} style={[styles.festBadge, { backgroundColor: '#F59E0B22' }]}>
+                        <Text style={{ color: '#B45309', fontSize: 11, fontWeight: '800', fontFamily: gujaratiFontBold }}>
+                          🪔 {fest}
+                        </Text>
+                      </View>
+                    ))}
+                  </View>
+                ) : null}
               </View>
 
               {filterMode === 'selected' && selectedDate ? (
@@ -445,6 +503,7 @@ export default function EventsCalendarScreen() {
               actionLabel="+ New Booking"
               onAction={() => openNewModal()}
             />
+            <AiSuggestionsStrip module="events" compact />
           </View>
         }
         ListEmptyComponent={
@@ -460,6 +519,7 @@ export default function EventsCalendarScreen() {
           const countdown = describeDaysUntilEvent(item.eventDate, today);
           const statusMeta = STATUS_OPTIONS.find((s) => s.key === item.status) ?? STATUS_OPTIONS[0];
           const isActive = item.status === 'booked' || item.status === 'confirmed';
+          const evPanchang = getGujaratiPanchangForYmd(item.eventDate);
 
           return (
             <Card
@@ -511,6 +571,10 @@ export default function EventsCalendarScreen() {
               <Text style={{ color: colors.textSecondary, fontSize: 13, marginTop: 3 }}>
                 📅 {item.eventDate} • ⏰ {item.eventTime}
                 {item.endTime ? ` – ${item.endTime}` : ''}
+              </Text>
+              <Text style={{ color: colors.saffron, fontSize: 11, fontWeight: '700', marginTop: 2, fontFamily: gujaratiFontBold }}>
+                🪔 {evPanchang.fullGujaratiLabel}
+                {evPanchang.festivals.length > 0 ? ` • ${evPanchang.festivals[0]}` : ''}
               </Text>
               {item.venue ? (
                 <Text style={{ color: colors.textSecondary, fontSize: 12, marginTop: 2 }}>
@@ -800,13 +864,25 @@ const styles = StyleSheet.create({
   calGrid: { flexDirection: 'row', flexWrap: 'wrap' },
   dayCell: {
     width: '14.28%',
-    aspectRatio: 1.05,
+    minHeight: 50,
+    paddingVertical: 4,
     alignItems: 'center',
     justifyContent: 'center',
     borderRadius: 10,
     marginVertical: 1,
   },
-  eventDot: { width: 6, height: 6, borderRadius: 3, marginTop: 2 },
+  panchangBox: {
+    marginTop: 10,
+    padding: 10,
+    borderRadius: 12,
+    borderWidth: 1,
+  },
+  festBadge: {
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderRadius: 8,
+  },
+  eventDot: { width: 5, height: 5, borderRadius: 3, marginTop: 1 },
   selectedBar: {
     flexDirection: 'row',
     justifyContent: 'space-between',

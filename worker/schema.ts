@@ -50,6 +50,7 @@ const SCHEMA_STATEMENTS = [
     default_package_id TEXT NOT NULL DEFAULT 'pkg_reader',
     default_storage_mode TEXT NOT NULL DEFAULT 'central_cloud_only',
     maintenance_mode INTEGER NOT NULL DEFAULT 0,
+    allow_admin_self_login INTEGER NOT NULL DEFAULT 1,
     updated_at TEXT NOT NULL,
     updated_by TEXT
   )`,
@@ -97,6 +98,13 @@ export async function ensureCloudSchema(db: D1DatabaseLike): Promise<void> {
       .run();
   }
 
+  const gsCols = (await db.prepare('PRAGMA table_info(cloud_global_settings)').all<{ name: string }>()).results;
+  if (!new Set(gsCols.map((c) => c.name)).has('allow_admin_self_login')) {
+    await db
+      .prepare('ALTER TABLE cloud_global_settings ADD COLUMN allow_admin_self_login INTEGER NOT NULL DEFAULT 1')
+      .run();
+  }
+
   const now = new Date().toISOString();
   for (const pkg of DEFAULT_ACCESS_PACKAGES) {
     await db
@@ -133,8 +141,8 @@ export async function ensureCloudSchema(db: D1DatabaseLike): Promise<void> {
         id, app_name, announcement_banner, default_theme_mode, default_accent_color,
         default_gujarati_font, default_font_scale, allow_self_registration,
         require_admin_approval, default_package_id, default_storage_mode,
-        maintenance_mode, updated_at, updated_by
-      ) VALUES ('global', 'Sur Sangrah', '', 'system', 'saffron', 'noto_sans', 1.0, 1, 1, 'pkg_reader', 'central_cloud_only', 0, ?, 'system')`
+        maintenance_mode, allow_admin_self_login, updated_at, updated_by
+      ) VALUES ('global', 'Sur Sangrah', '', 'system', 'saffron', 'noto_sans', 1.0, 1, 1, 'pkg_reader', 'central_cloud_only', 0, 1, ?, 'system')`
     )
     .bind(now)
     .run();

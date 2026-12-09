@@ -306,6 +306,22 @@ export const raagRepo = {
     return raag;
   },
 
+  async softDeleteRaag(id: string): Promise<void> {
+    const db = await getDatabase();
+    const ts = nowIso();
+    await db.runAsync(
+      `UPDATE raags SET deleted_at = ?, updated_at = ?, sync_status = 'pending' WHERE id = ?`,
+      [ts, ts, id]
+    );
+    await enqueueSyncOperation({
+      entityType: 'raag',
+      entityId: id,
+      operationType: 'DELETE',
+      payload: { id, deletedAt: ts },
+      targetFolderKey: 'database.raags',
+    });
+  },
+
   async listPrahars(): Promise<Prahar[]> {
     const db = await getDatabase();
     const rows = await db.getAllAsync<RawPraharRow>(
