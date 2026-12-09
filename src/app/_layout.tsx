@@ -26,11 +26,18 @@ import { PinLockGate } from '@/components/PinLockGate';
 import { initializeDatabase } from '@/db/migrations';
 import { activityRepo } from '@/db/repositories/activityRepo';
 import { settingsRepo } from '@/db/repositories/settingsRepo';
+import {
+  addCrashBreadcrumb,
+  installGlobalCrashHandlers,
+  recordCrashReport,
+} from '@/services/crashLogger';
 import { consumeWebOAuthHashCallback } from '@/services/googleDriveAuth';
 import { registerBackgroundSyncTask, syncEngine } from '@/services/syncEngine';
 import { useAppStore } from '@/stores/useAppStore';
 import { useAuthStore } from '@/stores/useAuthStore';
 import { ThemeProvider, useTheme } from '@/theme/ThemeProvider';
+
+installGlobalCrashHandlers();
 
 const queryClient = new QueryClient();
 SplashScreen.preventAutoHideAsync().catch(() => undefined);
@@ -52,7 +59,7 @@ function AppShell() {
   );
 }
 
-export default function RootLayout() {
+function RootLayoutInner() {
   const settings = useAppStore((s) => s.settings);
   const refreshSettings = useAppStore((s) => s.refreshSettings);
   const lockApp = useAppStore((s) => s.lockApp);
@@ -70,16 +77,35 @@ export default function RootLayout() {
   });
 
   useEffect(() => {
+    if (fontError) {
+      recordCrashReport({ error: fontError, source: 'startup', isFatal: false });
+    }
+  }, [fontError]);
+
+  useEffect(() => {
+    addCrashBreadcrumb('RootLayout mounted');
     SplashScreen.hideAsync().catch(() => undefined);
-    const t = setTimeout(() => setMinSplashDone(true), 1250);
-    return () => clearTimeout(t);
+    const t = setTimeout(() => setMinSplashDone(true), 1200);
+    // Hard safety watchdog ensures AnimatedMusicSplash never traps Android phone/tablet screens
+    const watchdog = setTimeout(() => {
+      setDbReady(true);
+      setMinSplashDone(true);
+      setSplashDismissed(true);
+    }, 3200);
+    return () => {
+      clearTimeout(t);
+      clearTimeout(watchdog);
+    };
   }, []);
 
   useEffect(() => {
     let mounted = true;
     (async () => {
       try {
+        addCrashBreadcrumb('Initializing SQLite DB');
         await initializeDatabase();
+        addCrashBreadcrumb('SQLite DB initialized');
+
         if (
           Platform.OS === 'web' &&
           typeof window !== 'undefined' &&
@@ -90,13 +116,26 @@ export default function RootLayout() {
             setTimeout(() => router.replace('/drive'), 0);
           }
         }
-        await refreshSettings().catch(() => undefined);
-        await useAuthStore.getState().initializeAuth().catch(() => undefined);
+
+        await refreshSettings().catch((err) => {
+          recordCrashReport({ error: err, source: 'startup', isFatal: false });
+        });
+        addCrashBreadcrumb('Settings hydrated');
+
+        await useAuthStore
+          .getState()
+          .initializeAuth()
+          .catch((err) => {
+            recordCrashReport({ error: err, source: 'startup', isFatal: false });
+          });
+        addCrashBreadcrumb('Cloud auth initialized');
+
         try {
           registerBackgroundSyncTask();
-        } catch {
-          // Safe guard on restricted Android/tablet runtimes
+        } catch (err) {
+          recordCrashReport({ error: err, source: 'startup', isFatal: false });
         }
+
         await activityRepo.log({ eventType: 'app_open', recordTitle: 'App Launch' }).catch(() => undefined);
         const s = await settingsRepo.getSettings().catch(() => null);
         if (s) {
@@ -106,13 +145,13 @@ export default function RootLayout() {
           }
         }
       } catch (err) {
+        recordCrashReport({ error: err, source: 'startup', isFatal: false });
         console.warn('Startup initialization warning:', err);
       } finally {
         if (mounted) setDbReady(true);
       }
     })();
 
-    // Auto-sync when connectivity returns
     let netSub: { remove: () => void } | null = null;
     try {
       netSub = Network.addNetworkStateListener(async (state) => {
@@ -161,5 +200,13 @@ export default function RootLayout() {
         </QueryClientProvider>
       </SafeAreaProvider>
     </GestureHandlerRootView>
+  );
+}
+
+export default function RootLayout() {
+  return (
+    <ErrorBoundary>
+      <RootLayoutInner />
+    </ErrorBoundary>
   );
 }

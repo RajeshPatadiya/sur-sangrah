@@ -1,4 +1,6 @@
 import React from 'react';
+import { Text, View } from 'react-native';
+import { Ionicons } from '@expo/vector-icons';
 import Svg, { Circle, Ellipse, Line, Path, Polygon, Rect } from 'react-native-svg';
 import type { PosterLayer } from '@/types/models';
 
@@ -132,4 +134,117 @@ export function PosterMotifSvg({
         </Svg>
       );
   }
+}
+
+const SOCIAL_META: Record<
+  NonNullable<PosterLayer['socialPlatform']>,
+  { icon: keyof typeof Ionicons.glyphMap; bg: string; label: string }
+> = {
+  instagram: { icon: 'logo-instagram', bg: '#E1306C', label: '@handle' },
+  youtube: { icon: 'logo-youtube', bg: '#DC2626', label: 'YouTube Live' },
+  facebook: { icon: 'logo-facebook', bg: '#2563EB', label: 'Facebook' },
+  whatsapp: { icon: 'logo-whatsapp', bg: '#16A34A', label: '+91 98...' },
+  phone: { icon: 'call', bg: '#D97706', label: 'Call Booking' },
+  location: { icon: 'location', bg: '#7C3AED', label: 'Venue' },
+  calendar: { icon: 'calendar', bg: '#EA580C', label: 'Date & Time' },
+  globe: { icon: 'globe-outline', bg: '#0284C7', label: 'Website' },
+};
+
+export function PosterSocialBadge({
+  platform = 'instagram',
+  text,
+  accentColor,
+}: {
+  platform?: PosterLayer['socialPlatform'];
+  text?: string;
+  accentColor?: string;
+}) {
+  const meta = SOCIAL_META[platform] || SOCIAL_META.instagram;
+  return (
+    <View
+      style={{
+        flexDirection: 'row',
+        alignItems: 'center',
+        backgroundColor: accentColor || 'rgba(15,23,42,0.82)',
+        borderRadius: 999,
+        paddingHorizontal: 10,
+        paddingVertical: 4,
+        borderWidth: 1,
+        borderColor: 'rgba(255,255,255,0.28)',
+        gap: 6,
+      }}
+    >
+      <View
+        style={{
+          width: 20,
+          height: 20,
+          borderRadius: 10,
+          backgroundColor: meta.bg,
+          alignItems: 'center',
+          justifyContent: 'center',
+        }}
+      >
+        <Ionicons name={meta.icon} size={12} color="#FFFFFF" />
+      </View>
+      <Text
+        numberOfLines={1}
+        style={{
+          color: '#FFFFFF',
+          fontSize: 11,
+          fontWeight: '700',
+          flexShrink: 1,
+        }}
+      >
+        {text || meta.label}
+      </Text>
+    </View>
+  );
+}
+
+/** Deterministic SVG QR-pattern sticker rendered offline without external network requests. */
+export function PosterQrStickerSvg({
+  payload = 'Sur Sangrah',
+  color = '#0F172A',
+  bg = '#FFFFFF',
+  size = 56,
+}: {
+  payload?: string;
+  color?: string;
+  bg?: string;
+  size?: number;
+}) {
+  const grid = 11;
+  let hash = 2166136261;
+  for (let i = 0; i < payload.length; i++) {
+    hash ^= payload.charCodeAt(i);
+    hash = Math.imul(hash, 16777619);
+  }
+
+  const cells: { x: number; y: number }[] = [];
+  for (let r = 0; r < grid; r++) {
+    for (let c = 0; c < grid; c++) {
+      const inTopLeft = r < 3 && c < 3;
+      const inTopRight = r < 3 && c >= grid - 3;
+      const inBotLeft = r >= grid - 3 && c < 3;
+      if (inTopLeft || inTopRight || inBotLeft) {
+        const isBorder =
+          r === 0 || c === 0 || r === grid - 1 || c === grid - 1 || r === 2 || c === 2 || r === grid - 3 || c === grid - 3;
+        const isCenter =
+          (r === 1 && c === 1) || (r === 1 && c === grid - 2) || (r === grid - 2 && c === 1);
+        if (isBorder || isCenter) cells.push({ x: c, y: r });
+      } else {
+        const bit = ((hash >>> ((r * 7 + c * 3) % 24)) ^ (r * 31 + c * 17)) & 1;
+        if (bit === 1) cells.push({ x: c, y: r });
+      }
+    }
+  }
+
+  return (
+    <Svg width={size} height={size} viewBox={`0 0 ${grid + 2} ${grid + 2}`}>
+      <Rect x="0" y="0" width={grid + 2} height={grid + 2} rx="1.4" fill={bg} />
+      {cells.map((cell, idx) => (
+        <Rect key={idx} x={cell.x + 1} y={cell.y + 1} width="0.9" height="0.9" fill={color} />
+      ))}
+    </Svg>
+  );
 }

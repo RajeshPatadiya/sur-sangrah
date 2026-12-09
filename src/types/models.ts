@@ -524,7 +524,7 @@ export type PosterFormatId =
 
 export interface PosterLayer {
   id: string;
-  type: 'text' | 'image' | 'shape' | 'motif' | 'border' | 'watermark';
+  type: 'text' | 'image' | 'shape' | 'motif' | 'border' | 'watermark' | 'social_badge' | 'qr';
   name: string;
   x: number; // percentage 0..100 of canvas width
   y: number; // percentage 0..100 of canvas height
@@ -535,8 +535,11 @@ export interface PosterLayer {
   visible: boolean;
   locked?: boolean;
   zIndex?: number;
+  flipX?: boolean;
+  flipY?: boolean;
   text?: string;
   fontSize?: number;
+  fontWeight?: '600' | '700' | '800' | '900';
   fontFamily?:
     | 'noto_sans_gujarati'
     | 'noto_serif_gujarati'
@@ -547,19 +550,28 @@ export interface PosterLayer {
     | 'system_serif';
   fontStyle?: 'normal' | 'italic';
   letterSpacing?: number;
+  lineHeightMultiplier?: number;
   textShadowColor?: string;
   textShadowRadius?: number;
+  textStrokeColor?: string;
+  textStrokeWidth?: number;
+  textBackgroundColor?: string;
+  textBackgroundRadius?: number;
   color?: string;
   align?: 'left' | 'center' | 'right';
   imageUri?: string;
-  cropMode?: 'cover' | 'contain' | 'circle' | 'arch' | 'cutout_glow';
+  cropMode?: 'cover' | 'contain' | 'circle' | 'arch' | 'cutout_glow' | 'rounded' | 'hexagon' | 'polaroid';
+  photoFilter?: 'original' | 'warm_gold' | 'devotional_glow' | 'vibrant_stage' | 'sepia' | 'bw_tribute';
   faceGlowColor?: string;
   faceGlowRadius?: number;
   isLogoLayer?: boolean;
-  shapeKind?: 'rect' | 'rounded' | 'circle' | 'divider' | 'arch_frame';
+  shapeKind?: 'rect' | 'rounded' | 'circle' | 'divider' | 'arch_frame' | 'pill' | 'ribbon' | 'starburst' | 'toran_strip';
   fillColor?: string;
   strokeColor?: string;
   strokeWidth?: number;
+  socialPlatform?: 'instagram' | 'youtube' | 'facebook' | 'whatsapp' | 'phone' | 'location' | 'calendar' | 'globe';
+  socialHandleText?: string;
+  qrPayload?: string;
   motifId?:
     | 'harmonium'
     | 'tabla'

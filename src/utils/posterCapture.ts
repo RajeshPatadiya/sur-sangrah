@@ -41,9 +41,9 @@ function drawRoundedRectPath(
 }
 
 /**
- * Web high-resolution HTML5 Canvas exporter rendering gradient, backdrop/cutout images,
- * glow halos, borders, and Gujarati/English typography to PNG/JPEG download,
- * with `expo-print` PDF fallback.
+ * Web high-resolution HTML5 Canvas exporter rendering gradients, backdrop/cutout images,
+ * filters, glow halos, shapes, social badges, QR codes, text pill/outlines, and
+ * Gujarati/English typography to PNG/JPEG download, with `expo-print` fallback.
  */
 export async function capturePosterSnapshot(req: PosterSnapshotRequest): Promise<PosterSnapshotResult> {
   if (typeof document !== 'undefined') {
@@ -72,11 +72,14 @@ export async function capturePosterSnapshot(req: PosterSnapshotRequest): Promise
 
           ctx.save();
           ctx.globalAlpha = Math.max(0, Math.min(1, layer.opacity ?? 1));
+          ctx.translate(lx + lw / 2, ly + lh / 2);
           if (layer.rotation) {
-            ctx.translate(lx + lw / 2, ly + lh / 2);
             ctx.rotate((layer.rotation * Math.PI) / 180);
-            ctx.translate(-(lx + lw / 2), -(ly + lh / 2));
           }
+          if (layer.flipX || layer.flipY) {
+            ctx.scale(layer.flipX ? -1 : 1, layer.flipY ? -1 : 1);
+          }
+          ctx.translate(-(lx + lw / 2), -(ly + lh / 2));
 
           if (layer.type === 'border') {
             ctx.strokeStyle = layer.strokeColor || '#FCD34D';
@@ -86,16 +89,51 @@ export async function capturePosterSnapshot(req: PosterSnapshotRequest): Promise
           } else if (layer.type === 'shape') {
             ctx.fillStyle = layer.fillColor || 'rgba(255,255,255,0.12)';
             ctx.strokeStyle = layer.strokeColor || '#FCD34D';
-            ctx.lineWidth = (layer.strokeWidth || 1) * scaleRatio;
+            ctx.lineWidth = (layer.strokeWidth || 1.5) * scaleRatio;
             if (layer.shapeKind === 'circle') {
               ctx.beginPath();
               ctx.ellipse(lx + lw / 2, ly + lh / 2, lw / 2, lh / 2, 0, 0, Math.PI * 2);
               ctx.fill();
               ctx.stroke();
             } else {
-              drawRoundedRectPath(ctx, lx, ly, lw, lh, 14 * scaleRatio);
+              const rad =
+                layer.shapeKind === 'pill'
+                  ? Math.min(lw, lh) / 2
+                  : layer.shapeKind === 'arch_frame'
+                    ? Math.min(lw, lh) * 0.45
+                    : 14 * scaleRatio;
+              drawRoundedRectPath(ctx, lx, ly, lw, lh, rad);
               ctx.fill();
               ctx.stroke();
+            }
+          } else if (layer.type === 'social_badge') {
+            drawRoundedRectPath(ctx, lx, ly, lw, lh, lh / 2);
+            ctx.fillStyle = layer.fillColor || 'rgba(15,23,42,0.85)';
+            ctx.fill();
+            ctx.strokeStyle = 'rgba(255,255,255,0.35)';
+            ctx.lineWidth = 1.2 * scaleRatio;
+            ctx.stroke();
+            const label = layer.socialHandleText || layer.text || layer.socialPlatform || 'Social';
+            const px = Math.round(11 * scaleRatio);
+            ctx.font = `700 ${px}px "Noto Sans Gujarati", system-ui, sans-serif`;
+            ctx.fillStyle = '#FFFFFF';
+            ctx.textAlign = 'center';
+            ctx.fillText(label, lx + lw / 2, ly + lh / 2 + px * 0.35, lw - 12 * scaleRatio);
+          } else if (layer.type === 'qr') {
+            drawRoundedRectPath(ctx, lx, ly, lw, lh, 8 * scaleRatio);
+            ctx.fillStyle = layer.fillColor || '#FFFFFF';
+            ctx.fill();
+            ctx.fillStyle = layer.color || '#0F172A';
+            const side = Math.min(lw, lh) * 0.8;
+            const ox = lx + (lw - side) / 2;
+            const oy = ly + (lh - side) / 2;
+            const cell = side / 7;
+            for (let r = 0; r < 7; r++) {
+              for (let c = 0; c < 7; c++) {
+                if ((r + c) % 2 === 0 || (r < 2 && c < 2) || (r < 2 && c > 4) || (r > 4 && c < 2)) {
+                  ctx.fillRect(ox + c * cell, oy + r * cell, cell * 0.85, cell * 0.85);
+                }
+              }
             }
           } else if (layer.type === 'image' && layer.imageUri) {
             const img = await loadDomImage(layer.imageUri);
@@ -105,6 +143,11 @@ export async function capturePosterSnapshot(req: PosterSnapshotRequest): Promise
                 ctx.shadowColor = layer.faceGlowColor || '#FCD34D';
                 ctx.shadowBlur = layer.faceGlowRadius * scaleRatio;
               }
+              if (layer.cropMode === 'polaroid') {
+                drawRoundedRectPath(ctx, lx, ly, lw, lh, 6 * scaleRatio);
+                ctx.fillStyle = '#F8FAFC';
+                ctx.fill();
+              }
               ctx.save();
               if (isCircle) {
                 ctx.beginPath();
@@ -113,8 +156,22 @@ export async function capturePosterSnapshot(req: PosterSnapshotRequest): Promise
               } else if (layer.cropMode === 'arch') {
                 drawRoundedRectPath(ctx, lx, ly, lw, lh, Math.min(lw, lh) * 0.45);
                 ctx.clip();
+              } else if (layer.cropMode === 'rounded' || layer.cropMode === 'hexagon') {
+                drawRoundedRectPath(ctx, lx, ly, lw, lh, 18 * scaleRatio);
+                ctx.clip();
               }
-              ctx.drawImage(img, lx, ly, lw, lh);
+              const pad = layer.cropMode === 'polaroid' ? 6 * scaleRatio : 0;
+              ctx.drawImage(img, lx + pad, ly + pad, lw - pad * 2, lh - pad * (layer.cropMode === 'polaroid' ? 3.5 : 2));
+              if (layer.photoFilter === 'warm_gold') {
+                ctx.fillStyle = 'rgba(245,158,11,0.22)';
+                ctx.fillRect(lx, ly, lw, lh);
+              } else if (layer.photoFilter === 'sepia') {
+                ctx.fillStyle = 'rgba(120,53,15,0.34)';
+                ctx.fillRect(lx, ly, lw, lh);
+              } else if (layer.photoFilter === 'bw_tribute') {
+                ctx.fillStyle = 'rgba(15,23,42,0.45)';
+                ctx.fillRect(lx, ly, lw, lh);
+              }
               ctx.restore();
 
               if (layer.cropMode === 'cutout_glow' || layer.faceGlowRadius) {
@@ -126,6 +183,19 @@ export async function capturePosterSnapshot(req: PosterSnapshotRequest): Promise
               }
             }
           } else if ((layer.type === 'text' || layer.type === 'watermark') && layer.text) {
+            if (layer.textBackgroundColor) {
+              drawRoundedRectPath(
+                ctx,
+                lx,
+                ly,
+                lw,
+                lh,
+                (layer.textBackgroundRadius ?? 10) * scaleRatio
+              );
+              ctx.fillStyle = layer.textBackgroundColor;
+              ctx.fill();
+            }
+
             const pxSize = Math.round((layer.fontSize || 18) * scaleRatio);
             const italic =
               layer.fontStyle === 'italic' ||
@@ -140,7 +210,8 @@ export async function capturePosterSnapshot(req: PosterSnapshotRequest): Promise
               layer.fontFamily === 'system_serif'
                 ? '"Noto Serif Gujarati", Georgia, serif'
                 : '"Noto Sans Gujarati", system-ui, sans-serif';
-            ctx.font = `${italic}700 ${pxSize}px ${family}`;
+            const weight = layer.fontWeight || '700';
+            ctx.font = `${italic}${weight} ${pxSize}px ${family}`;
             ctx.fillStyle = layer.color || '#FFFFFF';
             ctx.textAlign = layer.align === 'left' ? 'left' : layer.align === 'right' ? 'right' : 'center';
             if (layer.textShadowColor) {
@@ -148,12 +219,17 @@ export async function capturePosterSnapshot(req: PosterSnapshotRequest): Promise
               ctx.shadowBlur = (layer.textShadowRadius || 5) * scaleRatio;
             }
             const lines = layer.text.split('\n');
-            const lineHeight = pxSize * 1.25;
+            const lineHeight = pxSize * (layer.lineHeightMultiplier || 1.24);
             const totalTextH = lines.length * lineHeight;
             const startY = ly + Math.max(pxSize, (lh - totalTextH) / 2 + pxSize * 0.85);
             const anchorX =
-              layer.align === 'left' ? lx : layer.align === 'right' ? lx + lw : lx + lw / 2;
+              layer.align === 'left' ? lx + 6 * scaleRatio : layer.align === 'right' ? lx + lw - 6 * scaleRatio : lx + lw / 2;
             lines.forEach((line, idx) => {
+              if (layer.textStrokeColor && (layer.textStrokeWidth ?? 0) > 0) {
+                ctx.strokeStyle = layer.textStrokeColor;
+                ctx.lineWidth = (layer.textStrokeWidth || 1.5) * scaleRatio;
+                ctx.strokeText(line, anchorX, startY + idx * lineHeight, lw);
+              }
               ctx.fillText(line, anchorX, startY + idx * lineHeight, lw);
             });
           }

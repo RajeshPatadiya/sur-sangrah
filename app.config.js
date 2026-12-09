@@ -3,7 +3,14 @@ const suffix = '.apps.googleusercontent.com';
 function toReversedScheme(clientId) {
   if (!clientId || typeof clientId !== 'string') return null;
   const trimmed = clientId.trim();
-  if (!trimmed.endsWith(suffix)) return null;
+  if (
+    !trimmed.endsWith(suffix) ||
+    trimmed.includes('your-') ||
+    trimmed.includes('placeholder') ||
+    /\s/.test(trimmed)
+  ) {
+    return null;
+  }
   const prefix = trimmed.slice(0, -suffix.length);
   return prefix ? `com.googleusercontent.apps.${prefix}` : null;
 }
