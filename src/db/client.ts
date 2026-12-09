@@ -31,7 +31,9 @@ export async function getDatabase(): Promise<DatabaseAdapter> {
   }
 
   initPromise = (async () => {
-    const SQLite = await import('expo-sqlite');
+    // Synchronous require keeps expo-sqlite in the main bundle (avoids Metro Web async-require chunk mismatches)
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const SQLite = require('expo-sqlite') as typeof import('expo-sqlite');
     const db = await SQLite.openDatabaseAsync('sur_sangrah.db');
     if (Platform.OS !== 'web') {
       await db.execAsync('PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON;');
