@@ -285,6 +285,7 @@ const MASTER_TABLES: { entityType: RecordEntityType; table: string }[] = [
   { entityType: 'performance_list', table: 'performance_lists' },
   { entityType: 'performance_list_item', table: 'performance_list_items' },
   { entityType: 'event_booking', table: 'event_bookings' },
+  { entityType: 'taal_kit_item', table: 'taal_kit_items' },
 ];
 
 function rowToCamel(row: Record<string, unknown>): Record<string, unknown> {

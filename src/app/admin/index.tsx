@@ -63,6 +63,12 @@ export default function AdminControlPanelScreen() {
 
   // Assign Package modal
   const [assigningUser, setAssigningUser] = useState<CloudUser | null>(null);
+  // Individual User Permission Overrides modal
+  const [overrideUser, setOverrideUser] = useState<CloudUser | null>(null);
+  const [overrideDownloadMedia, setOverrideDownloadMedia] = useState<boolean>(false);
+  const [overrideExport, setOverrideExport] = useState<boolean>(false);
+  const [overrideTaalKit, setOverrideTaalKit] = useState<boolean>(false);
+  const [overrideViewDrm, setOverrideViewDrm] = useState<boolean>(true);
 
   // Create User modal
   const [newUserModal, setNewUserModal] = useState(false);
@@ -85,6 +91,8 @@ export default function AdminControlPanelScreen() {
     canCreateEdit: true,
     canDelete: false,
     canExport: true,
+    canDownloadMedia: false,
+    canViewDrmContent: true,
     canViewMasterData: true,
     canEditMasterData: false,
   });
@@ -141,7 +149,9 @@ export default function AdminControlPanelScreen() {
       setPkgCaps({
         canCreateEdit: true,
         canDelete: false,
-        canExport: true,
+        canExport: false,
+        canDownloadMedia: false,
+        canViewDrmContent: true,
         canViewMasterData: true,
         canEditMasterData: false,
       });
@@ -390,6 +400,34 @@ export default function AdminControlPanelScreen() {
                         label="Assign Package"
                         onPress={() => setAssigningUser(u)}
                       />
+                      {u.role !== 'admin' ? (
+                        <Chip
+                          label="User Overrides"
+                          onPress={() => {
+                            let parsed: {
+                              capabilities?: Record<string, boolean>;
+                              modules?: Record<string, boolean>;
+                            } = {};
+                            try {
+                              if (u.customPermissionsJson) parsed = JSON.parse(u.customPermissionsJson);
+                            } catch {}
+                            const basePkg = packages.find((p) => p.id === u.packageId);
+                            setOverrideDownloadMedia(
+                              parsed.capabilities?.canDownloadMedia ?? basePkg?.capabilities.canDownloadMedia ?? false
+                            );
+                            setOverrideExport(
+                              parsed.capabilities?.canExport ?? basePkg?.capabilities.canExport ?? false
+                            );
+                            setOverrideViewDrm(
+                              parsed.capabilities?.canViewDrmContent ?? basePkg?.capabilities.canViewDrmContent ?? true
+                            );
+                            setOverrideTaalKit(
+                              parsed.modules?.taal_kit ?? basePkg?.modules.taal_kit ?? false
+                            );
+                            setOverrideUser(u);
+                          }}
+                        />
+                      ) : null}
                       {u.id !== currentUser?.id ? (
                         <Chip
                           label={u.role === 'admin' ? 'Make User' : 'Make Admin'}
@@ -459,8 +497,8 @@ export default function AdminControlPanelScreen() {
                     <Text style={{ color: colors.textMuted, fontSize: 11, marginTop: 2 }}>
                       Edit: {pkg.capabilities.canCreateEdit ? 'Yes' : 'No'} • Delete:{' '}
                       {pkg.capabilities.canDelete ? 'Yes' : 'No'} • Export:{' '}
-                      {pkg.capabilities.canExport ? 'Yes' : 'No'} • Master Edit:{' '}
-                      {pkg.capabilities.canEditMasterData ? 'Yes' : 'No'}
+                      {pkg.capabilities.canExport ? 'Yes' : 'No'} • Download DRM:{' '}
+                      {pkg.capabilities.canDownloadMedia ? 'Yes' : 'No'}
                     </Text>
                     {!pkg.isSystem ? (
                       <View style={{ flexDirection: 'row', marginTop: 8 }}>
@@ -683,7 +721,7 @@ export default function AdminControlPanelScreen() {
 
               <SectionTitle title="Inspect Central Records" />
               <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ marginBottom: 8 }}>
-                {['bhajan', 'category', 'raag', 'event_booking', 'performance_list', 'pdf_book', 'music_track'].map(
+                {['bhajan', 'category', 'raag', 'taal_kit_item', 'event_booking', 'performance_list', 'pdf_book', 'music_track'].map(
                   (et) => (
                     <Chip
                       key={et}
@@ -798,6 +836,70 @@ export default function AdminControlPanelScreen() {
         </View>
       </Modal>
 
+      {/* Individual User Access Override Modal */}
+      <Modal visible={Boolean(overrideUser)} transparent animationType="fade" onRequestClose={() => setOverrideUser(null)}>
+        <View style={styles.modalBackdrop}>
+          <View style={[styles.modalBox, { backgroundColor: colors.surface, borderColor: colors.border }]}>
+            <Text style={{ color: colors.text, fontWeight: '800', fontSize: 16 }}>
+              Individual Access Override: @{overrideUser?.username}
+            </Text>
+            <Text style={{ color: colors.textSecondary, fontSize: 12, marginTop: 4 }}>
+              Grant or restrict DRM downloads, exports, and Taal Kit for this individual user.
+            </Text>
+            <View style={{ marginVertical: 12 }}>
+              <View style={styles.switchRow}>
+                <Text style={{ color: colors.text, flex: 1 }}>Allow Downloading DRM MP3/MP4/PDF</Text>
+                <Switch value={overrideDownloadMedia} onValueChange={setOverrideDownloadMedia} />
+              </View>
+              <View style={styles.switchRow}>
+                <Text style={{ color: colors.text, flex: 1 }}>Allow Export / Save Files</Text>
+                <Switch value={overrideExport} onValueChange={setOverrideExport} />
+              </View>
+              <View style={styles.switchRow}>
+                <Text style={{ color: colors.text, flex: 1 }}>Allow In-App DRM Stream / View</Text>
+                <Switch value={overrideViewDrm} onValueChange={setOverrideViewDrm} />
+              </View>
+              <View style={styles.switchRow}>
+                <Text style={{ color: colors.text, flex: 1 }}>Allow Taal Kit Module</Text>
+                <Switch value={overrideTaalKit} onValueChange={setOverrideTaalKit} />
+              </View>
+            </View>
+            <View style={{ flexDirection: 'row', gap: 10 }}>
+              <PrimaryButton
+                title="Clear Override"
+                variant="outline"
+                onPress={async () => {
+                  if (!overrideUser) return;
+                  await cloudApi.adminUpdateUser(overrideUser.id, { customPermissionsJson: null });
+                  setOverrideUser(null);
+                  await loadAdminData();
+                }}
+                style={{ flex: 1 }}
+              />
+              <PrimaryButton
+                title="Save Override"
+                onPress={async () => {
+                  if (!overrideUser) return;
+                  await cloudApi.adminUpdateUser(overrideUser.id, {
+                    customPermissionsJson: JSON.stringify({
+                      modules: { taal_kit: overrideTaalKit },
+                      capabilities: {
+                        canDownloadMedia: overrideDownloadMedia,
+                        canExport: overrideExport,
+                        canViewDrmContent: overrideViewDrm,
+                      },
+                    }),
+                  });
+                  setOverrideUser(null);
+                  await loadAdminData();
+                }}
+                style={{ flex: 1 }}
+              />
+            </View>
+          </View>
+        </View>
+      </Modal>
+
       {/* Create/Edit Package Modal */}
       <Modal visible={pkgModal} transparent animationType="slide" onRequestClose={() => setPkgModal(false)}>
         <View style={styles.modalBackdrop}>
@@ -815,8 +917,10 @@ export default function AdminControlPanelScreen() {
                   ['canCreateEdit', 'Allow Create & Edit'],
                   ['canDelete', 'Allow Delete / Move to Trash'],
                   ['canExport', 'Allow Exports & Backups'],
+                  ['canDownloadMedia', 'Allow Downloading DRM Media (MP3/MP4/PDF)'],
+                  ['canViewDrmContent', 'Allow In-App DRM Stream/Read'],
                   ['canViewMasterData', 'Allow Viewing Master Data'],
-                  ['canEditMasterData', 'Allow Editing Shared Master Data'],
+                  ['canEditMasterData', 'Allow Editing Shared Master Data / Taal Kit'],
                 ] as const
               ).map(([k, label]) => (
                 <View key={k} style={styles.switchRow}>

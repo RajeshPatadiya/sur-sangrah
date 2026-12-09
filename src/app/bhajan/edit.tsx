@@ -1,8 +1,8 @@
 import React, { useEffect, useState } from 'react';
 import { ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { router, useLocalSearchParams } from 'expo-router';
-import { AppHeader, Chip, PrimaryButton } from '@/components/ui';
+import { useLocalSearchParams } from 'expo-router';
+import { AppHeader, Chip, PrimaryButton, safeGoBack } from '@/components/ui';
 import { bhajanRepo } from '@/db/repositories/bhajanRepo';
 import { categoryRepo } from '@/db/repositories/categoryRepo';
 import { raagRepo } from '@/db/repositories/raagRepo';
@@ -105,7 +105,7 @@ export default function BhajanEditScreen() {
       await bhajanRepo.create(payload);
     }
     bumpRevision();
-    router.back();
+    safeGoBack('/(tabs)/library');
   };
 
   const fieldStyle = [

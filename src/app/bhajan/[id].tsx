@@ -22,6 +22,7 @@ import { bhajanRepo } from '@/db/repositories/bhajanRepo';
 import { favoriteRepo } from '@/db/repositories/favoriteRepo';
 import { SEED_IDS } from '@/db/seed';
 import { useAppStore } from '@/stores/useAppStore';
+import { canPerformCapability, useAuthStore } from '@/stores/useAuthStore';
 import { useTheme } from '@/theme/ThemeProvider';
 import type { Bhajan } from '@/types/models';
 import { confirmMoveToTrash } from '@/utils/confirmDialog';
@@ -35,6 +36,11 @@ export default function BhajanReaderScreen() {
   const settings = useAppStore((s) => s.settings);
   const dataRevision = useAppStore((s) => s.dataRevision);
   const bumpRevision = useAppStore((s) => s.bumpRevision);
+  const cloudUser = useAuthStore((s) => s.user);
+  const effectivePerms = useAuthStore((s) => s.effectivePermissions);
+  const canCreateEdit = canPerformCapability(cloudUser, effectivePerms, 'canCreateEdit');
+  const canDelete = canPerformCapability(cloudUser, effectivePerms, 'canDelete');
+  const canExport = canPerformCapability(cloudUser, effectivePerms, 'canExport');
 
   const [bhajan, setBhajan] = useState<Bhajan | null>(null);
   const [fontSize, setFontSize] = useState(20);
@@ -193,12 +199,14 @@ export default function BhajanReaderScreen() {
                   color={bhajan.isFavorite ? '#E11D48' : colors.text}
                 />
               </Pressable>
-              <Pressable
-                onPress={() => router.push(`/bhajan/edit?id=${bhajan.id}` as never)}
-                style={{ padding: 6 }}
-              >
-                <Ionicons name="create-outline" size={21} color={colors.text} />
-              </Pressable>
+              {canCreateEdit ? (
+                <Pressable
+                  onPress={() => router.push(`/bhajan/edit?id=${bhajan.id}` as never)}
+                  style={{ padding: 6 }}
+                >
+                  <Ionicons name="create-outline" size={21} color={colors.text} />
+                </Pressable>
+              ) : null}
             </View>
           }
         />
@@ -388,33 +396,39 @@ export default function BhajanReaderScreen() {
               <Ionicons name="add-circle" size={18} color="#FFFFFF" />
               <Text style={styles.actionBtnText}>Add to Performance List</Text>
             </Pressable>
-            <Pressable
-              onPress={handleShare}
-              style={[styles.actionBtn, { backgroundColor: colors.indigo }]}
-            >
-              <Ionicons name="share-social" size={18} color="#FFFFFF" />
-              <Text style={styles.actionBtnText}>Share</Text>
-            </Pressable>
-            <Pressable
-              onPress={handleExportPdf}
-              style={[styles.actionBtn, { backgroundColor: colors.surfaceMuted }]}
-            >
-              <Ionicons name="document" size={18} color={colors.text} />
-              <Text style={[styles.actionBtnText, { color: colors.text }]}>PDF</Text>
-            </Pressable>
-            <Pressable
-              onPress={handleExportTxt}
-              style={[styles.actionBtn, { backgroundColor: colors.surfaceMuted }]}
-            >
-              <Ionicons name="text" size={18} color={colors.text} />
-              <Text style={[styles.actionBtnText, { color: colors.text }]}>TXT</Text>
-            </Pressable>
-            <Pressable
-              onPress={handleDelete}
-              style={[styles.actionBtn, { backgroundColor: `${colors.danger}18` }]}
-            >
-              <Ionicons name="trash-outline" size={18} color={colors.danger} />
-            </Pressable>
+            {canExport ? (
+              <>
+                <Pressable
+                  onPress={handleShare}
+                  style={[styles.actionBtn, { backgroundColor: colors.indigo }]}
+                >
+                  <Ionicons name="share-social" size={18} color="#FFFFFF" />
+                  <Text style={styles.actionBtnText}>Share</Text>
+                </Pressable>
+                <Pressable
+                  onPress={handleExportPdf}
+                  style={[styles.actionBtn, { backgroundColor: colors.surfaceMuted }]}
+                >
+                  <Ionicons name="document" size={18} color={colors.text} />
+                  <Text style={[styles.actionBtnText, { color: colors.text }]}>PDF</Text>
+                </Pressable>
+                <Pressable
+                  onPress={handleExportTxt}
+                  style={[styles.actionBtn, { backgroundColor: colors.surfaceMuted }]}
+                >
+                  <Ionicons name="text" size={18} color={colors.text} />
+                  <Text style={[styles.actionBtnText, { color: colors.text }]}>TXT</Text>
+                </Pressable>
+              </>
+            ) : null}
+            {canDelete ? (
+              <Pressable
+                onPress={handleDelete}
+                style={[styles.actionBtn, { backgroundColor: `${colors.danger}18` }]}
+              >
+                <Ionicons name="trash-outline" size={18} color={colors.danger} />
+              </Pressable>
+            ) : null}
           </View>
         ) : null}
       </ScrollView>

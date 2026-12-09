@@ -30,7 +30,7 @@ const NativeWebView = WebView as unknown as React.ComponentType<
 const BASE64_CHUNK_LEN = 256 * 1024;
 
 export const PdfViewer = forwardRef<PdfViewerRef, PdfViewerProps>(function NativeBookPdfViewer(
-  { uri, page, scale, darkFilter = false, style, onLoadComplete, onPageChanged, onError },
+  { uri, page, scale, darkFilter = false, drmProtected = false, style, onLoadComplete, onPageChanged, onTapCenter, onError },
   ref
 ) {
   const webViewRef = useRef<WebViewHandle>(null);
@@ -42,13 +42,15 @@ export const PdfViewer = forwardRef<PdfViewerRef, PdfViewerProps>(function Nativ
   const initialDarkRef = useRef(darkFilter);
   const onLoadCompleteRef = useRef(onLoadComplete);
   const onPageChangedRef = useRef(onPageChanged);
+  const onTapCenterRef = useRef(onTapCenter);
   const onErrorRef = useRef(onError);
 
   useEffect(() => {
     onLoadCompleteRef.current = onLoadComplete;
     onPageChangedRef.current = onPageChanged;
+    onTapCenterRef.current = onTapCenter;
     onErrorRef.current = onError;
-  }, [onLoadComplete, onPageChanged, onError]);
+  }, [onLoadComplete, onPageChanged, onTapCenter, onError]);
 
   useEffect(() => {
     let active = true;
@@ -82,9 +84,24 @@ export const PdfViewer = forwardRef<PdfViewerRef, PdfViewerProps>(function Nativ
         return;
       }
 
-      const b64 = uri.startsWith('data:')
-        ? uri.split(',')[1] || ''
-        : await new File(uri).base64();
+      let b64 = '';
+      if (uri.startsWith('data:')) {
+        b64 = uri.split(',')[1] || '';
+      } else {
+        try {
+          b64 = await new File(uri).base64();
+        } catch {
+          const resp = await fetch(uri);
+          const buf = await resp.arrayBuffer();
+          const bytes = new Uint8Array(buf);
+          let binary = '';
+          const step = 0x8000;
+          for (let i = 0; i < bytes.length; i += step) {
+            binary += String.fromCharCode(...bytes.subarray(i, i + step));
+          }
+          b64 = btoa(binary);
+        }
+      }
 
       webViewRef.current?.injectJavaScript('window.__startPdfChunks(); true;');
       for (let i = 0; i < b64.length; i += BASE64_CHUNK_LEN) {
@@ -122,6 +139,11 @@ export const PdfViewer = forwardRef<PdfViewerRef, PdfViewerProps>(function Nativ
     webViewRef.current?.injectJavaScript(`window.__setDarkFilter(${Boolean(darkFilter)}); true;`);
   }, [darkFilter, viewerReady]);
 
+  useEffect(() => {
+    if (!viewerReady) return;
+    webViewRef.current?.injectJavaScript(`window.__setDrmProtected(${Boolean(drmProtected)}); true;`);
+  }, [drmProtected, viewerReady]);
+
   const handleMessage = (ev: WebViewMessageEvent) => {
     try {
       const msg = JSON.parse(ev.nativeEvent.data) as {
@@ -136,6 +158,8 @@ export const PdfViewer = forwardRef<PdfViewerRef, PdfViewerProps>(function Nativ
         onLoadCompleteRef.current?.(msg.numPages);
       } else if (msg.type === 'pageChanged' && typeof msg.page === 'number') {
         onPageChangedRef.current?.(msg.page, msg.numPages ?? 0);
+      } else if (msg.type === 'tapCenter') {
+        onTapCenterRef.current?.();
       } else if (msg.type === 'error') {
         onErrorRef.current?.(new Error(msg.message || 'Unable to display PDF page.'));
       }

@@ -1,3 +1,35 @@
+export const TAAL_KIT_TABLE_SQL = `
+CREATE TABLE IF NOT EXISTS taal_kit_items (
+  id TEXT PRIMARY KEY,
+  title TEXT NOT NULL,
+  taal_name TEXT NOT NULL DEFAULT 'Keherva',
+  matra_count INTEGER NOT NULL DEFAULT 8,
+  scale_sur TEXT NOT NULL DEFAULT 'C# (1 Kali)',
+  tempo_bpm INTEGER,
+  media_type TEXT NOT NULL DEFAULT 'audio',
+  mime_type TEXT NOT NULL DEFAULT 'audio/mpeg',
+  file_name TEXT NOT NULL DEFAULT '',
+  file_size_bytes INTEGER NOT NULL DEFAULT 0,
+  description TEXT NOT NULL DEFAULT '',
+  category_id TEXT REFERENCES categories(id) ON DELETE SET NULL,
+  local_path TEXT,
+  is_downloaded INTEGER NOT NULL DEFAULT 0,
+  is_drm_protected INTEGER NOT NULL DEFAULT 1,
+  is_favorite INTEGER NOT NULL DEFAULT 0,
+  tags_json TEXT NOT NULL DEFAULT '[]',
+  notes TEXT NOT NULL DEFAULT '',
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  deleted_at TEXT,
+  version INTEGER NOT NULL DEFAULT 1,
+  sync_status TEXT NOT NULL DEFAULT 'pending',
+  cloud_file_id TEXT,
+  cloud_revision TEXT,
+  checksum TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_taal_kit_taal ON taal_kit_items(taal_name, deleted_at);
+`;
+
 export const EVENT_BOOKINGS_TABLE_SQL = `
 CREATE TABLE IF NOT EXISTS event_bookings (
   id TEXT PRIMARY KEY,
@@ -720,4 +752,4 @@ CREATE TABLE IF NOT EXISTS search_history (
   filter_type TEXT NOT NULL DEFAULT 'all',
   searched_at TEXT NOT NULL
 );
-` + EVENT_BOOKINGS_TABLE_SQL;
+` + EVENT_BOOKINGS_TABLE_SQL + TAAL_KIT_TABLE_SQL;

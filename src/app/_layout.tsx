@@ -60,7 +60,7 @@ export default function RootLayout() {
   const [minSplashDone, setMinSplashDone] = useState(false);
   const [splashDismissed, setSplashDismissed] = useState(false);
 
-  const [fontsLoaded] = useFonts({
+  const [fontsLoaded, fontError] = useFonts({
     NotoSansGujarati_400Regular,
     NotoSansGujarati_600SemiBold,
     NotoSansGujarati_700Bold,
@@ -78,39 +78,54 @@ export default function RootLayout() {
   useEffect(() => {
     let mounted = true;
     (async () => {
-      await initializeDatabase();
-      if (
-        Platform.OS === 'web' &&
-        typeof window !== 'undefined' &&
-        !window.location.pathname.endsWith('/drive')
-      ) {
-        const oauthRes = await consumeWebOAuthHashCallback().catch(() => ({ handled: false }));
-        if (oauthRes.handled) {
-          setTimeout(() => router.replace('/drive'), 0);
+      try {
+        await initializeDatabase();
+        if (
+          Platform.OS === 'web' &&
+          typeof window !== 'undefined' &&
+          !window.location.pathname.endsWith('/drive')
+        ) {
+          const oauthRes = await consumeWebOAuthHashCallback().catch(() => ({ handled: false }));
+          if (oauthRes.handled) {
+            setTimeout(() => router.replace('/drive'), 0);
+          }
         }
-      }
-      await refreshSettings();
-      await useAuthStore.getState().initializeAuth().catch(() => undefined);
-      registerBackgroundSyncTask();
-      await activityRepo.log({ eventType: 'app_open', recordTitle: 'App Launch' });
-      const settings = await settingsRepo.getSettings();
-      await activityRepo.pruneOldLogs(settings.logRetentionDays);
-      if (mounted) setDbReady(true);
-
-      if (settings.autoSyncEnabled) {
-        syncEngine.runSyncNow().catch(() => undefined);
+        await refreshSettings().catch(() => undefined);
+        await useAuthStore.getState().initializeAuth().catch(() => undefined);
+        try {
+          registerBackgroundSyncTask();
+        } catch {
+          // Safe guard on restricted Android/tablet runtimes
+        }
+        await activityRepo.log({ eventType: 'app_open', recordTitle: 'App Launch' }).catch(() => undefined);
+        const s = await settingsRepo.getSettings().catch(() => null);
+        if (s) {
+          await activityRepo.pruneOldLogs(s.logRetentionDays).catch(() => undefined);
+          if (s.autoSyncEnabled && !s.syncPaused) {
+            syncEngine.runSyncNow().catch(() => undefined);
+          }
+        }
+      } catch (err) {
+        console.warn('Startup initialization warning:', err);
+      } finally {
+        if (mounted) setDbReady(true);
       }
     })();
 
     // Auto-sync when connectivity returns
-    const netSub = Network.addNetworkStateListener(async (state) => {
-      if (state.isConnected && state.isInternetReachable) {
-        const settings = await settingsRepo.getSettings().catch(() => null);
-        if (settings?.autoSyncEnabled && !settings.syncPaused) {
-          syncEngine.runSyncNow().catch(() => undefined);
+    let netSub: { remove: () => void } | null = null;
+    try {
+      netSub = Network.addNetworkStateListener(async (state) => {
+        if (state.isConnected && state.isInternetReachable) {
+          const s = await settingsRepo.getSettings().catch(() => null);
+          if (s?.autoSyncEnabled && !s.syncPaused) {
+            syncEngine.runSyncNow().catch(() => undefined);
+          }
         }
-      }
-    });
+      });
+    } catch {
+      // Network listener unavailable on some devices
+    }
 
     const appSub = AppState.addEventListener('change', (next) => {
       if (next === 'background') {
@@ -120,10 +135,12 @@ export default function RootLayout() {
 
     return () => {
       mounted = false;
-      netSub.remove();
+      netSub?.remove();
       appSub.remove();
     };
   }, [refreshSettings, lockApp]);
+
+  const shellReady = dbReady && (fontsLoaded || Boolean(fontError) || minSplashDone);
 
   return (
     <GestureHandlerRootView style={{ flex: 1 }}>
@@ -131,10 +148,10 @@ export default function RootLayout() {
         <QueryClientProvider client={queryClient}>
           <ErrorBoundary>
             <ThemeProvider>
-              {dbReady && fontsLoaded ? <AppShell /> : <View style={{ flex: 1, backgroundColor: '#09071B' }} />}
+              {shellReady ? <AppShell /> : <View style={{ flex: 1, backgroundColor: '#09071B' }} />}
               {!splashDismissed ? (
                 <AnimatedMusicSplash
-                  ready={dbReady && fontsLoaded && minSplashDone}
+                  ready={shellReady && minSplashDone}
                   appName={settings?.appName}
                   onFinish={() => setSplashDismissed(true)}
                 />

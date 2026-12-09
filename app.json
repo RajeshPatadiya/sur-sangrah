@@ -19,6 +19,7 @@
     },
     "android": {
       "package": "com.sursangrah.app",
+      "softwareKeyboardLayoutMode": "pan",
       "adaptiveIcon": {
         "backgroundColor": "#1E1B4B",
         "foregroundImage": "./assets/images/android-icon-foreground.png",
@@ -53,15 +54,14 @@
         "expo-splash-screen",
         {
           "image": "./assets/images/splash-icon.png",
-          "imageWidth": 200,
+          "imageWidth": 220,
           "resizeMode": "contain",
-          "backgroundColor": "#1E1B4B",
+          "backgroundColor": "#09071B",
           "dark": {
-            "backgroundColor": "#0B0A1A"
+            "backgroundColor": "#09071B"
           }
         }
       ],
-      "@config-plugins/react-native-pdf",
       "expo-sqlite",
       "expo-secure-store",
       [

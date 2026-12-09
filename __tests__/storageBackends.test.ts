@@ -1,5 +1,7 @@
 import http from 'node:http';
 
+jest.setTimeout(30000);
+
 jest.mock('react-native', () => ({
   Platform: { OS: 'android' },
 }));

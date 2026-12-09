@@ -12,6 +12,8 @@ const SCHEMA_STATEMENTS = [
     can_create_edit INTEGER NOT NULL DEFAULT 1,
     can_delete INTEGER NOT NULL DEFAULT 0,
     can_export INTEGER NOT NULL DEFAULT 1,
+    can_download_media INTEGER NOT NULL DEFAULT 0,
+    can_view_drm_content INTEGER NOT NULL DEFAULT 1,
     can_view_master_data INTEGER NOT NULL DEFAULT 1,
     can_edit_master_data INTEGER NOT NULL DEFAULT 0,
     is_system INTEGER NOT NULL DEFAULT 0,
@@ -81,15 +83,29 @@ export async function ensureCloudSchema(db: D1DatabaseLike): Promise<void> {
     await db.prepare(sql).run();
   }
 
+  // Upgrade existing D1 deployments cleanly with DRM capability columns
+  const pkgCols = (await db.prepare('PRAGMA table_info(cloud_access_packages)').all<{ name: string }>()).results;
+  const colSet = new Set(pkgCols.map((c) => c.name));
+  if (!colSet.has('can_download_media')) {
+    await db
+      .prepare('ALTER TABLE cloud_access_packages ADD COLUMN can_download_media INTEGER NOT NULL DEFAULT 0')
+      .run();
+  }
+  if (!colSet.has('can_view_drm_content')) {
+    await db
+      .prepare('ALTER TABLE cloud_access_packages ADD COLUMN can_view_drm_content INTEGER NOT NULL DEFAULT 1')
+      .run();
+  }
+
   const now = new Date().toISOString();
   for (const pkg of DEFAULT_ACCESS_PACKAGES) {
     await db
       .prepare(
         `INSERT OR IGNORE INTO cloud_access_packages (
           id, name, description, modules_json, allowed_category_ids_json,
-          can_create_edit, can_delete, can_export, can_view_master_data, can_edit_master_data,
-          is_system, created_at, updated_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+          can_create_edit, can_delete, can_export, can_download_media, can_view_drm_content,
+          can_view_master_data, can_edit_master_data, is_system, created_at, updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
       )
       .bind(
         pkg.id,
@@ -100,6 +116,8 @@ export async function ensureCloudSchema(db: D1DatabaseLike): Promise<void> {
         pkg.capabilities.canCreateEdit ? 1 : 0,
         pkg.capabilities.canDelete ? 1 : 0,
         pkg.capabilities.canExport ? 1 : 0,
+        pkg.capabilities.canDownloadMedia ? 1 : 0,
+        pkg.capabilities.canViewDrmContent ? 1 : 0,
         pkg.capabilities.canViewMasterData ? 1 : 0,
         pkg.capabilities.canEditMasterData ? 1 : 0,
         pkg.isSystem ? 1 : 0,

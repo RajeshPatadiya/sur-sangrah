@@ -23,6 +23,8 @@ interface RawPackageRow {
   can_create_edit: number;
   can_delete: number;
   can_export: number;
+  can_download_media?: number;
+  can_view_drm_content?: number;
   can_view_master_data: number;
   can_edit_master_data: number;
   is_system: number;
@@ -115,6 +117,8 @@ function mapPackage(row: RawPackageRow): AccessPackage {
       canCreateEdit: Boolean(row.can_create_edit),
       canDelete: Boolean(row.can_delete),
       canExport: Boolean(row.can_export),
+      canDownloadMedia: Boolean(row.can_download_media),
+      canViewDrmContent: row.can_view_drm_content !== 0,
       canViewMasterData: Boolean(row.can_view_master_data),
       canEditMasterData: Boolean(row.can_edit_master_data),
     },
@@ -233,12 +237,18 @@ async function authenticateRequest(request: Request, db: D1DatabaseLike, env: Wo
 function canUserAccessEntityRead(
   ctx: { user: CloudUser; effectivePermissions: EffectivePermissions },
   entityType: RecordEntityType,
-  categoryId: string | null
+  categoryId: string | null,
+  payloadJson?: string
 ): boolean {
   if (ctx.user.role === 'admin') return true;
   if (!ctx.effectivePermissions.capabilities.canViewMasterData) return false;
   const mod = mapEntityTypeToModuleKey(entityType);
   if (mod && !ctx.effectivePermissions.modules[mod]) return false;
+
+  if (payloadJson && !ctx.effectivePermissions.capabilities.canViewDrmContent) {
+    const parsed = parseJsonSafe<{ isDrmProtected?: boolean }>(payloadJson, {});
+    if (parsed.isDrmProtected) return false;
+  }
 
   const allowedCats = ctx.effectivePermissions.allowedCategoryIds;
   if (allowedCats !== 'all' && categoryId) {
@@ -256,7 +266,10 @@ function canUserWriteEntity(
   if (ctx.user.role === 'admin') return true;
   const mod = mapEntityTypeToModuleKey(entityType);
   if (mod && !ctx.effectivePermissions.modules[mod]) return false;
-  if (entityType === 'settings' && !ctx.effectivePermissions.capabilities.canEditMasterData) {
+  if (
+    (entityType === 'settings' || entityType === 'taal_kit_item') &&
+    !ctx.effectivePermissions.capabilities.canEditMasterData
+  ) {
     return false;
   }
   if (isDelete && !ctx.effectivePermissions.capabilities.canDelete) return false;
@@ -589,7 +602,7 @@ export async function handleApiRequest(request: Request, env: WorkerEnv): Promis
       }
 
       const records = rows
-        .filter((r) => canUserAccessEntityRead(ctx, r.entity_type, r.category_id))
+        .filter((r) => canUserAccessEntityRead(ctx, r.entity_type, r.category_id, r.payload_json))
         .map((r) => ({
           entityType: r.entity_type,
           entityId: r.record_id,
@@ -615,7 +628,7 @@ export async function handleApiRequest(request: Request, env: WorkerEnv): Promis
         .prepare(`SELECT * FROM cloud_records WHERE entity_type = ? AND record_id = ? LIMIT 1`)
         .bind(entityType, entityId)
         .first<RawCloudRecordRow>();
-      if (!r || !canUserAccessEntityRead(ctx, r.entity_type, r.category_id)) {
+      if (!r || !canUserAccessEntityRead(ctx, r.entity_type, r.category_id, r.payload_json)) {
         return json({ ok: true, record: null }, 404);
       }
       return json({
@@ -732,6 +745,7 @@ export async function handleApiRequest(request: Request, env: WorkerEnv): Promis
           displayName?: string;
           notes?: string;
           customPermissionsJson?: string | null;
+          customPermissions?: Record<string, unknown> | null;
           newPassword?: string;
         };
         const existing = await db
@@ -767,7 +781,11 @@ export async function handleApiRequest(request: Request, env: WorkerEnv): Promis
             body.notes !== undefined ? body.notes : existing.notes,
             body.customPermissionsJson !== undefined
               ? body.customPermissionsJson
-              : existing.custom_permissions_json,
+              : body.customPermissions !== undefined
+                ? body.customPermissions === null
+                  ? null
+                  : JSON.stringify(body.customPermissions)
+                : existing.custom_permissions_json,
             nextHash,
             nextStatus,
             now,
@@ -808,7 +826,9 @@ export async function handleApiRequest(request: Request, env: WorkerEnv): Promis
       const caps = body.capabilities || {
         canCreateEdit: true,
         canDelete: false,
-        canExport: true,
+        canExport: false,
+        canDownloadMedia: false,
+        canViewDrmContent: true,
         canViewMasterData: true,
         canEditMasterData: false,
       };
@@ -816,9 +836,9 @@ export async function handleApiRequest(request: Request, env: WorkerEnv): Promis
         .prepare(
           `INSERT INTO cloud_access_packages (
             id, name, description, modules_json, allowed_category_ids_json,
-            can_create_edit, can_delete, can_export, can_view_master_data, can_edit_master_data,
-            is_system, created_at, updated_at
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?)`
+            can_create_edit, can_delete, can_export, can_download_media, can_view_drm_content,
+            can_view_master_data, can_edit_master_data, is_system, created_at, updated_at
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?)`
         )
         .bind(
           id,
@@ -829,6 +849,8 @@ export async function handleApiRequest(request: Request, env: WorkerEnv): Promis
           caps.canCreateEdit ? 1 : 0,
           caps.canDelete ? 1 : 0,
           caps.canExport ? 1 : 0,
+          caps.canDownloadMedia ? 1 : 0,
+          caps.canViewDrmContent !== false ? 1 : 0,
           caps.canViewMasterData !== false ? 1 : 0,
           caps.canEditMasterData ? 1 : 0,
           now,
@@ -860,6 +882,7 @@ export async function handleApiRequest(request: Request, env: WorkerEnv): Promis
             `UPDATE cloud_access_packages SET
               name = ?, description = ?, modules_json = ?, allowed_category_ids_json = ?,
               can_create_edit = ?, can_delete = ?, can_export = ?,
+              can_download_media = ?, can_view_drm_content = ?,
               can_view_master_data = ?, can_edit_master_data = ?, updated_at = ?
             WHERE id = ?`
           )
@@ -873,6 +896,8 @@ export async function handleApiRequest(request: Request, env: WorkerEnv): Promis
             caps.canCreateEdit ? 1 : 0,
             caps.canDelete ? 1 : 0,
             caps.canExport ? 1 : 0,
+            caps.canDownloadMedia ? 1 : 0,
+            caps.canViewDrmContent !== false ? 1 : 0,
             caps.canViewMasterData ? 1 : 0,
             caps.canEditMasterData ? 1 : 0,
             now,

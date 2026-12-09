@@ -71,7 +71,10 @@ class AudioPlayerService {
             : 'mp3';
         const destUri = getDocumentFileUri('music_cache', `${track.id}.${ext}`);
         sourceUri = await googleDriveApi.downloadFileToLocal(track.cloudFileId, destUri);
-        await musicRepo.updateTrack(track.id, { localPath: sourceUri, isDownloaded: true });
+        await musicRepo.updateTrack(track.id, {
+          localPath: sourceUri,
+          isDownloaded: track.isDrmProtected ? false : true,
+        });
       }
 
       if (!sourceUri) {

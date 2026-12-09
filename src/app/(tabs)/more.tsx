@@ -19,6 +19,7 @@ const MORE_ITEMS: {
   route: string;
 }[] = [
   { moduleKey: 'music_library', title: 'Master Music Library', subtitle: 'Central audio database, albums, playlists & offline cache', icon: 'disc', color: '#0F766E', route: '/music' },
+  { moduleKey: 'taal_kit', title: 'Taal Kit Master Library', subtitle: 'Tabla, Dholak & Manjira Taal audio/video loops with Drive sync', icon: 'pulse', color: '#D97706', route: '/taal-kit' },
   { moduleKey: 'event_calendar', title: 'Programs & Event Calendar', subtitle: 'Book events, organizer details, advance fees & early reminders', icon: 'calendar', color: '#DC2626', route: '/events' },
   { moduleKey: 'pdf_books', title: 'PDF Books & Reader', subtitle: 'Bhajan & Santvani books, bookmarks, add pages to Performance Lists', icon: 'document-text', color: '#B45309', route: '/pdf' },
   { moduleKey: 'raags', title: 'Raag & Prahar Database', subtitle: 'Classical Raag details, Thaat, Vadi/Samvadi & configurable timetable', icon: 'sparkles', color: '#7C3AED', route: '/raag' },

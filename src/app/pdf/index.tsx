@@ -6,6 +6,7 @@ import {
   Pressable,
   ScrollView,
   StyleSheet,
+  Switch,
   Text,
   TextInput,
   View,
@@ -24,6 +25,7 @@ import { confirmMoveToTrash } from '@/utils/confirmDialog';
 import { pdfRepo } from '@/db/repositories/pdfRepo';
 import { googleDriveApi, type DriveFileMeta } from '@/services/googleDriveApi';
 import { useAppStore } from '@/stores/useAppStore';
+import { canPerformCapability, useAuthStore } from '@/stores/useAuthStore';
 import { useTheme } from '@/theme/ThemeProvider';
 import type { PDFBook } from '@/types/models';
 import { formatBytes } from '@/utils/format';
@@ -34,8 +36,15 @@ export default function PdfBooksLibraryScreen() {
   const { colors, gujaratiFontBold } = useTheme();
   const dataRevision = useAppStore((s) => s.dataRevision);
   const bumpRevision = useAppStore((s) => s.bumpRevision);
+  const cloudUser = useAuthStore((s) => s.user);
+  const effectivePerms = useAuthStore((s) => s.effectivePermissions);
+  const canCreateEdit = canPerformCapability(cloudUser, effectivePerms, 'canCreateEdit');
+  const canDelete = canPerformCapability(cloudUser, effectivePerms, 'canDelete');
+  const canDownloadMedia = canPerformCapability(cloudUser, effectivePerms, 'canDownloadMedia');
+  const canViewDrm = canPerformCapability(cloudUser, effectivePerms, 'canViewDrmContent');
 
   const [books, setBooks] = useState<PDFBook[]>([]);
+  const [renameDrm, setRenameDrm] = useState(false);
   const [search, setSearch] = useState('');
   const [cat, setCat] = useState('All');
   const [downloadingId, setDownloadingId] = useState<string | null>(null);
@@ -45,14 +54,19 @@ export default function PdfBooksLibraryScreen() {
   const [renameTitle, setRenameTitle] = useState('');
 
   const load = useCallback(async () => {
-    setBooks(await pdfRepo.listBooks(search, cat));
-  }, [search, cat]);
+    const allBooks = await pdfRepo.listBooks(search, cat);
+    setBooks(canViewDrm ? allBooks : allBooks.filter((b) => !b.isDrmProtected));
+  }, [search, cat, canViewDrm]);
 
   useEffect(() => {
     void Promise.resolve().then(load);
   }, [load, dataRevision]);
 
   const handleImportDevicePdf = async () => {
+    if (!canCreateEdit) {
+      Alert.alert('Read-Only Package', 'Your current Access Package does not allow uploading new PDFs.');
+      return;
+    }
     const res = await DocumentPicker.getDocumentAsync({
       type: 'application/pdf',
       copyToCacheDirectory: true,
@@ -75,6 +89,10 @@ export default function PdfBooksLibraryScreen() {
   };
 
   const handleBrowseDrivePdfs = async () => {
+    if (!canCreateEdit) {
+      Alert.alert('Read-Only Package', 'Your current Access Package does not allow importing new Drive PDFs.');
+      return;
+    }
     try {
       const files = await googleDriveApi.searchFiles('.pdf');
       setDrivePdfs(files.filter((f) => f.mimeType === 'application/pdf' || f.name.toLowerCase().endsWith('.pdf')));
@@ -102,6 +120,13 @@ export default function PdfBooksLibraryScreen() {
 
   const handleDownloadOffline = async (book: PDFBook) => {
     if (!book.cloudFileId) return;
+    if (book.isDrmProtected && !canDownloadMedia) {
+      Alert.alert(
+        'DRM Read-Only PDF',
+        'This PDF book is DRM protected. Open it in the inbuilt reader instead of downloading offline copies unless Admin grants Download permission.'
+      );
+      return;
+    }
     setDownloadingId(book.id);
     try {
       const destUri = getDocumentFileUri('pdf_books', `${book.id}.pdf`);
@@ -138,18 +163,27 @@ export default function PdfBooksLibraryScreen() {
             },
           }
         : book.cloudFileId
-          ? { text: 'Download Offline', onPress: () => handleDownloadOffline(book) }
+          ? book.isDrmProtected && !canDownloadMedia
+            ? {
+                text: 'DRM Read-Only (Stream In-App)',
+                onPress: () => router.push(`/pdf/${book.id}?page=${book.lastOpenedPage}` as never),
+              }
+            : { text: 'Download Offline', onPress: () => handleDownloadOffline(book) }
           : { text: 'Offline Copy Only', onPress: () => undefined },
-      {
-        text: 'Delete Book',
-        style: 'destructive',
-        onPress: async () => {
-          const ok = await confirmMoveToTrash(book.title);
-          if (!ok) return;
-          await pdfRepo.softDeleteBook(book.id);
-          bumpRevision();
-        },
-      },
+      ...(canDelete
+        ? [
+            {
+              text: 'Delete Book',
+              style: 'destructive' as const,
+              onPress: async () => {
+                const ok = await confirmMoveToTrash(book.title);
+                if (!ok) return;
+                await pdfRepo.softDeleteBook(book.id);
+                bumpRevision();
+              },
+            },
+          ]
+        : []),
       { text: 'Cancel', style: 'cancel' },
     ]);
   };
@@ -161,22 +195,24 @@ export default function PdfBooksLibraryScreen() {
         subtitle="Bhajan, Santvani & Raag Books"
         showBack
         rightAction={
-          <View style={{ flexDirection: 'row', gap: 8 }}>
-            <Pressable
-              onPress={handleBrowseDrivePdfs}
-              style={[styles.hdrBtn, { backgroundColor: colors.surfaceMuted }]}
-              accessibilityLabel="Import from Google Drive"
-            >
-              <Ionicons name="cloud-download-outline" size={19} color={colors.primary} />
-            </Pressable>
-            <Pressable
-              onPress={handleImportDevicePdf}
-              style={[styles.hdrBtn, { backgroundColor: colors.primary }]}
-              accessibilityLabel="Import Device PDF"
-            >
-              <Ionicons name="add" size={22} color="#FFFFFF" />
-            </Pressable>
-          </View>
+          canCreateEdit ? (
+            <View style={{ flexDirection: 'row', gap: 8 }}>
+              <Pressable
+                onPress={handleBrowseDrivePdfs}
+                style={[styles.hdrBtn, { backgroundColor: colors.surfaceMuted }]}
+                accessibilityLabel="Import from Google Drive"
+              >
+                <Ionicons name="cloud-download-outline" size={19} color={colors.primary} />
+              </Pressable>
+              <Pressable
+                onPress={handleImportDevicePdf}
+                style={[styles.hdrBtn, { backgroundColor: colors.primary }]}
+                accessibilityLabel="Import Device PDF"
+              >
+                <Ionicons name="add" size={22} color="#FFFFFF" />
+              </Pressable>
+            </View>
+          ) : undefined
         }
       />
 
@@ -198,8 +234,8 @@ export default function PdfBooksLibraryScreen() {
             icon="document-text-outline"
             title="No PDF Books Yet"
             message="Import a PDF Bhajan or Santvani book from device storage or Google Drive, read offline, and add individual pages directly to Performance Lists."
-            actionTitle="Import Device PDF"
-            onAction={handleImportDevicePdf}
+            actionTitle={canCreateEdit ? 'Import Device PDF' : undefined}
+            onAction={canCreateEdit ? handleImportDevicePdf : undefined}
           />
         }
         renderItem={({ item }) => (
@@ -222,6 +258,11 @@ export default function PdfBooksLibraryScreen() {
                       {downloadingId === item.id ? 'Downloading...' : item.isDownloaded ? 'Offline Cached' : 'Cloud Only'}
                     </Text>
                   </View>
+                  {item.isDrmProtected ? (
+                    <View style={[styles.badge, { backgroundColor: `${colors.warning}20` }]}>
+                      <Text style={{ fontSize: 11, fontWeight: '700', color: colors.warning }}>DRM Read-Only</Text>
+                    </View>
+                  ) : null}
                 </View>
               </View>
               <Pressable onPress={() => handleBookMenu(item)} style={{ padding: 6 }}>
@@ -258,23 +299,36 @@ export default function PdfBooksLibraryScreen() {
         </SafeAreaView>
       </Modal>
 
-      {/* Rename Modal */}
-      <Modal visible={Boolean(renameBook)} transparent animationType="fade" onRequestClose={() => setRenameBook(null)}>
+      {/* Rename / DRM Modal */}
+      <Modal
+        visible={Boolean(renameBook)}
+        transparent
+        animationType="fade"
+        onShow={() => setRenameDrm(Boolean(renameBook?.isDrmProtected))}
+        onRequestClose={() => setRenameBook(null)}
+      >
         <View style={styles.backdrop}>
           <View style={[styles.dialog, { backgroundColor: colors.surface }]}>
-            <Text style={{ color: colors.text, fontWeight: '700', fontSize: 17 }}>Rename PDF Book</Text>
+            <Text style={{ color: colors.text, fontWeight: '700', fontSize: 17 }}>Edit PDF Book</Text>
             <TextInput
               value={renameTitle}
               onChangeText={setRenameTitle}
               style={[styles.input, { color: colors.text, borderColor: colors.border, backgroundColor: colors.surfaceMuted }]}
             />
+            <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
+              <Text style={{ color: colors.text, fontWeight: '600', fontSize: 13 }}>DRM Read-Only Content</Text>
+              <Switch value={renameDrm} onValueChange={setRenameDrm} trackColor={{ true: colors.primary }} />
+            </View>
             <View style={{ flexDirection: 'row', gap: 10 }}>
               <PrimaryButton title="Cancel" variant="outline" onPress={() => setRenameBook(null)} style={{ flex: 1 }} />
               <PrimaryButton
                 title="Save"
                 onPress={async () => {
-                  if (renameBook && renameTitle.trim()) {
-                    await pdfRepo.updateBook(renameBook.id, { title: renameTitle.trim() });
+                  if (renameBook && renameTitle.trim() && canCreateEdit) {
+                    await pdfRepo.updateBook(renameBook.id, {
+                      title: renameTitle.trim(),
+                      isDrmProtected: renameDrm,
+                    });
                     bumpRevision();
                   }
                   setRenameBook(null);

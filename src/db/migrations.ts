@@ -1,5 +1,5 @@
 import { getDatabase, type DatabaseAdapter } from './client';
-import { EVENT_BOOKINGS_TABLE_SQL, SCHEMA_V1_SQL } from './schema';
+import { EVENT_BOOKINGS_TABLE_SQL, SCHEMA_V1_SQL, TAAL_KIT_TABLE_SQL } from './schema';
 import { seedInitialData } from './seed';
 
 interface Migration {
@@ -44,6 +44,25 @@ const MIGRATIONS: Migration[] = [
     name: 'add_event_bookings_table',
     up: async (db) => {
       await db.execAsync(EVENT_BOOKINGS_TABLE_SQL);
+    },
+  },
+  {
+    version: 4,
+    name: 'add_taal_kit_and_drm_flags',
+    up: async (db) => {
+      await db.execAsync(TAAL_KIT_TABLE_SQL);
+      const pdfCols = await db.getAllAsync<{ name: string }>('PRAGMA table_info(pdf_books)');
+      if (!new Set(pdfCols.map((c) => c.name)).has('is_drm_protected')) {
+        await db.execAsync(
+          'ALTER TABLE pdf_books ADD COLUMN is_drm_protected INTEGER NOT NULL DEFAULT 0;'
+        );
+      }
+      const musicCols = await db.getAllAsync<{ name: string }>('PRAGMA table_info(music_tracks)');
+      if (!new Set(musicCols.map((c) => c.name)).has('is_drm_protected')) {
+        await db.execAsync(
+          'ALTER TABLE music_tracks ADD COLUMN is_drm_protected INTEGER NOT NULL DEFAULT 0;'
+        );
+      }
     },
   },
 ];

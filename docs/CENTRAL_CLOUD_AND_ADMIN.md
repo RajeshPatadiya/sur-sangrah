@@ -1,9 +1,10 @@
 # Central Cloud Database, Admin Panel & Access Packages Setup
 
 Sur Sangrah supports a **100% free central Cloudflare D1 database** shared across **Web, Android, and iOS**, with:
-- Centralized common app configuration (app name, announcement banner, default theme/accent/font, registration rules, maintenance mode)
+- Centralized common app configuration (app name, announcement banner, default theme/accent/font, registration rules, maintenance mode) synced to both Cloudflare D1 and `Database/Settings/app_settings_global.json` + `Backups/sur_sangrah_auto_backup.json` on Google Drive
 - End-user registration + **Admin approval workflow**
-- **Master Access Packages (RBAC)** to control which modules, menus, capabilities (`Create/Edit`, `Delete`, `Export`, `Master Edit`), and category data each user can see and use
+- **Master Access Packages (RBAC)** + per-user overrides to control which modules (including **Taal Kit** master audio/video), menus, capabilities (`Create/Edit`, `Delete`, `Export`, `Download Media`, `View DRM`, `Master Edit`), and category data each user can see and use
+- **DRM Read-Only Content**: MP3/MP4/PDF files flagged as DRM stream inline cleanly in-app without exposing raw file downloads or exports unless permitted by package or user override
 - In-app **Admin Control Panel** (`/admin`) available exclusively to signed-in Admins
 
 > **Security**: Never commit passwords, `AUTH_TOKEN_SECRET`, or D1 database IDs into git. Configure them strictly as **Cloudflare Worker Secrets / Build Variables**.

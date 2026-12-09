@@ -140,6 +140,10 @@ export const googleDriveApi: DriveClient = {
     const postersId = await ensureFolder(config.posters.folder, rootId);
     await saveMapping('posters', config.posters.folder, 'root', postersId);
 
+    const taalKitFolderName = config.taalKit?.folder || 'Taal Kit';
+    const taalKitId = await ensureFolder(taalKitFolderName, rootId);
+    await saveMapping('taalKit', taalKitFolderName, 'root', taalKitId);
+
     const topFolders: [string, string][] = [
       ['exports', config.exports],
       ['backups', config.backups],
@@ -161,6 +165,8 @@ export const googleDriveApi: DriveClient = {
       ['database.playlists', config.database.playlists],
       ['database.performanceLists', config.database.performanceLists],
       ['database.favorites', config.database.favorites],
+      ['database.taalKit', config.database.taalKit || 'Taal Kit'],
+      ['database.events', config.database.events || 'Events'],
       ['database.settings', config.database.settings],
     ];
     for (const [key, name] of dbSubs) {
@@ -198,6 +204,15 @@ export const googleDriveApi: DriveClient = {
     ];
     for (const [key, name] of posterSubs) {
       await saveMapping(key, name, 'posters', await ensureFolder(name, postersId));
+    }
+
+    // Taal Kit subfolders
+    const taalSubs: [string, string][] = [
+      ['taalKit.audio', config.taalKit?.audio || 'Audio'],
+      ['taalKit.video', config.taalKit?.video || 'Video'],
+    ];
+    for (const [key, name] of taalSubs) {
+      await saveMapping(key, name, 'taalKit', await ensureFolder(name, taalKitId));
     }
 
     return map;
@@ -383,6 +398,15 @@ export const googleDriveApi: DriveClient = {
       const res = await fetch(`${DRIVE_API}/files/${fileId}?alt=media`, { headers });
       if (!res.ok) throw new Error(`Drive download failed (${res.status})`);
       const blob = await res.blob();
+      if (blob.size <= 18 * 1024 * 1024 && typeof FileReader !== 'undefined') {
+        const dataUri = await new Promise<string>((resolve, reject) => {
+          const reader = new FileReader();
+          reader.onloadend = () => resolve(String(reader.result || ''));
+          reader.onerror = () => reject(new Error('Failed to encode downloaded file'));
+          reader.readAsDataURL(blob);
+        });
+        if (dataUri) return dataUri;
+      }
       return URL.createObjectURL(blob);
     }
     // eslint-disable-next-line @typescript-eslint/no-require-imports

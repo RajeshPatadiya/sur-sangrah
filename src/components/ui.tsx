@@ -15,15 +15,33 @@ import { Ionicons } from '@expo/vector-icons';
 import { router } from 'expo-router';
 import { useTheme } from '@/theme/ThemeProvider';
 
+export function safeGoBack(fallbackRoute = '/(tabs)'): void {
+  try {
+    if (router.canGoBack()) {
+      router.back();
+      return;
+    }
+  } catch {
+    // Fallback to landing dashboard when navigation stack is empty
+  }
+  router.replace(fallbackRoute as never);
+}
+
+export function safeGoHome(): void {
+  router.replace('/(tabs)' as never);
+}
+
 export function AppHeader({
   title,
   subtitle,
   showBack = false,
+  showHome = showBack,
   rightAction,
 }: {
   title: string;
   subtitle?: string;
   showBack?: boolean;
+  showHome?: boolean;
   rightAction?: React.ReactNode;
 }) {
   const { colors, gujaratiFontBold } = useTheme();
@@ -32,11 +50,20 @@ export function AppHeader({
       <View style={styles.headerLeft}>
         {showBack && (
           <Pressable
-            onPress={() => router.back()}
+            onPress={() => safeGoBack()}
             style={({ pressed }) => [styles.iconBtn, { backgroundColor: colors.surfaceMuted, opacity: pressed ? 0.7 : 1 }]}
             accessibilityLabel="Go back"
           >
             <Ionicons name="arrow-back" size={20} color={colors.text} />
+          </Pressable>
+        )}
+        {showHome && (
+          <Pressable
+            onPress={safeGoHome}
+            style={({ pressed }) => [styles.iconBtn, { backgroundColor: colors.surfaceMuted, opacity: pressed ? 0.7 : 1 }]}
+            accessibilityLabel="Go to Home"
+          >
+            <Ionicons name="home-outline" size={19} color={colors.primary} />
           </Pressable>
         )}
         <View style={{ flex: 1 }}>

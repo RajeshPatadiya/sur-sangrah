@@ -23,6 +23,7 @@ interface RawTrackRow {
   local_path: string | null;
   cover_uri: string | null;
   is_downloaded: number;
+  is_drm_protected?: number;
   is_favorite: number;
   tags_json: string;
   notes: string;
@@ -56,6 +57,7 @@ function mapTrack(r: RawTrackRow): MusicTrack {
     localPath: r.local_path,
     coverUri: r.cover_uri,
     isDownloaded: Boolean(r.is_downloaded),
+    isDrmProtected: Boolean(r.is_drm_protected),
     isFavorite: Boolean(r.is_favorite),
     tags: safeJsonParse<string[]>(r.tags_json, []),
     notes: r.notes,
@@ -137,6 +139,7 @@ export const musicRepo = {
       localPath: input.localPath ?? null,
       coverUri: input.coverUri ?? null,
       isDownloaded: Boolean(input.localPath),
+      isDrmProtected: input.isDrmProtected ?? false,
       isFavorite: input.isFavorite ?? false,
       tags: input.tags ?? [],
       notes: input.notes ?? '',
@@ -175,9 +178,9 @@ export const musicRepo = {
         id, title, album_id, album_name, category, singer, instrument,
         raag_id, raag_name, scale_sur, taal, tempo_bpm, duration_seconds,
         mime_type, file_size_bytes, local_path, cover_uri, is_downloaded,
-        is_favorite, tags_json, notes, created_at, updated_at, version,
+        is_drm_protected, is_favorite, tags_json, notes, created_at, updated_at, version,
         sync_status, cloud_file_id, checksum
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?)`,
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?)`,
       [
         track.id,
         track.title,
@@ -197,6 +200,7 @@ export const musicRepo = {
         track.localPath,
         track.coverUri,
         track.isDownloaded ? 1 : 0,
+        track.isDrmProtected ? 1 : 0,
         track.isFavorite ? 1 : 0,
         JSON.stringify(track.tags),
         track.notes,

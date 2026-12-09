@@ -2,7 +2,7 @@ jest.mock('react-native', () => ({
   Platform: { OS: 'web' },
 }));
 
-import { resolveEffectivePermissions } from '@/config/accessControl';
+import { mapEntityTypeToModuleKey, resolveEffectivePermissions } from '@/config/accessControl';
 import { handleApiRequest } from '../worker/router';
 import { resetWorkerSchemaFlag } from '../worker/schema';
 import type { D1DatabaseLike, D1PreparedStatementLike, WorkerEnv } from '../worker/types';
@@ -229,8 +229,98 @@ describe('Central Cloud D1 Backend, Admin Panel & Access Package RBAC', () => {
     expect(perms.modules.bhajan_library).toBe(true);
     expect(perms.modules.music_library).toBe(false);
     expect(perms.allowedCategoryIds).toEqual(['cat_allowed']);
+    expect(mapEntityTypeToModuleKey('taal_kit_item')).toBe('taal_kit');
 
-    // 10. Admin can reset central database back to clean fresh defaults
+    // 10. DRM Read-Only + Taal Kit master module + Per-User Overrides
+    const drmPush = await callApi(env, '/api/sync/push', {
+      method: 'POST',
+      token: adminToken,
+      body: {
+        records: [
+          {
+            entityType: 'taal_kit_item',
+            entityId: 'tk_keherva_drm',
+            version: 1,
+            updatedAt: '2026-12-09T11:30:00.000Z',
+            deletedAt: null,
+            payload: {
+              id: 'tk_keherva_drm',
+              title: 'Master Keherva Loop',
+              taalName: 'Kaharva',
+              mediaType: 'audio',
+              isDrmProtected: true,
+            },
+          },
+          {
+            entityType: 'pdf_book',
+            entityId: 'pdf_drm_secret',
+            version: 1,
+            updatedAt: '2026-12-09T11:30:00.000Z',
+            deletedAt: null,
+            payload: {
+              id: 'pdf_drm_secret',
+              title: 'Exclusive DRM Book',
+              isDrmProtected: true,
+            },
+          },
+        ],
+      },
+    });
+    expect(drmPush.status).toBe(200);
+    expect(drmPush.data.accepted).toBe(2);
+
+    // End user without taal_kit or canViewDrmContent cannot pull DRM Taal Kit
+    const beforeOverridePull = await callApi(env, '/api/sync/pull', { token: userToken });
+    expect((beforeOverridePull.data.records as { entityId: string }[]).map((r) => r.entityId)).toEqual(['b_allowed']);
+
+    // Regular user cannot create/modify master Taal Kit records even if given override
+    const userTaalWrite = await callApi(env, '/api/sync/push', {
+      method: 'POST',
+      token: userToken,
+      body: {
+        records: [
+          {
+            entityType: 'taal_kit_item',
+            entityId: 'tk_illegal',
+            version: 1,
+            updatedAt: '2026-12-09T11:35:00.000Z',
+            deletedAt: null,
+            payload: { id: 'tk_illegal', title: 'Unauthorized Loop' },
+          },
+        ],
+      },
+    });
+    expect(userTaalWrite.data.accepted).toBe(0);
+
+    // Admin grants individual user override for taal_kit + DRM view without changing package
+    const overrideRes = await callApi(env, `/api/admin/users/${regUser.id}`, {
+      method: 'PATCH',
+      token: adminToken,
+      body: {
+        customPermissions: {
+          modules: { taal_kit: true },
+          capabilities: { canViewDrmContent: true, canDownloadMedia: false },
+        },
+      },
+    });
+    expect(overrideRes.status).toBe(200);
+
+    const meAfterOverride = await callApi(env, '/api/auth/me', { token: userToken });
+    const permsAfter = resolveEffectivePermissions(
+      meAfterOverride.data.user as Parameters<typeof resolveEffectivePermissions>[0],
+      meAfterOverride.data.accessPackage as Parameters<typeof resolveEffectivePermissions>[1]
+    );
+    expect(permsAfter.modules.taal_kit).toBe(true);
+    expect(permsAfter.capabilities.canViewDrmContent).toBe(true);
+    expect(permsAfter.capabilities.canDownloadMedia).toBe(false);
+
+    const afterOverridePull = await callApi(env, '/api/sync/pull', { token: userToken });
+    expect((afterOverridePull.data.records as { entityId: string }[]).map((r) => r.entityId)).toEqual([
+      'b_allowed',
+      'tk_keherva_drm',
+    ]);
+
+    // 11. Admin can reset central database back to clean fresh defaults
     const resetRes = await callApi(env, '/api/admin/reset-database', {
       method: 'POST',
       token: adminToken,

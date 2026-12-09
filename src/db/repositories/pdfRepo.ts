@@ -18,6 +18,7 @@ interface RawPdfRow {
   last_opened_page: number;
   local_path: string | null;
   is_downloaded: number;
+  is_drm_protected?: number;
   is_favorite: number;
   last_opened_at: string | null;
   created_at: string;
@@ -45,6 +46,7 @@ function mapPdf(row: RawPdfRow): PDFBook {
     lastOpenedPage: row.last_opened_page,
     localPath: row.local_path,
     isDownloaded: Boolean(row.is_downloaded),
+    isDrmProtected: Boolean(row.is_drm_protected),
     isFavorite: Boolean(row.is_favorite),
     lastOpenedAt: row.last_opened_at,
     createdAt: row.created_at,
@@ -101,6 +103,7 @@ export const pdfRepo = {
     pageCount?: number;
     localPath?: string | null;
     cloudFileId?: string | null;
+    isDrmProtected?: boolean;
   }): Promise<PDFBook> {
     const db = await getDatabase();
     const id = generateUUID();
@@ -119,6 +122,7 @@ export const pdfRepo = {
       lastOpenedPage: 1,
       localPath: input.localPath ?? null,
       isDownloaded: Boolean(input.localPath),
+      isDrmProtected: input.isDrmProtected ?? false,
       isFavorite: false,
       lastOpenedAt: null,
       createdAt: ts,
@@ -155,9 +159,9 @@ export const pdfRepo = {
       `INSERT INTO pdf_books (
         id, title, category_id, book_category, description, author, tags_json,
         file_name, file_size_bytes, page_count, last_opened_page, local_path,
-        is_downloaded, is_favorite, last_opened_at, created_at, updated_at,
+        is_downloaded, is_drm_protected, is_favorite, last_opened_at, created_at, updated_at,
         version, sync_status, cloud_file_id, checksum
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?)`,
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?)`,
       [
         book.id,
         book.title,
@@ -172,6 +176,7 @@ export const pdfRepo = {
         book.lastOpenedPage,
         book.localPath,
         book.isDownloaded ? 1 : 0,
+        book.isDrmProtected ? 1 : 0,
         book.isFavorite ? 1 : 0,
         book.lastOpenedAt,
         ts,

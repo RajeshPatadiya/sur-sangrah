@@ -71,14 +71,38 @@ export function localFileExists(uri: string | null | undefined): boolean {
   }
 }
 
+export function sanitizeStorageFileName(name: string): string {
+  const clean = name.trim().replace(/[^a-zA-Z0-9._-]/g, '_').replace(/_+/g, '_');
+  return clean || `file_${Date.now()}`;
+}
+
 export async function copyPickedFileToAppStorage(
   folderName: string,
   targetFileName: string,
   sourceUri: string,
-  knownSize?: number
+  knownSize?: number,
+  mimeType = 'application/octet-stream'
 ): Promise<{ uri: string; size: number }> {
+  const safeFile = sanitizeStorageFileName(targetFileName);
   if (Platform.OS === 'web') {
-    return { uri: sourceUri, size: knownSize ?? 0 };
+    if (sourceUri.startsWith('data:')) {
+      return { uri: sourceUri, size: knownSize ?? sourceUri.length };
+    }
+    try {
+      const res = await fetch(sourceUri);
+      const buf = new Uint8Array(await res.arrayBuffer());
+      const resolvedMime = res.headers.get('content-type') || mimeType;
+      // Persist up to 18 MB as data URI so browser reloads & srcDoc PDF/audio viewers keep working
+      if (buf.byteLength <= 18 * 1024 * 1024) {
+        return {
+          uri: `data:${resolvedMime};base64,${uint8ToBase64(buf)}`,
+          size: knownSize ?? buf.byteLength,
+        };
+      }
+      return { uri: sourceUri, size: knownSize ?? buf.byteLength };
+    } catch {
+      return { uri: sourceUri, size: knownSize ?? 0 };
+    }
   }
   // eslint-disable-next-line @typescript-eslint/no-require-imports
   const { Directory, File, Paths } = require('expo-file-system') as typeof import('expo-file-system');
@@ -86,7 +110,7 @@ export async function copyPickedFileToAppStorage(
   if (!dir.exists) {
     dir.create({ intermediates: true, idempotent: true });
   }
-  const dest = new File(dir, targetFileName);
+  const dest = new File(dir, safeFile);
   await new File(sourceUri).copy(dest);
   return { uri: dest.uri, size: knownSize ?? dest.size ?? 0 };
 }

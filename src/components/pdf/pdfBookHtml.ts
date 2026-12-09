@@ -67,15 +67,17 @@ export async function getPdfBookViewerHtml(initialPage: number, initialScale: nu
       background: linear-gradient(90deg, rgba(0,0,0,0.18) 0%, rgba(255,255,255,0.25) 18%, rgba(0,0,0,0.04) 60%, rgba(0,0,0,0.24) 100%);
     }
     @keyframes flipNext {
-      0% { opacity: 1; transform: rotateY(0deg); }
-      100% { opacity: 0.15; transform: rotateY(-108deg); }
+      0% { opacity: 1; transform: rotateY(0deg) scaleX(1); }
+      45% { opacity: 0.9; transform: rotateY(-54deg) scaleX(0.97); }
+      100% { opacity: 0; transform: rotateY(-112deg) scaleX(0.92); }
     }
     @keyframes flipPrev {
-      0% { opacity: 0.25; transform: rotateY(-108deg); }
-      100% { opacity: 1; transform: rotateY(0deg); }
+      0% { opacity: 0.9; transform: rotateY(-108deg) scaleX(0.93); }
+      55% { opacity: 0.96; transform: rotateY(-36deg) scaleX(0.98); }
+      100% { opacity: 1; transform: rotateY(0deg) scaleX(1); }
     }
-    .anim-next { animation: flipNext 0.42s cubic-bezier(0.22, 0.61, 0.36, 1) forwards; }
-    .anim-prev { animation: flipPrev 0.42s cubic-bezier(0.22, 0.61, 0.36, 1) forwards; }
+    .anim-next { animation: flipNext 0.44s cubic-bezier(0.22, 0.61, 0.36, 1) forwards; }
+    .anim-prev { animation: flipPrev 0.44s cubic-bezier(0.22, 0.61, 0.36, 1) forwards; }
     .tap-zone {
       position: absolute; top: 0; bottom: 0; width: 18%; z-index: 10;
       display: flex; align-items: center; justify-content: center;
@@ -119,6 +121,7 @@ export async function getPdfBookViewerHtml(initialPage: number, initialScale: nu
       var currentScale = ${Math.max(0.75, initialScale)};
       var totalPages = 0;
       var isRendering = false;
+      var isDrm = false;
       var queuedPage = null;
       var lastFlipDir = 0;
       var base64Chunks = [];
@@ -253,6 +256,16 @@ export async function getPdfBookViewerHtml(initialPage: number, initialScale: nu
       window.__setDarkFilter = function (dark) {
         document.body.classList.toggle('dark-reading', Boolean(dark));
       };
+      window.__setDrmProtected = function (drm) {
+        isDrm = Boolean(drm);
+      };
+
+      document.addEventListener('contextmenu', function (e) {
+        if (isDrm) e.preventDefault();
+      });
+      document.addEventListener('dragstart', function (e) {
+        if (isDrm) e.preventDefault();
+      });
 
       function goPrev() {
         if (currentPage > 1) window.__setPage(currentPage - 1);
@@ -261,11 +274,24 @@ export async function getPdfBookViewerHtml(initialPage: number, initialScale: nu
         if (totalPages > 0 && currentPage < totalPages) window.__setPage(currentPage + 1);
       }
 
-      document.getElementById('tap-prev').addEventListener('click', goPrev);
-      document.getElementById('tap-next').addEventListener('click', goNext);
+      document.getElementById('tap-prev').addEventListener('click', function (e) {
+        e.stopPropagation();
+        goPrev();
+      });
+      document.getElementById('tap-next').addEventListener('click', function (e) {
+        e.stopPropagation();
+        goNext();
+      });
 
       var touchStartX = 0;
       var touchStartY = 0;
+      var lastTapSentAt = 0;
+      function emitCenterTap() {
+        var now = Date.now();
+        if (now - lastTapSentAt < 250) return;
+        lastTapSentAt = now;
+        emit({ type: 'tapCenter' });
+      }
       document.addEventListener('touchstart', function (e) {
         if (e.touches && e.touches.length === 1) {
           touchStartX = e.touches[0].clientX;
@@ -273,14 +299,42 @@ export async function getPdfBookViewerHtml(initialPage: number, initialScale: nu
         }
       }, { passive: true });
       document.addEventListener('touchend', function (e) {
-        if (!e.changedTouches || e.changedTouches.length !== 1 || currentScale > 1.25) return;
+        if (!e.changedTouches || e.changedTouches.length !== 1) return;
         var dx = e.changedTouches[0].clientX - touchStartX;
         var dy = e.changedTouches[0].clientY - touchStartY;
-        if (Math.abs(dx) > 48 && Math.abs(dx) > Math.abs(dy) * 1.4) {
+        if (currentScale <= 1.25 && Math.abs(dx) > 48 && Math.abs(dx) > Math.abs(dy) * 1.4) {
           if (dx < 0) goNext();
           else goPrev();
+          return;
+        }
+        var target = e.target;
+        var inZone = target && target.closest && target.closest('.tap-zone');
+        if (!inZone && Math.abs(dx) < 10 && Math.abs(dy) < 10) {
+          emitCenterTap();
         }
       }, { passive: true });
+
+      document.getElementById('stage').addEventListener('click', function (e) {
+        var target = e.target;
+        if (target && target.closest && target.closest('.tap-zone')) return;
+        emitCenterTap();
+      });
+
+      window.addEventListener('keydown', function (e) {
+        if (e.key === 'ArrowRight' || e.key === 'PageDown') goNext();
+        else if (e.key === 'ArrowLeft' || e.key === 'PageUp') goPrev();
+        else if (isDrm && (e.ctrlKey || e.metaKey) && (e.key === 's' || e.key === 'p')) {
+          e.preventDefault();
+        }
+      });
+
+      var resizeTimer = null;
+      window.addEventListener('resize', function () {
+        if (resizeTimer) clearTimeout(resizeTimer);
+        resizeTimer = setTimeout(function () {
+          if (pdfDoc && totalPages > 0) renderPage(currentPage, 0);
+        }, 120);
+      });
 
       window.addEventListener('message', function (ev) {
         try {
@@ -294,6 +348,7 @@ export async function getPdfBookViewerHtml(initialPage: number, initialScale: nu
           } else if (data.type === 'setPage') window.__setPage(data.page);
           else if (data.type === 'setScale') window.__setScale(data.scale);
           else if (data.type === 'setDarkFilter') window.__setDarkFilter(data.darkFilter);
+          else if (data.type === 'setDrmProtected') window.__setDrmProtected(data.drmProtected);
         } catch (err) {}
       });
 

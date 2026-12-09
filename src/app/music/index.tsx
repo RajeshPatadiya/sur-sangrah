@@ -6,6 +6,7 @@ import {
   Pressable,
   ScrollView,
   StyleSheet,
+  Switch,
   Text,
   TextInput,
   View,
@@ -26,6 +27,7 @@ import { SEED_IDS } from '@/db/seed';
 import { audioPlayerService, type PlayerSnapshot } from '@/services/audioPlayerService';
 import { googleDriveApi, type DriveFileMeta } from '@/services/googleDriveApi';
 import { useAppStore } from '@/stores/useAppStore';
+import { canPerformCapability, useAuthStore } from '@/stores/useAuthStore';
 import { useTheme } from '@/theme/ThemeProvider';
 import type { MusicTrack, Playlist } from '@/types/models';
 import { formatBytes, formatDuration } from '@/utils/format';
@@ -36,6 +38,12 @@ export default function MasterMusicLibraryScreen() {
   const { colors, gujaratiFontBold } = useTheme();
   const dataRevision = useAppStore((s) => s.dataRevision);
   const bumpRevision = useAppStore((s) => s.bumpRevision);
+  const cloudUser = useAuthStore((s) => s.user);
+  const effectivePerms = useAuthStore((s) => s.effectivePermissions);
+  const canCreateEdit = canPerformCapability(cloudUser, effectivePerms, 'canCreateEdit');
+  const canDelete = canPerformCapability(cloudUser, effectivePerms, 'canDelete');
+  const canDownloadMedia = canPerformCapability(cloudUser, effectivePerms, 'canDownloadMedia');
+  const canViewDrm = canPerformCapability(cloudUser, effectivePerms, 'canViewDrmContent');
 
   const [tracks, setTracks] = useState<MusicTrack[]>([]);
   const [playlists, setPlaylists] = useState<Playlist[]>([]);
@@ -54,9 +62,9 @@ export default function MasterMusicLibraryScreen() {
       musicRepo.listTracks({ search, category, favoritesOnly: favOnly }),
       musicRepo.listPlaylists(),
     ]);
-    setTracks(list);
+    setTracks(canViewDrm ? list : list.filter((t) => !t.isDrmProtected));
     setPlaylists(pls);
-  }, [search, category, favOnly]);
+  }, [search, category, favOnly, canViewDrm]);
 
   useEffect(() => {
     void Promise.resolve().then(load);
@@ -67,6 +75,10 @@ export default function MasterMusicLibraryScreen() {
   }, []);
 
   const handleImportDeviceAudio = async () => {
+    if (!canCreateEdit) {
+      Alert.alert('Read-Only Package', 'Your current Access Package does not permit uploading new audio tracks.');
+      return;
+    }
     const res = await DocumentPicker.getDocumentAsync({
       type: ['audio/mpeg', 'audio/mp4', 'audio/wav', 'audio/aac', 'audio/*'],
       copyToCacheDirectory: true,
@@ -90,6 +102,10 @@ export default function MasterMusicLibraryScreen() {
   };
 
   const handleBrowseDriveAudio = async () => {
+    if (!canCreateEdit) {
+      Alert.alert('Read-Only Package', 'Your current Access Package does not permit importing new Drive audio tracks.');
+      return;
+    }
     try {
       const files = await googleDriveApi.searchFiles('.');
       const audioFiles = files.filter((f) => /\.(mp3|m4a|wav|aac)$/i.test(f.name) || f.mimeType.startsWith('audio/'));
@@ -102,6 +118,13 @@ export default function MasterMusicLibraryScreen() {
 
   const handleDownloadOffline = async (track: MusicTrack) => {
     if (!track.cloudFileId) return;
+    if (track.isDrmProtected && !canDownloadMedia) {
+      Alert.alert(
+        'DRM Read-Only Content',
+        'This track is DRM protected and can only be streamed inside Sur Sangrah unless Admin grants Download permission.'
+      );
+      return;
+    }
     try {
       const destUri = getDocumentFileUri('music_library', `${track.id}.mp3`);
       const uri = await googleDriveApi.downloadFileToLocal(track.cloudFileId, destUri);
@@ -115,7 +138,7 @@ export default function MasterMusicLibraryScreen() {
   const handleTrackMenu = (track: MusicTrack) => {
     Alert.alert(track.title, 'Track Actions', [
       { text: 'Play Track', onPress: () => audioPlayerService.playTrack(track) },
-      { text: 'Edit Metadata', onPress: () => setEditTrack(track) },
+      ...(canCreateEdit ? [{ text: 'Edit Metadata', onPress: () => setEditTrack(track) }] : []),
       {
         text: track.isFavorite ? 'Unfavorite' : 'Add to Favorites',
         onPress: async () => {
@@ -143,18 +166,24 @@ export default function MasterMusicLibraryScreen() {
             },
           }
         : track.cloudFileId
-          ? { text: 'Download Offline', onPress: () => handleDownloadOffline(track) }
+          ? track.isDrmProtected && !canDownloadMedia
+            ? { text: 'DRM Stream Only', onPress: () => audioPlayerService.playTrack(track) }
+            : { text: 'Download Offline', onPress: () => handleDownloadOffline(track) }
           : { text: 'Local Track', onPress: () => undefined },
-      {
-        text: 'Delete Track',
-        style: 'destructive',
-        onPress: async () => {
-          const ok = await confirmMoveToTrash(track.title);
-          if (!ok) return;
-          await musicRepo.softDeleteTrack(track.id);
-          bumpRevision();
-        },
-      },
+      ...(canDelete
+        ? [
+            {
+              text: 'Delete Track',
+              style: 'destructive' as const,
+              onPress: async () => {
+                const ok = await confirmMoveToTrash(track.title);
+                if (!ok) return;
+                await musicRepo.softDeleteTrack(track.id);
+                bumpRevision();
+              },
+            },
+          ]
+        : []),
       { text: 'Cancel', style: 'cancel' },
     ]);
   };
@@ -174,20 +203,24 @@ export default function MasterMusicLibraryScreen() {
             >
               <Ionicons name="albums-outline" size={18} color={colors.text} />
             </Pressable>
-            <Pressable
-              onPress={handleBrowseDriveAudio}
-              style={[styles.hdrBtn, { backgroundColor: colors.surfaceMuted }]}
-              accessibilityLabel="Import from Drive"
-            >
-              <Ionicons name="cloud-download-outline" size={18} color={colors.primary} />
-            </Pressable>
-            <Pressable
-              onPress={handleImportDeviceAudio}
-              style={[styles.hdrBtn, { backgroundColor: colors.primary }]}
-              accessibilityLabel="Upload Audio"
-            >
-              <Ionicons name="add" size={22} color="#FFFFFF" />
-            </Pressable>
+            {canCreateEdit ? (
+              <>
+                <Pressable
+                  onPress={handleBrowseDriveAudio}
+                  style={[styles.hdrBtn, { backgroundColor: colors.surfaceMuted }]}
+                  accessibilityLabel="Import from Drive"
+                >
+                  <Ionicons name="cloud-download-outline" size={18} color={colors.primary} />
+                </Pressable>
+                <Pressable
+                  onPress={handleImportDeviceAudio}
+                  style={[styles.hdrBtn, { backgroundColor: colors.primary }]}
+                  accessibilityLabel="Upload Audio"
+                >
+                  <Ionicons name="add" size={22} color="#FFFFFF" />
+                </Pressable>
+              </>
+            ) : null}
           </View>
         }
       />
@@ -320,9 +353,26 @@ export default function MasterMusicLibraryScreen() {
                 placeholder="Taal (e.g. Kaharva)"
                 style={[styles.input, { color: colors.text, borderColor: colors.border, backgroundColor: colors.surface }]}
               />
+              <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingVertical: 6 }}>
+                <View style={{ flex: 1, paddingRight: 10 }}>
+                  <Text style={{ color: colors.text, fontWeight: '700', fontSize: 14 }}>DRM Read-Only Content</Text>
+                  <Text style={{ color: colors.textMuted, fontSize: 12 }}>
+                    Prevent end-users from downloading or exporting audio unless explicitly permitted.
+                  </Text>
+                </View>
+                <Switch
+                  value={Boolean(editTrack.isDrmProtected)}
+                  onValueChange={(v) => setEditTrack({ ...editTrack, isDrmProtected: v })}
+                  trackColor={{ true: colors.primary }}
+                />
+              </View>
               <PrimaryButton
                 title="Save Metadata"
                 onPress={async () => {
+                  if (!canCreateEdit) {
+                    Alert.alert('Read-Only', 'Your package does not allow editing metadata.');
+                    return;
+                  }
                   await musicRepo.updateTrack(editTrack.id, editTrack);
                   setEditTrack(null);
                   bumpRevision();

@@ -26,6 +26,7 @@ export type RecordEntityType =
   | 'poster'
   | 'poster_template'
   | 'event_booking'
+  | 'taal_kit_item'
   | 'settings';
 
 export interface BaseEntity {
@@ -269,6 +270,7 @@ export interface PDFBook extends BaseEntity {
   lastOpenedPage: number;
   localPath: string | null;
   isDownloaded: boolean;
+  isDrmProtected?: boolean;
   isFavorite: boolean;
   lastOpenedAt: string | null;
 }
@@ -361,6 +363,7 @@ export interface MusicTrack extends BaseEntity {
   localPath: string | null;
   coverUri: string | null;
   isDownloaded: boolean;
+  isDrmProtected?: boolean;
   isFavorite: boolean;
   tags: string[];
   notes: string;
@@ -671,6 +674,7 @@ export type AppModuleKey =
   | 'performance_lists'
   | 'event_calendar'
   | 'music_library'
+  | 'taal_kit'
   | 'raags'
   | 'riyaz'
   | 'posters'
@@ -687,8 +691,32 @@ export interface PackageCapabilities {
   canCreateEdit: boolean;
   canDelete: boolean;
   canExport: boolean;
+  canDownloadMedia: boolean;
+  canViewDrmContent: boolean;
   canViewMasterData: boolean;
   canEditMasterData: boolean;
+}
+
+export type TaalKitMediaType = 'audio' | 'video';
+
+export interface TaalKitItem extends BaseEntity {
+  title: string;
+  taalName: string;
+  matraCount: number;
+  scaleSur: string;
+  tempoBpm: number | null;
+  mediaType: TaalKitMediaType;
+  mimeType: string;
+  fileName: string;
+  fileSizeBytes: number;
+  description: string;
+  categoryId: string | null;
+  localPath: string | null;
+  isDownloaded: boolean;
+  isDrmProtected: boolean;
+  isFavorite: boolean;
+  tags: string[];
+  notes: string;
 }
 
 export interface AccessPackage {

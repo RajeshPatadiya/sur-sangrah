@@ -59,6 +59,13 @@ export const MODULE_CATALOG: ModuleCatalogItem[] = [
     tab: 'more',
   },
   {
+    key: 'taal_kit',
+    label: 'Taal Kit Master Library',
+    description: 'Admin-managed Taal audio & video rhythm library synced with Drive',
+    routes: ['/taal-kit'],
+    tab: 'more',
+  },
+  {
     key: 'raags',
     label: 'Raag & Prahar Database',
     description: 'Classical Raags, Thaat, Vadi/Samvadi & Prahar timetable',
@@ -150,6 +157,8 @@ export const FULL_CAPABILITIES: PackageCapabilities = {
   canCreateEdit: true,
   canDelete: true,
   canExport: true,
+  canDownloadMedia: true,
+  canViewDrmContent: true,
   canViewMasterData: true,
   canEditMasterData: true,
 };
@@ -164,13 +173,15 @@ export const DEFAULT_ACCESS_PACKAGES: Omit<AccessPackage, 'createdAt' | 'updated
   {
     id: 'pkg_full',
     name: 'Full Access (Complete Studio)',
-    description: 'All modules, menus, master data read/write, exports, and cloud sync.',
+    description: 'All modules, menus, master data read/write, DRM media downloads, exports & cloud sync.',
     modules: buildAllModulesMap(true),
     allowedCategoryIds: 'all',
     capabilities: {
       canCreateEdit: true,
       canDelete: true,
       canExport: true,
+      canDownloadMedia: true,
+      canViewDrmContent: true,
       canViewMasterData: true,
       canEditMasterData: true,
     },
@@ -178,8 +189,8 @@ export const DEFAULT_ACCESS_PACKAGES: Omit<AccessPackage, 'createdAt' | 'updated
   },
   {
     id: 'pkg_reader',
-    name: 'Bhajan & Book Reader (Read-Only)',
-    description: 'Read Bhajan/Santvani library, PDF books, Favorites & Search without editing/deleting master data.',
+    name: 'Bhajan & Book Reader (Read-Only DRM)',
+    description: 'Read Bhajans, PDF books & Favorites in-app without downloading or exporting raw files.',
     modules: {
       ...buildAllModulesMap(false),
       bhajan_library: true,
@@ -194,6 +205,8 @@ export const DEFAULT_ACCESS_PACKAGES: Omit<AccessPackage, 'createdAt' | 'updated
       canCreateEdit: false,
       canDelete: false,
       canExport: false,
+      canDownloadMedia: false,
+      canViewDrmContent: true,
       canViewMasterData: true,
       canEditMasterData: false,
     },
@@ -202,7 +215,7 @@ export const DEFAULT_ACCESS_PACKAGES: Omit<AccessPackage, 'createdAt' | 'updated
   {
     id: 'pkg_performer',
     name: 'Stage Performer Package',
-    description: 'Bhajans, PDF Books, Performance Lists, Event Calendar, Raags, Riyaz & Toolkit.',
+    description: 'Bhajans, PDFs, Music, Taal Kit stream, Performance Lists, Events, Raags, Riyaz & Toolkit.',
     modules: {
       ...buildAllModulesMap(false),
       bhajan_library: true,
@@ -211,6 +224,7 @@ export const DEFAULT_ACCESS_PACKAGES: Omit<AccessPackage, 'createdAt' | 'updated
       performance_lists: true,
       event_calendar: true,
       music_library: true,
+      taal_kit: true,
       raags: true,
       riyaz: true,
       toolkit: true,
@@ -222,7 +236,9 @@ export const DEFAULT_ACCESS_PACKAGES: Omit<AccessPackage, 'createdAt' | 'updated
     capabilities: {
       canCreateEdit: true,
       canDelete: false,
-      canExport: true,
+      canExport: false,
+      canDownloadMedia: false,
+      canViewDrmContent: true,
       canViewMasterData: true,
       canEditMasterData: false,
     },
@@ -231,9 +247,10 @@ export const DEFAULT_ACCESS_PACKAGES: Omit<AccessPackage, 'createdAt' | 'updated
   {
     id: 'pkg_riyaz',
     name: 'Student / Riyaz Practice',
-    description: 'Riyaz Studio, Tanpura, Metronome, Harmonium Sur, and Raag Database only.',
+    description: 'Riyaz Studio, Tanpura, Metronome, Taal Kit stream, and Raag Database only.',
     modules: {
       ...buildAllModulesMap(false),
+      taal_kit: true,
       raags: true,
       riyaz: true,
       toolkit: true,
@@ -245,6 +262,8 @@ export const DEFAULT_ACCESS_PACKAGES: Omit<AccessPackage, 'createdAt' | 'updated
       canCreateEdit: true,
       canDelete: false,
       canExport: false,
+      canDownloadMedia: false,
+      canViewDrmContent: true,
       canViewMasterData: true,
       canEditMasterData: false,
     },
@@ -277,11 +296,17 @@ export function resolveEffectivePermissions(
 
   let allowedCategoryIds: string[] | 'all' = pkg?.allowedCategoryIds ?? 'all';
   const capabilities: PackageCapabilities = pkg?.capabilities
-    ? { ...pkg.capabilities }
+    ? {
+        ...pkg.capabilities,
+        canDownloadMedia: pkg.capabilities.canDownloadMedia ?? false,
+        canViewDrmContent: pkg.capabilities.canViewDrmContent ?? true,
+      }
     : {
         canCreateEdit: false,
         canDelete: false,
         canExport: false,
+        canDownloadMedia: false,
+        canViewDrmContent: true,
         canViewMasterData: true,
         canEditMasterData: false,
       };
@@ -325,6 +350,7 @@ export function mapEntityTypeToModuleKey(entityType: RecordEntityType): AppModul
   if (entityType.startsWith('performance_')) return 'performance_lists';
   if (entityType === 'event_booking') return 'event_calendar';
   if (entityType.startsWith('music_') || entityType.startsWith('playlist')) return 'music_library';
+  if (entityType === 'taal_kit_item') return 'taal_kit';
   if (
     entityType === 'raag' ||
     entityType === 'thaat' ||

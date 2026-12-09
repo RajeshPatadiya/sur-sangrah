@@ -10,6 +10,8 @@ export interface DriveFolderConfig {
     playlists: string;
     performanceLists: string;
     favorites: string;
+    taalKit: string;
+    events: string;
     settings: string;
   };
   pdfBooks: {
@@ -26,6 +28,11 @@ export interface DriveFolderConfig {
     instrumentals: string;
     tanpura: string;
     otherMusic: string;
+  };
+  taalKit: {
+    folder: string;
+    audio: string;
+    video: string;
   };
   posters: {
     folder: string;
@@ -51,6 +58,8 @@ export const DEFAULT_DRIVE_STRUCTURE: DriveFolderConfig = {
     playlists: 'Playlists',
     performanceLists: 'Performance Lists',
     favorites: 'Favorites',
+    taalKit: 'Taal Kit',
+    events: 'Events',
     settings: 'Settings',
   },
   pdfBooks: {
@@ -67,6 +76,11 @@ export const DEFAULT_DRIVE_STRUCTURE: DriveFolderConfig = {
     instrumentals: 'Instrumentals',
     tanpura: 'Tanpura',
     otherMusic: 'Other Music',
+  },
+  taalKit: {
+    folder: 'Taal Kit',
+    audio: 'Audio',
+    video: 'Video',
   },
   posters: {
     folder: 'Posters',

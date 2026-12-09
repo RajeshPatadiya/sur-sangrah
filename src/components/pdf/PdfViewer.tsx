@@ -1,4 +1,4 @@
-import React, { forwardRef, useEffect, useImperativeHandle, useRef, useState } from 'react';
+import React, { forwardRef, useCallback, useEffect, useImperativeHandle, useRef, useState } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { LoadingView } from '@/components/ui';
@@ -8,12 +8,22 @@ import type { PdfViewerProps, PdfViewerRef } from './PdfViewer.types';
 
 export type { PdfViewerProps, PdfViewerRef };
 
+function arrayBufferToBase64(buf: ArrayBuffer): string {
+  const bytes = new Uint8Array(buf);
+  let binary = '';
+  const chunkSize = 0x8000;
+  for (let i = 0; i < bytes.length; i += chunkSize) {
+    binary += String.fromCharCode(...bytes.subarray(i, i + chunkSize));
+  }
+  return btoa(binary);
+}
+
 /**
  * Web inbuilt PDF Book Reader rendered via PDF.js inside an interactive srcDoc iframe
  * with 3D Previous/Next page-turn animations and page telemetry.
  */
 export const PdfViewer = forwardRef<PdfViewerRef, PdfViewerProps>(function WebPdfViewer(
-  { uri, page, scale, darkFilter = false, style, onLoadComplete, onPageChanged, onError },
+  { uri, page, scale, darkFilter = false, drmProtected = false, style, onLoadComplete, onPageChanged, onTapCenter, onError },
   ref
 ) {
   const { colors } = useTheme();
@@ -26,13 +36,15 @@ export const PdfViewer = forwardRef<PdfViewerRef, PdfViewerProps>(function WebPd
   const initialDarkRef = useRef(darkFilter);
   const onLoadCompleteRef = useRef(onLoadComplete);
   const onPageChangedRef = useRef(onPageChanged);
+  const onTapCenterRef = useRef(onTapCenter);
   const onErrorRef = useRef(onError);
 
   useEffect(() => {
     onLoadCompleteRef.current = onLoadComplete;
     onPageChangedRef.current = onPageChanged;
+    onTapCenterRef.current = onTapCenter;
     onErrorRef.current = onError;
-  }, [onLoadComplete, onPageChanged, onError]);
+  }, [onLoadComplete, onPageChanged, onTapCenter, onError]);
 
   const isWebRenderable =
     typeof window !== 'undefined' &&
@@ -56,6 +68,31 @@ export const PdfViewer = forwardRef<PdfViewerRef, PdfViewerProps>(function WebPd
     };
   }, [isWebRenderable]);
 
+  const pushPdfToIframe = useCallback(async () => {
+    if (!frameReady || !uri) return;
+    const win = iframeRef.current?.contentWindow;
+    if (!win) return;
+    try {
+      if (uri.startsWith('data:')) {
+        const b64 = uri.split(',')[1] || '';
+        win.postMessage(JSON.stringify({ type: 'loadBase64', base64: b64, page: initialPageRef.current }), '*');
+        return;
+      }
+      if (uri.startsWith('blob:')) {
+        const resp = await fetch(uri);
+        const buf = await resp.arrayBuffer();
+        const b64 = arrayBufferToBase64(buf);
+        win.postMessage(JSON.stringify({ type: 'loadBase64', base64: b64, page: initialPageRef.current }), '*');
+        return;
+      }
+      const targetUrl =
+        uri.startsWith('/') && typeof window !== 'undefined' ? `${window.location.origin}${uri}` : uri;
+      win.postMessage(JSON.stringify({ type: 'loadUrl', url: targetUrl, page: initialPageRef.current }), '*');
+    } catch (err) {
+      onErrorRef.current?.(err instanceof Error ? err : new Error('Unable to load uploaded PDF document.'));
+    }
+  }, [frameReady, uri]);
+
   useEffect(() => {
     if (!isWebRenderable || typeof window === 'undefined') return;
     const onMessage = (ev: MessageEvent) => {
@@ -64,14 +101,12 @@ export const PdfViewer = forwardRef<PdfViewerRef, PdfViewerProps>(function WebPd
         if (!msg || !msg.type) return;
         if (msg.type === 'ready') {
           setFrameReady(true);
-          iframeRef.current?.contentWindow?.postMessage(
-            JSON.stringify({ type: 'loadUrl', url: uri, page: initialPageRef.current }),
-            '*'
-          );
         } else if (msg.type === 'loaded' && typeof msg.numPages === 'number') {
           onLoadCompleteRef.current?.(msg.numPages);
         } else if (msg.type === 'pageChanged' && typeof msg.page === 'number') {
           onPageChangedRef.current?.(msg.page, msg.numPages ?? 0);
+        } else if (msg.type === 'tapCenter') {
+          onTapCenterRef.current?.();
         } else if (msg.type === 'error') {
           onErrorRef.current?.(new Error(msg.message || 'Unable to display PDF.'));
         }
@@ -81,7 +116,11 @@ export const PdfViewer = forwardRef<PdfViewerRef, PdfViewerProps>(function WebPd
     };
     window.addEventListener('message', onMessage);
     return () => window.removeEventListener('message', onMessage);
-  }, [isWebRenderable, uri]);
+  }, [isWebRenderable]);
+
+  useEffect(() => {
+    void pushPdfToIframe();
+  }, [pushPdfToIframe]);
 
   useEffect(() => {
     if (!frameReady) return;
@@ -100,6 +139,14 @@ export const PdfViewer = forwardRef<PdfViewerRef, PdfViewerProps>(function WebPd
       '*'
     );
   }, [darkFilter, frameReady]);
+
+  useEffect(() => {
+    if (!frameReady) return;
+    iframeRef.current?.contentWindow?.postMessage(
+      JSON.stringify({ type: 'setDrmProtected', drmProtected: Boolean(drmProtected) }),
+      '*'
+    );
+  }, [drmProtected, frameReady]);
 
   useImperativeHandle(ref, () => ({
     setPage: (pageNumber: number) => {

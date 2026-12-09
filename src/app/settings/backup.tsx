@@ -12,6 +12,7 @@ import {
   type RestorePreview,
 } from '@/services/backupService';
 import { useAppStore } from '@/stores/useAppStore';
+import { canPerformCapability, useAuthStore } from '@/stores/useAuthStore';
 import { useTheme } from '@/theme/ThemeProvider';
 import type { BackupRecord } from '@/types/models';
 import { formatBytes, formatRelativeDate } from '@/utils/format';
@@ -32,6 +33,10 @@ const MODULE_CHOICES: [ExportModuleKey, string][] = [
 export default function BackupAndExportScreen() {
   const { colors } = useTheme();
   const bumpRevision = useAppStore((s) => s.bumpRevision);
+  const cloudUser = useAuthStore((s) => s.user);
+  const effectivePerms = useAuthStore((s) => s.effectivePermissions);
+  const canExport = canPerformCapability(cloudUser, effectivePerms, 'canExport');
+  const canCreateEdit = canPerformCapability(cloudUser, effectivePerms, 'canCreateEdit');
   const [selectedModules, setSelectedModules] = useState<ExportModuleKey[]>(
     MODULE_CHOICES.map((m) => m[0])
   );
@@ -54,6 +59,13 @@ export default function BackupAndExportScreen() {
   };
 
   const handleExport = async (format: 'json' | 'csv' | 'txt' | 'pdf' | 'zip') => {
+    if (!canExport) {
+      Alert.alert(
+        'Export Restricted',
+        'Your current Access Package or Admin override does not allow exporting library files or DRM backups.'
+      );
+      return;
+    }
     try {
       const rec = await backupService.exportToFile({
         format,
@@ -68,6 +80,13 @@ export default function BackupAndExportScreen() {
   };
 
   const handlePickRestoreFile = async () => {
+    if (!canCreateEdit) {
+      Alert.alert(
+        'Read-Only Package',
+        'Your current Access Package does not allow restoring or modifying library data.'
+      );
+      return;
+    }
     const res = await DocumentPicker.getDocumentAsync({
       type: ['application/json', 'application/zip', '*/*'],
       copyToCacheDirectory: true,
@@ -125,11 +144,19 @@ export default function BackupAndExportScreen() {
             ))}
           </View>
           <View style={styles.btnGrid}>
-            <PrimaryButton title="Export JSON" onPress={() => handleExport('json')} style={{ width: '48%' }} />
-            <PrimaryButton title="Export ZIP" variant="secondary" onPress={() => handleExport('zip')} style={{ width: '48%' }} />
-            <PrimaryButton title="Export PDF" variant="outline" onPress={() => handleExport('pdf')} style={{ width: '48%' }} />
-            <PrimaryButton title="Export CSV" variant="outline" onPress={() => handleExport('csv')} style={{ width: '48%' }} />
-            <PrimaryButton title="Export TXT" variant="outline" onPress={() => handleExport('txt')} style={{ width: '100%' }} />
+            {canExport ? (
+              <>
+                <PrimaryButton title="Export JSON" onPress={() => handleExport('json')} style={{ width: '48%' }} />
+                <PrimaryButton title="Export ZIP" variant="secondary" onPress={() => handleExport('zip')} style={{ width: '48%' }} />
+                <PrimaryButton title="Export PDF" variant="outline" onPress={() => handleExport('pdf')} style={{ width: '48%' }} />
+                <PrimaryButton title="Export CSV" variant="outline" onPress={() => handleExport('csv')} style={{ width: '48%' }} />
+                <PrimaryButton title="Export TXT" variant="outline" onPress={() => handleExport('txt')} style={{ width: '100%' }} />
+              </>
+            ) : (
+              <Text style={{ color: colors.warning, fontSize: 12, fontWeight: '700', width: '100%' }}>
+                Read-only Access Package: File export is disabled by Admin / Package policy.
+              </Text>
+            )}
           </View>
         </Card>
 
@@ -138,7 +165,13 @@ export default function BackupAndExportScreen() {
           <Text style={{ color: colors.textSecondary, fontSize: 12, marginBottom: 10 }}>
             Select a JSON or ZIP backup file. A validation & diff preview is shown before any record is modified.
           </Text>
-          <PrimaryButton title="Choose Backup File to Restore" icon="folder-open" onPress={handlePickRestoreFile} />
+          {canCreateEdit ? (
+            <PrimaryButton title="Choose Backup File to Restore" icon="folder-open" onPress={handlePickRestoreFile} />
+          ) : (
+            <Text style={{ color: colors.textMuted, fontSize: 12, fontWeight: '600' }}>
+              Restore requires Create / Edit permission in your Access Package.
+            </Text>
+          )}
         </Card>
 
         <SectionTitle title="Backup History" />

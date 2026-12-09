@@ -1,11 +1,19 @@
 import * as BackgroundTask from 'expo-background-task';
 import * as Network from 'expo-network';
 import * as TaskManager from 'expo-task-manager';
+import { mapEntityTypeToModuleKey } from '@/config/accessControl';
 import { DEFAULT_DRIVE_STRUCTURE, type DriveFolderConfig } from '@/config/appConfig';
 import { getDatabase } from '@/db/client';
 import { activityRepo } from '@/db/repositories/activityRepo';
 import { settingsRepo } from '@/db/repositories/settingsRepo';
 import { syncRepo } from '@/db/repositories/syncRepo';
+import { enqueueSyncOperation } from '@/db/repositories/syncHelper';
+import {
+  canPerformCapability,
+  hasModuleAccess,
+  isCategoryAccessible,
+  useAuthStore,
+} from '@/stores/useAuthStore';
 import type { RecordEntityType, SyncConflict, SyncOperation } from '@/types/models';
 import { safeJsonParse } from '@/utils/format';
 import { computeChecksum, generateUUID, nowIso } from '@/utils/id';
@@ -24,14 +32,21 @@ export interface SyncRunResult {
   failedCount: number;
 }
 
+export interface SyncProgressState {
+  isSyncing: boolean;
+  currentItem: string | null;
+  phase: string;
+  processed: number;
+  total: number;
+  remaining: number;
+  uploadedCount: number;
+  downloadedCount: number;
+  failedCount: number;
+  lastError: string | null;
+}
+
 export interface SyncProgressListener {
-  (state: {
-    isSyncing: boolean;
-    currentItem: string | null;
-    processed: number;
-    total: number;
-    lastError: string | null;
-  }): void;
+  (state: SyncProgressState): void;
 }
 
 const ENTITY_TABLE_MAP: Partial<Record<RecordEntityType, string>> = {
@@ -61,7 +76,80 @@ const ENTITY_TABLE_MAP: Partial<Record<RecordEntityType, string>> = {
   poster: 'posters',
   poster_template: 'poster_templates',
   event_booking: 'event_bookings',
+  taal_kit_item: 'taal_kit_items',
 };
+
+function canUserSyncEntity(
+  entityType: RecordEntityType,
+  mode: 'read' | 'write' | 'delete',
+  categoryId?: string | null,
+  isDrmProtected?: boolean
+): boolean {
+  const { user, effectivePermissions } = useAuthStore.getState();
+  if (!user) return true;
+  if (user.role === 'admin') return true;
+  if (user.status !== 'approved') return false;
+
+  const modKey = mapEntityTypeToModuleKey(entityType);
+  if (modKey && !hasModuleAccess(user, effectivePermissions, modKey)) return false;
+
+  if (mode === 'read') {
+    if (!canPerformCapability(user, effectivePermissions, 'canViewMasterData')) return false;
+    if (isDrmProtected && !canPerformCapability(user, effectivePermissions, 'canViewDrmContent')) {
+      return false;
+    }
+  } else if (mode === 'delete') {
+    if (!canPerformCapability(user, effectivePermissions, 'canDelete')) return false;
+  } else {
+    if (!canPerformCapability(user, effectivePermissions, 'canCreateEdit')) return false;
+    if (
+      (entityType === 'settings' || entityType === 'taal_kit_item') &&
+      !canPerformCapability(user, effectivePermissions, 'canEditMasterData')
+    ) {
+      return false;
+    }
+  }
+
+  return isCategoryAccessible(user, effectivePermissions, categoryId);
+}
+
+function getDriveFolderKeyForEntity(entityType: RecordEntityType, payloadJson?: string): string {
+  const p = payloadJson ? safeJsonParse<Record<string, unknown>>(payloadJson, {}) : {};
+  if (entityType === 'category' || entityType === 'subcategory') return 'database.categories';
+  if (entityType === 'bhajan') return p.entryType === 'song' ? 'database.songs' : 'database.bhajans';
+  if (entityType === 'raag' || entityType === 'thaat' || entityType === 'raag_prahar_mapping') {
+    return 'database.raags';
+  }
+  if (entityType === 'prahar') return 'database.prahars';
+  if (entityType === 'playlist' || entityType === 'playlist_item' || entityType === 'music_album') {
+    return 'database.playlists';
+  }
+  if (entityType === 'performance_list' || entityType === 'performance_list_item') {
+    return 'database.performanceLists';
+  }
+  if (entityType === 'favorite' || entityType === 'favorite_group') return 'database.favorites';
+  if (entityType === 'event_booking') return 'database.events';
+  if (entityType === 'taal_kit_item') {
+    return p.mediaType === 'video' ? 'taalKit.video' : 'taalKit.audio';
+  }
+  if (entityType === 'pdf_book') {
+    const cat = String(p.bookCategory || '');
+    if (cat === 'Santvani Books') return 'pdfBooks.santvaniBooks';
+    if (cat === 'Raag Books') return 'pdfBooks.raagBooks';
+    if (cat === 'Other Books') return 'pdfBooks.otherBooks';
+    return 'pdfBooks.bhajanBooks';
+  }
+  if (entityType === 'music_track') {
+    const cat = String(p.category || '');
+    if (cat === 'Instrumentals') return 'musicLibrary.instrumentals';
+    if (cat === 'Tanpura') return 'musicLibrary.tanpura';
+    if (cat === 'Albums') return 'musicLibrary.albums';
+    return 'musicLibrary.audio';
+  }
+  if (entityType === 'poster') return 'posters.exportedPosters';
+  if (entityType === 'poster_template') return 'posters.templates';
+  return 'database.settings';
+}
 
 function isModuleEnabledForEntity(modules: Record<string, boolean>, entityType: RecordEntityType): boolean {
   if (!modules || Object.keys(modules).length === 0) return true;
@@ -87,6 +175,18 @@ class SyncEngine {
   private remoteAdapterOverride: RemoteDatabaseAdapter | null = null;
   private isSyncing = false;
   private listeners = new Set<SyncProgressListener>();
+  private lastProgress: SyncProgressState = {
+    isSyncing: false,
+    currentItem: null,
+    phase: 'Idle',
+    processed: 0,
+    total: 0,
+    remaining: 0,
+    uploadedCount: 0,
+    downloadedCount: 0,
+    failedCount: 0,
+    lastError: null,
+  };
 
   setDriveClient(client: DriveClient): void {
     this.driveClient = client;
@@ -96,12 +196,18 @@ class SyncEngine {
     this.remoteAdapterOverride = adapter;
   }
 
+  getProgress(): SyncProgressState {
+    return this.lastProgress;
+  }
+
   subscribe(listener: SyncProgressListener): () => void {
     this.listeners.add(listener);
+    listener(this.lastProgress);
     return () => this.listeners.delete(listener);
   }
 
-  private emit(state: Parameters<SyncProgressListener>[0]): void {
+  private emit(state: SyncProgressState): void {
+    this.lastProgress = state;
     this.listeners.forEach((fn) => fn(state));
   }
 
@@ -163,7 +269,10 @@ class SyncEngine {
     }
 
     const account = await syncRepo.getDriveAccount();
-    if (needsDrive && !account) {
+    const remoteAdapter =
+      this.remoteAdapterOverride ?? (await createRemoteDatabaseAdapter(settings));
+
+    if (needsDrive && !account && !remoteAdapter) {
       return {
         executed: false,
         reason: 'Google Drive account is not connected. Connect Drive or switch Storage Mode in Settings.',
@@ -174,8 +283,7 @@ class SyncEngine {
       };
     }
 
-    const remoteAdapter =
-      this.remoteAdapterOverride ?? (await createRemoteDatabaseAdapter(settings));
+    const activeDriveSync = Boolean(needsDrive && account);
 
     if (!options?.bypassNetworkCheck) {
       const eligibility = await this.checkNetworkEligibility();
@@ -199,13 +307,26 @@ class SyncEngine {
 
     try {
       let folderMap: Record<string, string> = {};
-      if (needsDrive && account) {
+      if (activeDriveSync) {
+        this.emit({
+          isSyncing: true,
+          currentItem: 'Preparing Google Drive structured folders...',
+          phase: 'Drive Folders',
+          processed: 0,
+          total: 1,
+          remaining: 1,
+          uploadedCount: 0,
+          downloadedCount: 0,
+          failedCount: 0,
+          lastError: null,
+        });
         const folderConfig = safeJsonParse<DriveFolderConfig>(
           settings.driveFolderStructureJson,
           DEFAULT_DRIVE_STRUCTURE
         );
         folderConfig.rootName = settings.driveRootFolderName || folderConfig.rootName;
         folderMap = await this.driveClient.ensureFolderStructure(folderConfig);
+        await this.enqueueMissingLocalMediaOps();
       }
 
       const pendingOps = await syncRepo.listPendingOperations();
@@ -213,29 +334,48 @@ class SyncEngine {
 
       this.emit({
         isSyncing: true,
-        currentItem: 'Preparing synchronization...',
+        currentItem: total > 0 ? `Syncing ${total} queued items...` : 'Checking cloud & Drive updates...',
+        phase: 'Uploading',
         processed: 0,
         total,
+        remaining: total,
+        uploadedCount: 0,
+        downloadedCount: 0,
+        failedCount: 0,
         lastError: null,
       });
 
       for (let i = 0; i < pendingOps.length; i++) {
         const op = pendingOps[i];
         if (!isModuleEnabledForEntity(settings.syncModules, op.entityType)) {
+          await syncRepo.updateOperationProgress(op.id, { status: 'completed' });
+          continue;
+        }
+        const payloadObj = safeJsonParse<Record<string, unknown>>(op.payloadJson, {});
+        const catId = typeof payloadObj.categoryId === 'string' ? payloadObj.categoryId : null;
+        const accessMode = op.operationType === 'DELETE' ? 'delete' : 'write';
+        if (!canUserSyncEntity(op.entityType, accessMode, catId, Boolean(payloadObj.isDrmProtected))) {
+          await syncRepo.updateOperationProgress(op.id, { status: 'completed' });
           continue;
         }
 
         this.emit({
           isSyncing: true,
-          currentItem: `${op.operationType} ${op.entityType}`,
+          currentItem: `${op.operationType} ${op.entityType} (${i + 1}/${total})`,
+          phase: 'Uploading',
           processed: i,
           total,
+          remaining: Math.max(0, total - i),
+          uploadedCount,
+          downloadedCount,
+          failedCount,
           lastError: null,
         });
 
         try {
           const outcome = await this.processOperation(op, folderMap, {
-            useDriveMedia,
+            useDriveMedia: activeDriveSync && useDriveMedia,
+            useDriveBackupJson: activeDriveSync,
             dbBackend,
             remoteAdapter,
           });
@@ -255,26 +395,53 @@ class SyncEngine {
         }
       }
 
-      if (useDriveJson) {
+      if (activeDriveSync) {
+        this.emit({
+          isSyncing: true,
+          currentItem: 'Scanning Google Drive folders & syncing additions...',
+          phase: 'Scanning Drive',
+          processed: total,
+          total,
+          remaining: 0,
+          uploadedCount,
+          downloadedCount,
+          failedCount,
+          lastError: null,
+        });
         const pulled = await this.pullRemoteMetadata(folderMap);
         downloadedCount += pulled.downloaded;
         conflictCount += pulled.conflicts;
+
+        // Also persist App Settings & full Backup JSON into Google Drive in Drive/Hybrid mode
+        await this.syncSettingsAndBackupToDrive(folderMap, settings).catch(() => undefined);
       }
 
       if (remoteAdapter) {
+        this.emit({
+          isSyncing: true,
+          currentItem: `Syncing with ${remoteAdapter.displayName}...`,
+          phase: 'Central Cloud Sync',
+          processed: total,
+          total,
+          remaining: 0,
+          uploadedCount,
+          downloadedCount,
+          failedCount,
+          lastError: null,
+        });
         const pulledDb = await this.pullFromRemoteDatabase(remoteAdapter);
         downloadedCount += pulledDb.downloaded;
         conflictCount += pulledDb.conflicts;
       }
 
-      if (needsDrive && account) {
+      if (activeDriveSync && account) {
         await this.driveClient.refreshQuota().catch(() => undefined);
         await syncRepo.upsertDriveAccount({ ...account, lastSyncedAt: nowIso() });
       }
       await activityRepo.log({
         eventType: 'sync',
         recordTitle: remoteAdapter
-          ? `Sync (${useDriveMedia ? 'Google Drive + ' : ''}${remoteAdapter.displayName})`
+          ? `Sync (${activeDriveSync ? 'Google Drive + ' : ''}${remoteAdapter.displayName})`
           : 'Google Drive Sync',
         metadata: { uploadedCount, downloadedCount, conflictCount, failedCount, dbBackend },
       });
@@ -282,13 +449,22 @@ class SyncEngine {
       this.emit({
         isSyncing: false,
         currentItem: null,
+        phase: 'Completed',
         processed: total,
         total,
+        remaining: 0,
+        uploadedCount,
+        downloadedCount,
+        failedCount,
         lastError: null,
       });
 
       return {
         executed: true,
+        reason:
+          needsDrive && !account && remoteAdapter
+            ? 'Synced Central Cloud Database. Connect Google Drive to sync PDF/Audio/Backup files to Drive.'
+            : undefined,
         uploadedCount,
         downloadedCount,
         conflictCount,
@@ -299,8 +475,13 @@ class SyncEngine {
       this.emit({
         isSyncing: false,
         currentItem: null,
+        phase: 'Error',
         processed: 0,
         total: 0,
+        remaining: 0,
+        uploadedCount,
+        downloadedCount,
+        failedCount,
         lastError: msg,
       });
       return {
@@ -316,18 +497,133 @@ class SyncEngine {
     }
   }
 
+  private async enqueueMissingLocalMediaOps(): Promise<void> {
+    const db = await getDatabase();
+    const pendingOps = await syncRepo.listPendingOperations();
+    const queuedKeys = new Set(pendingOps.map((op) => `${op.entityType}:${op.entityId}`));
+
+    const mediaTables: {
+      table: string;
+      entityType: RecordEntityType;
+      fileCol: string;
+    }[] = [
+      { table: 'pdf_books', entityType: 'pdf_book', fileCol: 'local_path' },
+      { table: 'music_tracks', entityType: 'music_track', fileCol: 'local_path' },
+      { table: 'taal_kit_items', entityType: 'taal_kit_item', fileCol: 'local_path' },
+      { table: 'posters', entityType: 'poster', fileCol: 'exported_image_path' },
+    ];
+
+    for (const spec of mediaTables) {
+      const rows = await db
+        .getAllAsync<Record<string, unknown>>(
+          `SELECT * FROM ${spec.table} WHERE deleted_at IS NULL AND cloud_file_id IS NULL AND ${spec.fileCol} IS NOT NULL`
+        )
+        .catch(() => []);
+      for (const row of rows) {
+        const id = String(row.id || '');
+        const localPath = String(row[spec.fileCol] || '');
+        if (!id || !localPath || queuedKeys.has(`${spec.entityType}:${id}`)) continue;
+        const folderKey = getDriveFolderKeyForEntity(spec.entityType, JSON.stringify(row));
+        await enqueueSyncOperation({
+          entityType: spec.entityType,
+          entityId: id,
+          operationType: 'UPLOAD_MEDIA',
+          payload: row,
+          localFilePath: localPath,
+          targetFolderKey: folderKey,
+          totalBytes: Number(row.file_size_bytes || 0),
+        });
+      }
+    }
+  }
+
+  private async syncSettingsAndBackupToDrive(
+    folderMap: Record<string, string>,
+    settings: Awaited<ReturnType<typeof settingsRepo.getSettings>>
+  ): Promise<void> {
+    const settingsFolderId = folderMap['database.settings'] || folderMap.root;
+    if (settingsFolderId) {
+      const existingSettings = await this.driveClient.listFilesInFolder(settingsFolderId).catch(() => []);
+      const existingFile = existingSettings.find((f) => f.name === 'app_settings_global.json');
+      await this.driveClient.uploadJsonRecord({
+        folderId: settingsFolderId,
+        fileName: 'app_settings_global.json',
+        data: {
+          settings,
+          globalConfig: useAuthStore.getState().globalSettings,
+          syncedAt: nowIso(),
+        },
+        existingFileId: existingFile?.id ?? null,
+        appProperties: { entityType: 'settings', entityId: settings.id },
+      });
+    }
+
+    const backupsFolderId = folderMap.backups || folderMap.root;
+    if (backupsFolderId) {
+      const db = await getDatabase();
+      const [categories, bhajans, raags, pdfBooks, musicTracks, taalKitItems, performanceLists, eventBookings] =
+        await Promise.all([
+          db.getAllAsync('SELECT * FROM categories WHERE deleted_at IS NULL').catch(() => []),
+          db.getAllAsync('SELECT * FROM bhajans WHERE deleted_at IS NULL').catch(() => []),
+          db.getAllAsync('SELECT * FROM raags WHERE deleted_at IS NULL').catch(() => []),
+          db.getAllAsync('SELECT * FROM pdf_books WHERE deleted_at IS NULL').catch(() => []),
+          db.getAllAsync('SELECT * FROM music_tracks WHERE deleted_at IS NULL').catch(() => []),
+          db.getAllAsync('SELECT * FROM taal_kit_items WHERE deleted_at IS NULL').catch(() => []),
+          db.getAllAsync('SELECT * FROM performance_lists WHERE deleted_at IS NULL').catch(() => []),
+          db.getAllAsync('SELECT * FROM event_bookings WHERE deleted_at IS NULL').catch(() => []),
+        ]);
+
+      const existingBackups = await this.driveClient.listFilesInFolder(backupsFolderId).catch(() => []);
+      const existingBackupFile = existingBackups.find((f) => f.name === 'sur_sangrah_auto_backup.json');
+      await this.driveClient.uploadJsonRecord({
+        folderId: backupsFolderId,
+        fileName: 'sur_sangrah_auto_backup.json',
+        data: {
+          app: 'Sur Sangrah',
+          version: 2,
+          exportedAt: nowIso(),
+          settings,
+          counts: {
+            categories: categories.length,
+            bhajans: bhajans.length,
+            raags: raags.length,
+            pdfBooks: pdfBooks.length,
+            musicTracks: musicTracks.length,
+            taalKitItems: taalKitItems.length,
+            performanceLists: performanceLists.length,
+            eventBookings: eventBookings.length,
+          },
+          data: {
+            categories,
+            bhajans,
+            raags,
+            pdfBooks,
+            musicTracks,
+            taalKitItems,
+            performanceLists,
+            eventBookings,
+          },
+        },
+        existingFileId: existingBackupFile?.id ?? null,
+        appProperties: { entityType: 'settings', entityId: 'auto_backup' },
+      });
+    }
+  }
+
   private async processOperation(
     op: SyncOperation,
     folderMap: Record<string, string>,
     routing: {
       useDriveMedia: boolean;
+      useDriveBackupJson: boolean;
       dbBackend: string;
       remoteAdapter: RemoteDatabaseAdapter | null;
     }
   ): Promise<'synced' | 'conflict'> {
     const db = await getDatabase();
     const tableName = ENTITY_TABLE_MAP[op.entityType];
-    const folderId = folderMap[op.targetFolderKey || 'database.bhajans'] || folderMap.root;
+    const resolvedFolderKey = op.targetFolderKey || getDriveFolderKeyForEntity(op.entityType, op.payloadJson);
+    const folderId = folderMap[resolvedFolderKey] || folderMap.root;
 
     await syncRepo.updateOperationProgress(op.id, { status: 'in_progress' });
 
@@ -345,7 +641,7 @@ class SyncEngine {
 
     const existingCloudFileId = localRow?.cloud_file_id ?? null;
 
-    // Route structured DB operations to MongoDB / MySQL / PostgreSQL when configured
+    // Push structured DB operations to Central Cloud / MongoDB / MySQL / PostgreSQL when configured
     if (routing.remoteAdapter && op.operationType !== 'UPLOAD_MEDIA') {
       const payloadObj = safeJsonParse<Record<string, unknown>>(op.payloadJson, {});
       const remoteExisting = await routing.remoteAdapter.getRecord(op.entityType, op.entityId).catch(() => null);
@@ -353,7 +649,8 @@ class SyncEngine {
         remoteExisting &&
         remoteExisting.remoteRevision &&
         localRow?.cloud_revision &&
-        remoteExisting.remoteRevision !== localRow.cloud_revision
+        remoteExisting.remoteRevision !== localRow.cloud_revision &&
+        routing.dbBackend !== 'central_cloud'
       ) {
         await syncRepo.createConflict({
           entityType: op.entityType,
@@ -374,6 +671,17 @@ class SyncEngine {
 
       if (op.operationType === 'DELETE') {
         await routing.remoteAdapter.deleteRecord(op.entityType, op.entityId, String(payloadObj.deletedAt || nowIso()));
+        // Also write tombstone JSON to Drive when Google Drive hybrid mode is active
+        if (routing.useDriveBackupJson && folderId) {
+          await this.driveClient
+            .uploadJsonRecord({
+              folderId,
+              fileName: `${op.entityType}_${op.entityId}.tombstone.json`,
+              data: { ...payloadObj, tombstone: true, entityType: op.entityType, entityId: op.entityId },
+              appProperties: { entityType: op.entityType, entityId: op.entityId, tombstone: 'true' },
+            })
+            .catch(() => undefined);
+        }
         if (tableName) {
           await db.runAsync(`UPDATE ${tableName} SET sync_status = 'synced' WHERE id = ?`, [op.entityId]);
         }
@@ -390,6 +698,24 @@ class SyncEngine {
         checksum: localRow?.checksum ?? null,
         payload: payloadObj,
       });
+
+      // Mirror structured record JSON into Google Drive structured Database/ folder when Drive+Cloud hybrid active
+      if (routing.useDriveBackupJson && folderId) {
+        await this.driveClient
+          .uploadJsonRecord({
+            folderId,
+            fileName: `${op.entityType}_${op.entityId}.json`,
+            data: payloadObj,
+            existingFileId:
+              existingCloudFileId && !existingCloudFileId.includes(':') ? existingCloudFileId : null,
+            appProperties: {
+              entityType: op.entityType,
+              entityId: op.entityId,
+              version: String(payloadObj.version ?? 1),
+            },
+          })
+          .catch(() => undefined);
+      }
 
       if (tableName) {
         await db.runAsync(
@@ -435,7 +761,10 @@ class SyncEngine {
     if (op.operationType === 'DELETE') {
       // Upload tombstone JSON rather than erasing Drive binaries; permanent deletion happens only from Master Trash Bin
       const isMediaEntity =
-        op.entityType === 'pdf_book' || op.entityType === 'music_track' || op.entityType === 'poster';
+        op.entityType === 'pdf_book' ||
+        op.entityType === 'music_track' ||
+        op.entityType === 'poster' ||
+        op.entityType === 'taal_kit_item';
       await this.driveClient.uploadJsonRecord({
         folderId,
         fileName: `${op.entityType}_${op.entityId}.tombstone.json`,
@@ -456,7 +785,12 @@ class SyncEngine {
     }
 
     if (op.operationType === 'UPLOAD_MEDIA' && op.localFilePath) {
-      const payload = safeJsonParse<{ title?: string; fileName?: string; mimeType?: string }>(op.payloadJson, {});
+      const payload = safeJsonParse<{
+        title?: string;
+        fileName?: string;
+        mimeType?: string;
+        mediaType?: string;
+      }>(op.payloadJson, {});
       let uploadedMetaId = existingCloudFileId || op.entityId;
       let uploadedRev: string | null = null;
 
@@ -468,14 +802,17 @@ class SyncEngine {
             ? 'application/pdf'
             : op.entityType === 'poster'
               ? 'image/png'
-              : 'audio/mpeg');
+              : payload.mediaType === 'video'
+                ? 'video/mp4'
+                : 'audio/mpeg');
 
         const uploadedMeta = await this.driveClient.uploadBinaryResumable({
           folderId,
           fileName,
           mimeType,
           localFilePath: op.localFilePath,
-          existingFileId: existingCloudFileId,
+          existingFileId:
+            existingCloudFileId && !existingCloudFileId.includes(':') ? existingCloudFileId : null,
           sessionUri: op.uploadSessionUri,
           onSessionUri: async (uri) => {
             await syncRepo.updateOperationProgress(op.id, { uploadSessionUri: uri });
@@ -487,24 +824,28 @@ class SyncEngine {
         uploadedMetaId = uploadedMeta.id;
         uploadedRev = uploadedMeta.headRevisionId ?? null;
 
-        if (routing.dbBackend === 'google_drive_json') {
+        if (routing.useDriveBackupJson) {
           const metaFolderId =
             op.entityType === 'pdf_book'
               ? folderMap['database.settings'] || folderId
               : op.entityType === 'music_track'
                 ? folderMap['database.playlists'] || folderId
-                : folderId;
+                : op.entityType === 'taal_kit_item'
+                  ? folderMap['database.taalKit'] || folderId
+                  : folderId;
 
-          await this.driveClient.uploadJsonRecord({
-            folderId: metaFolderId,
-            fileName: `${op.entityType}_${op.entityId}.meta.json`,
-            data: {
-              ...safeJsonParse<Record<string, unknown>>(op.payloadJson, {}),
-              cloudFileId: uploadedMeta.id,
-              cloudRevision: uploadedRev,
-            },
-            appProperties: { entityType: op.entityType, entityId: op.entityId, kind: 'metadata' },
-          });
+          await this.driveClient
+            .uploadJsonRecord({
+              folderId: metaFolderId,
+              fileName: `${op.entityType}_${op.entityId}.meta.json`,
+              data: {
+                ...safeJsonParse<Record<string, unknown>>(op.payloadJson, {}),
+                cloudFileId: uploadedMeta.id,
+                cloudRevision: uploadedRev,
+              },
+              appProperties: { entityType: op.entityType, entityId: op.entityId, kind: 'metadata' },
+            })
+            .catch(() => undefined);
         }
       }
 
@@ -564,18 +905,282 @@ class SyncEngine {
     return 'synced';
   }
 
+  private async applyPulledEntityRecord(
+    entityType: RecordEntityType,
+    entityId: string,
+    p: Record<string, unknown>,
+    cloudFileId: string | null,
+    cloudRevision: string | null,
+    updatedAt: string
+  ): Promise<'downloaded' | 'conflict' | 'skipped'> {
+    const db = await getDatabase();
+    const catId = typeof p.categoryId === 'string' ? p.categoryId : null;
+    const isDrm = Boolean(p.isDrmProtected);
+    if (!canUserSyncEntity(entityType, 'read', catId, isDrm)) {
+      return 'skipped';
+    }
+
+    if (entityType === 'bhajan') {
+      return this.applyPulledBhajan(entityId, p, cloudFileId, cloudRevision, updatedAt);
+    }
+
+    if (entityType === 'category') {
+      const exists = await db.getFirstAsync<{ id: string }>('SELECT id FROM categories WHERE id = ?', [entityId]);
+      if (exists) return 'skipped';
+      await db.runAsync(
+        `INSERT OR IGNORE INTO categories (id, name, gujarati_name, slug, kind, color, icon, sort_order, is_default, created_at, updated_at, version, sync_status, cloud_file_id, cloud_revision)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'synced', ?, ?)`,
+        [
+          entityId,
+          String(p.name || 'Category'),
+          String(p.gujaratiName || ''),
+          String(p.slug || entityId),
+          String(p.kind || 'bhajan'),
+          String(p.color || '#D97706'),
+          String(p.icon || 'musical-notes'),
+          Number(p.sortOrder || 0),
+          p.isDefault ? 1 : 0,
+          String(p.createdAt || nowIso()),
+          String(p.updatedAt || updatedAt),
+          Number(p.version || 1),
+          cloudFileId,
+          cloudRevision,
+        ]
+      );
+      return 'downloaded';
+    }
+
+    if (entityType === 'raag') {
+      const exists = await db.getFirstAsync<{ id: string }>('SELECT id FROM raags WHERE id = ?', [entityId]);
+      if (exists) return 'skipped';
+      await db.runAsync(
+        `INSERT OR IGNORE INTO raags (id, name, gujarati_name, thaat_id, thaat_name, jaati, vadi, samvadi, aaroh, avaroh, pakad, prahar_id, prahar_name, description, is_favorite, created_at, updated_at, version, sync_status, cloud_file_id, cloud_revision)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'synced', ?, ?)`,
+        [
+          entityId,
+          String(p.name || 'Raag'),
+          String(p.gujaratiName || ''),
+          (p.thaatId as string | null) ?? null,
+          String(p.thaatName || ''),
+          String(p.jaati || ''),
+          String(p.vadi || ''),
+          String(p.samvadi || ''),
+          String(p.aaroh || ''),
+          String(p.avaroh || ''),
+          String(p.pakad || ''),
+          (p.praharId as string | null) ?? null,
+          String(p.praharName || ''),
+          String(p.description || ''),
+          p.isFavorite ? 1 : 0,
+          String(p.createdAt || nowIso()),
+          String(p.updatedAt || updatedAt),
+          Number(p.version || 1),
+          cloudFileId,
+          cloudRevision,
+        ]
+      );
+      return 'downloaded';
+    }
+
+    if (entityType === 'event_booking') {
+      const exists = await db.getFirstAsync<{ id: string }>('SELECT id FROM event_bookings WHERE id = ?', [entityId]);
+      if (exists) return 'skipped';
+      await db.runAsync(
+        `INSERT OR IGNORE INTO event_bookings (id, title, category, event_date, event_time, end_time, venue, address, organizer_name, organizer_phone, scale_sur, linked_performance_list_id, honorarium_amount, advance_amount, status, reminder_enabled, reminder_minutes_before, notes, created_at, updated_at, version, sync_status, cloud_file_id, cloud_revision)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'synced', ?, ?)`,
+        [
+          entityId,
+          String(p.title || 'Program'),
+          String(p.category || 'Bhajan Sandhya'),
+          String(p.eventDate || nowIso().slice(0, 10)),
+          String(p.eventTime || '20:00'),
+          String(p.endTime || ''),
+          String(p.venue || ''),
+          String(p.address || ''),
+          String(p.organizerName || ''),
+          String(p.organizerPhone || ''),
+          String(p.scaleSur || ''),
+          (p.linkedPerformanceListId as string | null) ?? null,
+          String(p.honorariumAmount || ''),
+          String(p.advanceAmount || ''),
+          String(p.status || 'booked'),
+          p.reminderEnabled !== false ? 1 : 0,
+          Number(p.reminderMinutesBefore ?? 60),
+          String(p.notes || ''),
+          String(p.createdAt || nowIso()),
+          String(p.updatedAt || updatedAt),
+          Number(p.version || 1),
+          cloudFileId,
+          cloudRevision,
+        ]
+      );
+      return 'downloaded';
+    }
+
+    if (entityType === 'performance_list') {
+      const exists = await db.getFirstAsync<{ id: string }>('SELECT id FROM performance_lists WHERE id = ?', [entityId]);
+      if (exists) return 'skipped';
+      await db.runAsync(
+        `INSERT OR IGNORE INTO performance_lists (id, title, category_name, subcategory_name, description, cover_color, cover_icon, event_date, venue, estimated_minutes, sort_order, is_archived, is_favorite, created_at, updated_at, version, sync_status, cloud_file_id, cloud_revision)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'synced', ?, ?)`,
+        [
+          entityId,
+          String(p.title || 'Performance List'),
+          String(p.categoryName || ''),
+          String(p.subcategoryName || ''),
+          String(p.description || ''),
+          String(p.coverColor || '#EA580C'),
+          String(p.coverIcon || 'mic'),
+          (p.eventDate as string | null) ?? null,
+          String(p.venue || ''),
+          Number(p.estimatedMinutes || 0),
+          Number(p.sortOrder || 0),
+          p.isArchived ? 1 : 0,
+          p.isFavorite ? 1 : 0,
+          String(p.createdAt || nowIso()),
+          String(p.updatedAt || updatedAt),
+          Number(p.version || 1),
+          cloudFileId,
+          cloudRevision,
+        ]
+      );
+      return 'downloaded';
+    }
+
+    if (entityType === 'pdf_book') {
+      const exists = await db.getFirstAsync<{ id: string }>(
+        'SELECT id FROM pdf_books WHERE id = ? OR (cloud_file_id IS NOT NULL AND cloud_file_id = ?)',
+        [entityId, cloudFileId]
+      );
+      if (exists) return 'skipped';
+      await db.runAsync(
+        `INSERT OR IGNORE INTO pdf_books (
+          id, title, category_id, book_category, description, author, tags_json,
+          file_name, file_size_bytes, page_count, last_opened_page, local_path,
+          is_downloaded, is_drm_protected, is_favorite, created_at, updated_at,
+          version, sync_status, cloud_file_id, cloud_revision
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, NULL, 0, ?, 0, ?, ?, ?, 'synced', ?, ?)`,
+        [
+          entityId,
+          String(p.title || p.fileName || 'PDF Book'),
+          catId,
+          String(p.bookCategory || 'Bhajan Books'),
+          String(p.description || ''),
+          String(p.author || ''),
+          JSON.stringify(p.tags || []),
+          String(p.fileName || `${entityId}.pdf`),
+          Number(p.fileSizeBytes || 0),
+          Number(p.pageCount || 0),
+          isDrm ? 1 : 0,
+          String(p.createdAt || nowIso()),
+          String(p.updatedAt || updatedAt),
+          Number(p.version || 1),
+          (p.cloudFileId as string | null) ?? cloudFileId,
+          cloudRevision,
+        ]
+      );
+      return 'downloaded';
+    }
+
+    if (entityType === 'music_track') {
+      const exists = await db.getFirstAsync<{ id: string }>(
+        'SELECT id FROM music_tracks WHERE id = ? OR (cloud_file_id IS NOT NULL AND cloud_file_id = ?)',
+        [entityId, cloudFileId]
+      );
+      if (exists) return 'skipped';
+      await db.runAsync(
+        `INSERT OR IGNORE INTO music_tracks (
+          id, title, album_name, category, singer, instrument, raag_name, scale_sur, taal,
+          tempo_bpm, duration_seconds, mime_type, file_size_bytes, local_path,
+          is_downloaded, is_drm_protected, is_favorite, tags_json, notes,
+          created_at, updated_at, version, sync_status, cloud_file_id, cloud_revision
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, 0, ?, 0, ?, ?, ?, ?, ?, 'synced', ?, ?)`,
+        [
+          entityId,
+          String(p.title || 'Audio Track'),
+          String(p.albumName || ''),
+          String(p.category || 'Audio'),
+          String(p.singer || ''),
+          String(p.instrument || ''),
+          String(p.raagName || ''),
+          String(p.scaleSur || ''),
+          String(p.taal || ''),
+          (p.tempoBpm as number | null) ?? null,
+          Number(p.durationSeconds || 0),
+          String(p.mimeType || 'audio/mpeg'),
+          Number(p.fileSizeBytes || 0),
+          isDrm ? 1 : 0,
+          JSON.stringify(p.tags || []),
+          String(p.notes || ''),
+          String(p.createdAt || nowIso()),
+          String(p.updatedAt || updatedAt),
+          Number(p.version || 1),
+          (p.cloudFileId as string | null) ?? cloudFileId,
+          cloudRevision,
+        ]
+      );
+      return 'downloaded';
+    }
+
+    if (entityType === 'taal_kit_item') {
+      const exists = await db.getFirstAsync<{ id: string }>(
+        'SELECT id FROM taal_kit_items WHERE id = ? OR (cloud_file_id IS NOT NULL AND cloud_file_id = ?)',
+        [entityId, cloudFileId]
+      );
+      if (exists) return 'skipped';
+      await db.runAsync(
+        `INSERT OR IGNORE INTO taal_kit_items (
+          id, title, taal_name, matra_count, scale_sur, tempo_bpm, media_type, mime_type,
+          file_name, file_size_bytes, description, category_id, local_path,
+          is_downloaded, is_drm_protected, is_favorite, tags_json, notes,
+          created_at, updated_at, version, sync_status, cloud_file_id, cloud_revision
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, 0, ?, 0, ?, ?, ?, ?, ?, 'synced', ?, ?)`,
+        [
+          entityId,
+          String(p.title || 'Taal Kit'),
+          String(p.taalName || 'Keherva'),
+          Number(p.matraCount || 8),
+          String(p.scaleSur || ''),
+          (p.tempoBpm as number | null) ?? null,
+          String(p.mediaType || 'audio'),
+          String(p.mimeType || (p.mediaType === 'video' ? 'video/mp4' : 'audio/mpeg')),
+          String(p.fileName || `${entityId}`),
+          Number(p.fileSizeBytes || 0),
+          String(p.description || ''),
+          catId,
+          p.isDrmProtected !== false ? 1 : 0,
+          JSON.stringify(p.tags || []),
+          String(p.notes || ''),
+          String(p.createdAt || nowIso()),
+          String(p.updatedAt || updatedAt),
+          Number(p.version || 1),
+          (p.cloudFileId as string | null) ?? cloudFileId,
+          cloudRevision,
+        ]
+      );
+      return 'downloaded';
+    }
+
+    return 'skipped';
+  }
+
   private async pullRemoteMetadata(folderMap: Record<string, string>): Promise<{ downloaded: number; conflicts: number }> {
     const db = await getDatabase();
     let downloaded = 0;
     let conflicts = 0;
 
-    const syncTargets: { folderKey: string; entityType: RecordEntityType }[] = [
+    const jsonTargets: { folderKey: string; entityType: RecordEntityType }[] = [
+      { folderKey: 'database.categories', entityType: 'category' },
+      { folderKey: 'database.raags', entityType: 'raag' },
       { folderKey: 'database.bhajans', entityType: 'bhajan' },
       { folderKey: 'database.songs', entityType: 'bhajan' },
       { folderKey: 'database.performanceLists', entityType: 'performance_list' },
+      { folderKey: 'database.events', entityType: 'event_booking' },
+      { folderKey: 'database.taalKit', entityType: 'taal_kit_item' },
     ];
 
-    for (const target of syncTargets) {
+    for (const target of jsonTargets) {
+      if (!canUserSyncEntity(target.entityType, 'read')) continue;
       const folderId = folderMap[target.folderKey];
       if (!folderId) continue;
 
@@ -588,8 +1193,7 @@ class SyncEngine {
 
       for (const f of files) {
         if (!f.name.endsWith('.json')) continue;
-        const entityId = f.appProperties?.entityId;
-        if (!entityId) continue;
+        const entityId = f.appProperties?.entityId || f.id;
 
         if (f.name.endsWith('.tombstone.json') || f.appProperties?.tombstone === 'true') {
           const table = ENTITY_TABLE_MAP[target.entityType];
@@ -602,10 +1206,11 @@ class SyncEngine {
           continue;
         }
 
-        if (target.entityType === 'bhajan' && f.name.startsWith('bhajan_')) {
+        try {
           const remote = await this.driveClient.downloadJsonFile<Record<string, unknown>>(f.id);
-          const outcome = await this.applyPulledBhajan(
-            entityId,
+          const outcome = await this.applyPulledEntityRecord(
+            target.entityType,
+            String(remote.id || entityId),
             remote,
             f.id,
             f.headRevisionId ?? null,
@@ -613,7 +1218,90 @@ class SyncEngine {
           );
           if (outcome === 'downloaded') downloaded += 1;
           else if (outcome === 'conflict') conflicts += 1;
+        } catch {
+          // Skip malformed or transient JSON file
         }
+      }
+    }
+
+    // Discover media binaries uploaded directly into Google Drive's structured folders
+    const mediaFolderTargets: {
+      folderKey: string;
+      entityType: 'pdf_book' | 'music_track' | 'taal_kit_item';
+      subLabel: string;
+    }[] = [
+      { folderKey: 'pdfBooks.bhajanBooks', entityType: 'pdf_book', subLabel: 'Bhajan Books' },
+      { folderKey: 'pdfBooks.santvaniBooks', entityType: 'pdf_book', subLabel: 'Santvani Books' },
+      { folderKey: 'pdfBooks.raagBooks', entityType: 'pdf_book', subLabel: 'Raag Books' },
+      { folderKey: 'pdfBooks.otherBooks', entityType: 'pdf_book', subLabel: 'Other Books' },
+      { folderKey: 'musicLibrary.audio', entityType: 'music_track', subLabel: 'Audio' },
+      { folderKey: 'musicLibrary.albums', entityType: 'music_track', subLabel: 'Albums' },
+      { folderKey: 'musicLibrary.instrumentals', entityType: 'music_track', subLabel: 'Instrumentals' },
+      { folderKey: 'musicLibrary.tanpura', entityType: 'music_track', subLabel: 'Tanpura' },
+      { folderKey: 'musicLibrary.otherMusic', entityType: 'music_track', subLabel: 'Other Music' },
+      { folderKey: 'taalKit.audio', entityType: 'taal_kit_item', subLabel: 'audio' },
+      { folderKey: 'taalKit.video', entityType: 'taal_kit_item', subLabel: 'video' },
+    ];
+
+    for (const target of mediaFolderTargets) {
+      if (!canUserSyncEntity(target.entityType, 'read')) continue;
+      const folderId = folderMap[target.folderKey];
+      if (!folderId) continue;
+
+      let files: Awaited<ReturnType<DriveClient['listFilesInFolder']>> = [];
+      try {
+        files = await this.driveClient.listFilesInFolder(folderId);
+      } catch {
+        continue;
+      }
+
+      for (const f of files) {
+        if (f.mimeType === 'application/vnd.google-apps.folder' || f.name.endsWith('.json')) continue;
+        const isDrm = f.appProperties?.isDrmProtected === 'true' || target.entityType === 'taal_kit_item';
+        const catId = f.appProperties?.categoryId || null;
+        if (!canUserSyncEntity(target.entityType, 'read', catId, isDrm)) continue;
+
+        const entityId = f.appProperties?.entityId || `drv_${f.id}`;
+        const cleanTitle = f.name.replace(/\.[^/.]+$/, '');
+        const payload: Record<string, unknown> =
+          target.entityType === 'pdf_book'
+            ? {
+                title: cleanTitle,
+                fileName: f.name,
+                bookCategory: target.subLabel,
+                fileSizeBytes: Number(f.size || 0),
+                isDrmProtected: f.appProperties?.isDrmProtected === 'true',
+                categoryId: catId,
+              }
+            : target.entityType === 'music_track'
+              ? {
+                  title: cleanTitle,
+                  category: target.subLabel,
+                  mimeType: f.mimeType || 'audio/mpeg',
+                  fileSizeBytes: Number(f.size || 0),
+                  isDrmProtected: f.appProperties?.isDrmProtected === 'true',
+                  categoryId: catId,
+                }
+              : {
+                  title: cleanTitle,
+                  taalName: f.appProperties?.taalName || 'Keherva',
+                  mediaType: target.subLabel === 'video' ? 'video' : 'audio',
+                  mimeType: f.mimeType || (target.subLabel === 'video' ? 'video/mp4' : 'audio/mpeg'),
+                  fileName: f.name,
+                  fileSizeBytes: Number(f.size || 0),
+                  isDrmProtected: true,
+                  categoryId: catId,
+                };
+
+        const outcome = await this.applyPulledEntityRecord(
+          target.entityType,
+          entityId,
+          payload,
+          f.id,
+          f.headRevisionId ?? null,
+          f.modifiedTime || nowIso()
+        );
+        if (outcome === 'downloaded') downloaded += 1;
       }
     }
 
@@ -716,18 +1404,26 @@ class SyncEngine {
       'category',
       'raag',
       'bhajan',
+      'pdf_book',
+      'music_track',
+      'taal_kit_item',
       'performance_list',
       'performance_list_item',
       'event_booking',
     ];
-    for (const entityType of entityTypes) {
-      let envelopes: Awaited<ReturnType<RemoteDatabaseAdapter['listRecords']>> = [];
-      try {
-        envelopes = await adapter.listRecords(entityType);
-      } catch {
-        continue;
-      }
+    const readableTypes = entityTypes.filter((entityType) => canUserSyncEntity(entityType, 'read'));
+    const fetched = await Promise.all(
+      readableTypes.map(async (entityType) => {
+        try {
+          const envelopes = await adapter.listRecords(entityType);
+          return { entityType, envelopes };
+        } catch {
+          return { entityType, envelopes: [] as Awaited<ReturnType<RemoteDatabaseAdapter['listRecords']>> };
+        }
+      })
+    );
 
+    for (const { entityType, envelopes } of fetched) {
       for (const env of envelopes) {
         const table = ENTITY_TABLE_MAP[entityType];
         if (env.deletedAt && table) {
@@ -738,140 +1434,16 @@ class SyncEngine {
           continue;
         }
 
-        if (entityType === 'category') {
-          const exists = await db.getFirstAsync<{ id: string }>('SELECT id FROM categories WHERE id = ?', [env.entityId]);
-          if (!exists) {
-            const p = env.payload;
-            await db.runAsync(
-              `INSERT OR IGNORE INTO categories (id, name, gujarati_name, slug, kind, color, icon, sort_order, is_default, created_at, updated_at, version, sync_status, cloud_file_id, cloud_revision)
-               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'synced', ?, ?)`,
-              [
-                env.entityId,
-                String(p.name || 'Category'),
-                String(p.gujaratiName || ''),
-                String(p.slug || env.entityId),
-                String(p.kind || 'bhajan'),
-                String(p.color || '#D97706'),
-                String(p.icon || 'musical-notes'),
-                Number(p.sortOrder || 0),
-                p.isDefault ? 1 : 0,
-                String(p.createdAt || nowIso()),
-                String(p.updatedAt || env.updatedAt),
-                Number(p.version || 1),
-                env.remoteId ?? env.entityId,
-                env.remoteRevision ?? null,
-              ]
-            );
-            downloaded += 1;
-          }
-        } else if (entityType === 'raag') {
-          const exists = await db.getFirstAsync<{ id: string }>('SELECT id FROM raags WHERE id = ?', [env.entityId]);
-          if (!exists) {
-            const p = env.payload;
-            await db.runAsync(
-              `INSERT OR IGNORE INTO raags (id, name, gujarati_name, thaat_id, thaat_name, jaati, vadi, samvadi, aaroh, avaroh, pakad, prahar_id, prahar_name, description, is_favorite, created_at, updated_at, version, sync_status, cloud_file_id, cloud_revision)
-               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'synced', ?, ?)`,
-              [
-                env.entityId,
-                String(p.name || 'Raag'),
-                String(p.gujaratiName || ''),
-                (p.thaatId as string | null) ?? null,
-                String(p.thaatName || ''),
-                String(p.jaati || ''),
-                String(p.vadi || ''),
-                String(p.samvadi || ''),
-                String(p.aaroh || ''),
-                String(p.avaroh || ''),
-                String(p.pakad || ''),
-                (p.praharId as string | null) ?? null,
-                String(p.praharName || ''),
-                String(p.description || ''),
-                p.isFavorite ? 1 : 0,
-                String(p.createdAt || nowIso()),
-                String(p.updatedAt || env.updatedAt),
-                Number(p.version || 1),
-                env.remoteId ?? env.entityId,
-                env.remoteRevision ?? null,
-              ]
-            );
-            downloaded += 1;
-          }
-        } else if (entityType === 'bhajan') {
-          const outcome = await this.applyPulledBhajan(
-            env.entityId,
-            env.payload,
-            env.remoteId ?? env.entityId,
-            env.remoteRevision ?? null,
-            env.updatedAt
-          );
-          if (outcome === 'downloaded') downloaded += 1;
-          else if (outcome === 'conflict') conflicts += 1;
-        } else if (entityType === 'event_booking') {
-          const exists = await db.getFirstAsync<{ id: string }>('SELECT id FROM event_bookings WHERE id = ?', [env.entityId]);
-          if (!exists) {
-            const p = env.payload;
-            await db.runAsync(
-              `INSERT OR IGNORE INTO event_bookings (id, title, category, event_date, event_time, end_time, venue, address, organizer_name, organizer_phone, scale_sur, linked_performance_list_id, honorarium_amount, advance_amount, status, reminder_enabled, reminder_minutes_before, notes, created_at, updated_at, version, sync_status, cloud_file_id, cloud_revision)
-               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'synced', ?, ?)`,
-              [
-                env.entityId,
-                String(p.title || 'Program'),
-                String(p.category || 'Bhajan Sandhya'),
-                String(p.eventDate || nowIso().slice(0, 10)),
-                String(p.eventTime || '20:00'),
-                String(p.endTime || ''),
-                String(p.venue || ''),
-                String(p.address || ''),
-                String(p.organizerName || ''),
-                String(p.organizerPhone || ''),
-                String(p.scaleSur || ''),
-                (p.linkedPerformanceListId as string | null) ?? null,
-                String(p.honorariumAmount || ''),
-                String(p.advanceAmount || ''),
-                String(p.status || 'booked'),
-                p.reminderEnabled !== false ? 1 : 0,
-                Number(p.reminderMinutesBefore ?? 60),
-                String(p.notes || ''),
-                String(p.createdAt || nowIso()),
-                String(p.updatedAt || env.updatedAt),
-                Number(p.version || 1),
-                env.remoteId ?? env.entityId,
-                env.remoteRevision ?? null,
-              ]
-            );
-            downloaded += 1;
-          }
-        } else if (entityType === 'performance_list') {
-          const exists = await db.getFirstAsync<{ id: string }>('SELECT id FROM performance_lists WHERE id = ?', [env.entityId]);
-          if (!exists) {
-            const p = env.payload;
-            await db.runAsync(
-              `INSERT OR IGNORE INTO performance_lists (id, title, category_name, subcategory_name, description, cover_color, cover_icon, event_date, venue, estimated_minutes, sort_order, is_archived, is_favorite, created_at, updated_at, version, sync_status, cloud_file_id, cloud_revision)
-               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'synced', ?, ?)`,
-              [
-                env.entityId,
-                String(p.title || 'Performance List'),
-                String(p.categoryName || ''),
-                String(p.subcategoryName || ''),
-                String(p.description || ''),
-                String(p.coverColor || '#EA580C'),
-                String(p.coverIcon || 'mic'),
-                (p.eventDate as string | null) ?? null,
-                String(p.venue || ''),
-                Number(p.estimatedMinutes || 0),
-                Number(p.sortOrder || 0),
-                p.isArchived ? 1 : 0,
-                p.isFavorite ? 1 : 0,
-                String(p.createdAt || nowIso()),
-                String(p.updatedAt || env.updatedAt),
-                Number(p.version || 1),
-                env.remoteId ?? env.entityId,
-                env.remoteRevision ?? null,
-              ]
-            );
-            downloaded += 1;
-          }
-        }
+        const outcome = await this.applyPulledEntityRecord(
+          entityType,
+          env.entityId,
+          env.payload,
+          env.remoteId ?? env.entityId,
+          env.remoteRevision ?? null,
+          env.updatedAt
+        );
+        if (outcome === 'downloaded') downloaded += 1;
+        else if (outcome === 'conflict') conflicts += 1;
       }
     }
 

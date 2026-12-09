@@ -31,7 +31,7 @@ import {
   startWebGoogleImplicitSignIn,
 } from '@/services/googleDriveAuth';
 import { describeStorageMode } from '@/services/storageBackends/backendRegistry';
-import { enableBackgroundSyncSchedule, syncEngine } from '@/services/syncEngine';
+import { enableBackgroundSyncSchedule, syncEngine, type SyncProgressState } from '@/services/syncEngine';
 import { useAppStore } from '@/stores/useAppStore';
 import { useTheme } from '@/theme/ThemeProvider';
 import type { DriveAccount, DriveFolder, SyncConflict, SyncOperation } from '@/types/models';
@@ -50,10 +50,7 @@ export default function GoogleDriveSyncScreen() {
   const [pendingOps, setPendingOps] = useState<SyncOperation[]>([]);
   const [conflicts, setConflicts] = useState<SyncConflict[]>([]);
   const [rootFolderName, setRootFolderName] = useState(settings?.driveRootFolderName || 'Sur Sangrah');
-  const [syncingState, setSyncingState] = useState<{ isSyncing: boolean; currentItem: string | null }>({
-    isSyncing: false,
-    currentItem: null,
-  });
+  const [syncingState, setSyncingState] = useState<SyncProgressState>(() => syncEngine.getProgress());
   const [driveSearch, setDriveSearch] = useState('');
   const [driveResults, setDriveResults] = useState<DriveFileMeta[]>([]);
   const [activeConflict, setActiveConflict] = useState<SyncConflict | null>(null);
@@ -115,7 +112,7 @@ export default function GoogleDriveSyncScreen() {
         });
     }
     return syncEngine.subscribe((st) => {
-      setSyncingState({ isSyncing: st.isSyncing, currentItem: st.currentItem });
+      setSyncingState(st);
       if (!st.isSyncing) {
         load().catch(() => undefined);
       }
@@ -321,9 +318,32 @@ export default function GoogleDriveSyncScreen() {
               </View>
             )}
           </View>
-          {syncingState.currentItem ? (
-            <Text style={{ color: colors.primary, fontSize: 12, marginTop: 8 }}>{syncingState.currentItem}</Text>
-          ) : null}
+          {syncingState.isSyncing || syncingState.total > 0 || syncingState.uploadedCount > 0 || syncingState.downloadedCount > 0 ? (() => {
+            const pct =
+              syncingState.total > 0
+                ? Math.min(100, Math.round((syncingState.processed / syncingState.total) * 100))
+                : syncingState.isSyncing
+                  ? 35
+                  : 100;
+            return (
+              <View style={{ marginTop: 12 }}>
+                <View style={{ flexDirection: 'row', justifyContent: 'space-between', marginBottom: 4 }}>
+                  <Text style={{ color: colors.primary, fontSize: 12, fontWeight: '700' }}>
+                    {syncingState.phase}: {syncingState.currentItem || 'Up to date'}
+                  </Text>
+                  <Text style={{ color: colors.textSecondary, fontSize: 12, fontWeight: '700' }}>
+                    {pct}%
+                  </Text>
+                </View>
+                <View style={{ height: 8, borderRadius: 999, backgroundColor: colors.surfaceMuted, overflow: 'hidden' }}>
+                  <View style={{ width: `${pct}%`, height: '100%', backgroundColor: colors.primary }} />
+                </View>
+                <Text style={{ color: colors.textMuted, fontSize: 11, marginTop: 4 }}>
+                  Processed: {syncingState.processed}/{syncingState.total} • Remaining: {syncingState.remaining} • Uploaded: {syncingState.uploadedCount} • Downloaded: {syncingState.downloadedCount} • Failed: {syncingState.failedCount}
+                </Text>
+              </View>
+            );
+          })() : null}
         </Card>
 
         {/* Sync Dashboard Metrics */}

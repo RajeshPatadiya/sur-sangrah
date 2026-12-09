@@ -52,6 +52,7 @@ const SHORTCUT_CATALOG: Record<string, ShortcutMeta> = {
   performance_lists: { key: 'performance_lists', moduleKey: 'performance_lists', label: 'Performance Lists', gujLabel: 'કાર્યક્રમ', icon: 'mic', color: '#4338CA', route: '/(tabs)/performance' },
   event_calendar: { key: 'event_calendar', moduleKey: 'event_calendar', label: 'Event Calendar', gujLabel: 'કાર્યક્રમ કેલેન્ડર', icon: 'calendar', color: '#DC2626', route: '/events' },
   music_library: { key: 'music_library', moduleKey: 'music_library', label: 'Music Library', gujLabel: 'સંગીત', icon: 'disc', color: '#0F766E', route: '/music' },
+  taal_kit: { key: 'taal_kit', moduleKey: 'taal_kit', label: 'Taal Kit', gujLabel: 'તાલ કિટ', icon: 'pulse', color: '#B45309', route: '/taal-kit' },
   raag_database: { key: 'raag_database', moduleKey: 'raags', label: 'Raag Database', gujLabel: 'રાગ જ્ઞાન', icon: 'sparkles', color: '#7C3AED', route: '/raag' },
   riyaz_studio: { key: 'riyaz_studio', moduleKey: 'riyaz', label: 'Riyaz Studio', gujLabel: 'રિયાઝ', icon: 'school', color: '#0284C7', route: '/riyaz/studio' },
   tanpura: { key: 'tanpura', moduleKey: 'riyaz', label: 'Tanpura', gujLabel: 'તાનપુરા', icon: 'radio', color: '#EA580C', route: '/riyaz/tanpura' },

@@ -14,7 +14,6 @@
     "test": "jest"
   },
   "dependencies": {
-    "@config-plugins/react-native-pdf": "^14.0.2",
     "@expo-google-fonts/noto-sans-devanagari": "^0.4.2",
     "@expo-google-fonts/noto-sans-gujarati": "^0.4.2",
     "@expo-google-fonts/noto-serif-gujarati": "^0.4.2",
@@ -61,9 +60,7 @@
     "react": "19.3.0",
     "react-dom": "19.3.0",
     "react-native": "0.88.1",
-    "react-native-blob-util": "0.24.13",
     "react-native-gesture-handler": "~3.3.0",
-    "react-native-pdf": "^7.0.5",
     "react-native-reanimated": "4.7.1",
     "react-native-safe-area-context": "~5.11.1",
     "react-native-screens": "~4.31.0",
