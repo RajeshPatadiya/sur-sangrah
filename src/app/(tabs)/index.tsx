@@ -26,12 +26,18 @@ import { getCurrentPraharSnapshot, type PraharSnapshot } from '@/services/prahar
 import { describeStorageMode } from '@/services/storageBackends/backendRegistry';
 import { syncEngine } from '@/services/syncEngine';
 import { getAppDisplayName, useAppStore } from '@/stores/useAppStore';
+import {
+  hasModuleAccess,
+  isCategoryAccessible,
+  useAuthStore,
+} from '@/stores/useAuthStore';
 import { useTheme } from '@/theme/ThemeProvider';
-import type { Bhajan, DriveAccount, MusicTrack, PDFBook, PerformanceList, Raag, RiyazSession } from '@/types/models';
+import type { AppModuleKey, Bhajan, DriveAccount, MusicTrack, PDFBook, PerformanceList, Raag, RiyazSession } from '@/types/models';
 import { formatDuration, safeJsonParse } from '@/utils/format';
 
 interface ShortcutMeta {
   key: string;
+  moduleKey: AppModuleKey;
   label: string;
   gujLabel: string;
   icon: keyof typeof Ionicons.glyphMap;
@@ -40,19 +46,19 @@ interface ShortcutMeta {
 }
 
 const SHORTCUT_CATALOG: Record<string, ShortcutMeta> = {
-  bhajan_library: { key: 'bhajan_library', label: 'Bhajan Library', gujLabel: 'ભજન સંગ્રહ', icon: 'musical-notes', color: '#D97706', route: '/(tabs)/library' },
-  santvani_library: { key: 'santvani_library', label: 'Santvani Library', gujLabel: 'સંતવાણી', icon: 'flame', color: '#EA580C', route: '/(tabs)/library?type=santvani' },
-  pdf_books: { key: 'pdf_books', label: 'PDF Books', gujLabel: 'પુસ્તકો', icon: 'document-text', color: '#B45309', route: '/pdf' },
-  performance_lists: { key: 'performance_lists', label: 'Performance Lists', gujLabel: 'કાર્યક્રમ', icon: 'mic', color: '#4338CA', route: '/(tabs)/performance' },
-  event_calendar: { key: 'event_calendar', label: 'Event Calendar', gujLabel: 'કાર્યક્રમ કેલેન્ડર', icon: 'calendar', color: '#DC2626', route: '/events' },
-  music_library: { key: 'music_library', label: 'Music Library', gujLabel: 'સંગીત', icon: 'disc', color: '#0F766E', route: '/music' },
-  raag_database: { key: 'raag_database', label: 'Raag Database', gujLabel: 'રાગ જ્ઞાન', icon: 'sparkles', color: '#7C3AED', route: '/raag' },
-  riyaz_studio: { key: 'riyaz_studio', label: 'Riyaz Studio', gujLabel: 'રિયાઝ', icon: 'school', color: '#0284C7', route: '/riyaz/studio' },
-  tanpura: { key: 'tanpura', label: 'Tanpura', gujLabel: 'તાનપુરા', icon: 'radio', color: '#EA580C', route: '/riyaz/tanpura' },
-  metronome: { key: 'metronome', label: 'Metronome', gujLabel: 'તાલ / લય', icon: 'speedometer', color: '#DC2626', route: '/riyaz/metronome' },
-  favorites: { key: 'favorites', label: 'Favorites', gujLabel: 'પસંદગી', icon: 'heart', color: '#E11D48', route: '/favorites' },
-  poster_studio: { key: 'poster_studio', label: 'Poster Studio', gujLabel: 'પોસ્ટર', icon: 'image', color: '#9333EA', route: '/poster' },
-  recent_activity: { key: 'recent_activity', label: 'Recent Activity', gujLabel: 'પ્રવૃત્તિ', icon: 'time', color: '#475569', route: '/settings/logs' },
+  bhajan_library: { key: 'bhajan_library', moduleKey: 'bhajan_library', label: 'Bhajan Library', gujLabel: 'ભજન સંગ્રહ', icon: 'musical-notes', color: '#D97706', route: '/(tabs)/library' },
+  santvani_library: { key: 'santvani_library', moduleKey: 'bhajan_library', label: 'Santvani Library', gujLabel: 'સંતવાણી', icon: 'flame', color: '#EA580C', route: '/(tabs)/library?type=santvani' },
+  pdf_books: { key: 'pdf_books', moduleKey: 'pdf_books', label: 'PDF Books', gujLabel: 'પુસ્તકો', icon: 'document-text', color: '#B45309', route: '/pdf' },
+  performance_lists: { key: 'performance_lists', moduleKey: 'performance_lists', label: 'Performance Lists', gujLabel: 'કાર્યક્રમ', icon: 'mic', color: '#4338CA', route: '/(tabs)/performance' },
+  event_calendar: { key: 'event_calendar', moduleKey: 'event_calendar', label: 'Event Calendar', gujLabel: 'કાર્યક્રમ કેલેન્ડર', icon: 'calendar', color: '#DC2626', route: '/events' },
+  music_library: { key: 'music_library', moduleKey: 'music_library', label: 'Music Library', gujLabel: 'સંગીત', icon: 'disc', color: '#0F766E', route: '/music' },
+  raag_database: { key: 'raag_database', moduleKey: 'raags', label: 'Raag Database', gujLabel: 'રાગ જ્ઞાન', icon: 'sparkles', color: '#7C3AED', route: '/raag' },
+  riyaz_studio: { key: 'riyaz_studio', moduleKey: 'riyaz', label: 'Riyaz Studio', gujLabel: 'રિયાઝ', icon: 'school', color: '#0284C7', route: '/riyaz/studio' },
+  tanpura: { key: 'tanpura', moduleKey: 'riyaz', label: 'Tanpura', gujLabel: 'તાનપુરા', icon: 'radio', color: '#EA580C', route: '/riyaz/tanpura' },
+  metronome: { key: 'metronome', moduleKey: 'riyaz', label: 'Metronome', gujLabel: 'તાલ / લય', icon: 'speedometer', color: '#DC2626', route: '/riyaz/metronome' },
+  favorites: { key: 'favorites', moduleKey: 'favorites', label: 'Favorites', gujLabel: 'પસંદગી', icon: 'heart', color: '#E11D48', route: '/favorites' },
+  poster_studio: { key: 'poster_studio', moduleKey: 'posters', label: 'Poster Studio', gujLabel: 'પોસ્ટર', icon: 'image', color: '#9333EA', route: '/poster' },
+  recent_activity: { key: 'recent_activity', moduleKey: 'activity_logs', label: 'Recent Activity', gujLabel: 'પ્રવૃત્તિ', icon: 'time', color: '#475569', route: '/settings/logs' },
 };
 
 export default function HomeDashboardScreen() {
@@ -61,6 +67,10 @@ export default function HomeDashboardScreen() {
   const settings = useAppStore((s) => s.settings);
   const dataRevision = useAppStore((s) => s.dataRevision);
   const refreshSettings = useAppStore((s) => s.refreshSettings);
+  const cloudUser = useAuthStore((s) => s.user);
+  const perms = useAuthStore((s) => s.effectivePermissions);
+  const accessPackage = useAuthStore((s) => s.accessPackage);
+  const globalSettings = useAuthStore((s) => s.globalSettings);
 
   const [refreshing, setRefreshing] = useState(false);
   const [prahar, setPrahar] = useState<PraharSnapshot | null>(null);
@@ -125,7 +135,19 @@ export default function HomeDashboardScreen() {
   ];
   const shortcuts = shortcutKeys
     .map((k) => SHORTCUT_CATALOG[k])
-    .filter((item): item is ShortcutMeta => Boolean(item));
+    .filter(
+      (item): item is ShortcutMeta =>
+        Boolean(item) && hasModuleAccess(cloudUser, perms, item.moduleKey)
+    );
+  const visibleBhajans = hasModuleAccess(cloudUser, perms, 'bhajan_library')
+    ? recentBhajans.filter((b) => isCategoryAccessible(cloudUser, perms, b.categoryId))
+    : [];
+  const canEvents = hasModuleAccess(cloudUser, perms, 'event_calendar');
+  const canRaags = hasModuleAccess(cloudUser, perms, 'raags');
+  const canSearch = hasModuleAccess(cloudUser, perms, 'search');
+  const canDrive = hasModuleAccess(cloudUser, perms, 'drive_sync');
+  const canSettings = hasModuleAccess(cloudUser, perms, 'settings');
+  const canLists = hasModuleAccess(cloudUser, perms, 'performance_lists');
 
   const moveShortcut = async (index: number, delta: -1 | 1) => {
     const target = index + delta;
@@ -167,37 +189,68 @@ export default function HomeDashboardScreen() {
           </View>
 
           <View style={styles.topActions}>
-            <Pressable
-              onPress={() => router.push('/search')}
-              style={[styles.roundBtn, { backgroundColor: colors.surface, borderColor: colors.border }]}
-              accessibilityLabel="Global Search"
-            >
-              <Ionicons name="search" size={19} color={colors.text} />
-            </Pressable>
-            <Pressable
-              onPress={() => router.push('/drive')}
-              style={[styles.roundBtn, { backgroundColor: colors.surface, borderColor: colors.border }]}
-              accessibilityLabel="Google Drive & Sync"
-            >
-              <Ionicons
-                name={driveAccount ? 'cloud-done' : 'cloud-offline'}
-                size={19}
-                color={driveAccount ? colors.success : colors.textMuted}
-              />
-            </Pressable>
-            <Pressable
-              onPress={() => router.push('/settings')}
-              style={[styles.roundBtn, { backgroundColor: colors.surface, borderColor: colors.border }]}
-              accessibilityLabel="Settings"
-            >
-              <Ionicons name="settings-outline" size={19} color={colors.text} />
-            </Pressable>
+            {cloudUser?.role === 'admin' ? (
+              <Pressable
+                onPress={() => router.push('/admin' as never)}
+                style={[styles.roundBtn, { backgroundColor: `${colors.primary}20`, borderColor: colors.primary }]}
+                accessibilityLabel="Admin Panel"
+              >
+                <Ionicons name="shield-checkmark" size={18} color={colors.primary} />
+              </Pressable>
+            ) : null}
+            {canSearch ? (
+              <Pressable
+                onPress={() => router.push('/search')}
+                style={[styles.roundBtn, { backgroundColor: colors.surface, borderColor: colors.border }]}
+                accessibilityLabel="Global Search"
+              >
+                <Ionicons name="search" size={19} color={colors.text} />
+              </Pressable>
+            ) : null}
+            {canDrive ? (
+              <Pressable
+                onPress={() => router.push('/drive')}
+                style={[styles.roundBtn, { backgroundColor: colors.surface, borderColor: colors.border }]}
+                accessibilityLabel="Google Drive & Sync"
+              >
+                <Ionicons
+                  name={driveAccount ? 'cloud-done' : 'cloud-offline'}
+                  size={19}
+                  color={driveAccount ? colors.success : colors.textMuted}
+                />
+              </Pressable>
+            ) : null}
+            {canSettings ? (
+              <Pressable
+                onPress={() => router.push('/settings')}
+                style={[styles.roundBtn, { backgroundColor: colors.surface, borderColor: colors.border }]}
+                accessibilityLabel="Settings"
+              >
+                <Ionicons name="settings-outline" size={19} color={colors.text} />
+              </Pressable>
+            ) : null}
           </View>
         </View>
 
-        {/* Drive & Sync Status Pill */}
+        {globalSettings?.announcementBanner ? (
+          <View
+            style={[
+              styles.syncStrip,
+              { backgroundColor: `${colors.primary}15`, borderColor: colors.primary, marginBottom: 8 },
+            ]}
+          >
+            <View style={styles.syncStripLeft}>
+              <Ionicons name="megaphone-outline" size={16} color={colors.primary} />
+              <Text style={{ color: colors.text, fontSize: 12, fontWeight: '600', flex: 1 }}>
+                {globalSettings.announcementBanner}
+              </Text>
+            </View>
+          </View>
+        ) : null}
+
+        {/* Cloud Account & Sync Status Pill */}
         <Pressable
-          onPress={() => router.push('/drive')}
+          onPress={() => router.push((cloudUser ? '/auth' : canDrive ? '/drive' : '/auth') as never)}
           style={[styles.syncStrip, { backgroundColor: colors.surface, borderColor: colors.border }]}
         >
           <View style={styles.syncStripLeft}>
@@ -207,11 +260,13 @@ export default function HomeDashboardScreen() {
               color={syncSummary && syncSummary.pendingUploads > 0 ? colors.warning : colors.success}
             />
             <Text numberOfLines={1} style={{ color: colors.text, fontSize: 12, fontWeight: '600', flex: 1 }}>
-              {settings?.structuredDatabaseBackend === 'local_sqlite_only' && settings?.mediaStorageBackend === 'local_only'
-                ? 'Local SQLite Only • Individual Offline DB'
-                : driveAccount
-                  ? `${describeStorageMode(settings)} • ${syncSummary?.pendingUploads ?? 0} pending`
-                  : `${describeStorageMode(settings)} • ${syncSummary?.pendingUploads ?? 0} queued`}
+              {cloudUser
+                ? `${cloudUser.displayName} • ${cloudUser.role === 'admin' ? 'Admin' : accessPackage?.name || 'Cloud User'}`
+                : settings?.structuredDatabaseBackend === 'local_sqlite_only' && settings?.mediaStorageBackend === 'local_only'
+                  ? 'Local SQLite Only • Individual Offline DB'
+                  : driveAccount
+                    ? `${describeStorageMode(settings)} • ${syncSummary?.pendingUploads ?? 0} pending`
+                    : `${describeStorageMode(settings)} • ${syncSummary?.pendingUploads ?? 0} queued`}
             </Text>
           </View>
           <Text style={{ color: colors.primary, fontSize: 12, fontWeight: '700' }}>
@@ -220,7 +275,7 @@ export default function HomeDashboardScreen() {
         </Pressable>
 
         {/* Upcoming Program Early Highlight Banner */}
-        {upcomingHighlight?.nextEvent ? (() => {
+        {canEvents && upcomingHighlight?.nextEvent ? (() => {
           const ev = upcomingHighlight.nextEvent;
           const cd = describeDaysUntilEvent(ev.eventDate);
           return (
@@ -254,7 +309,7 @@ export default function HomeDashboardScreen() {
         })() : null}
 
         {/* Current Prahar & Raag Recommendation Card */}
-        {prahar?.currentPrahar ? (
+        {canRaags && prahar?.currentPrahar ? (
           <LinearGradient
             colors={['#1E1B4B', '#312E81', '#7C2D12']}
             start={{ x: 0, y: 0 }}
@@ -360,32 +415,36 @@ export default function HomeDashboardScreen() {
         </View>
 
         {/* Home Recommendations */}
-        <SectionTitle
-          title="Recently Opened Bhajans"
-          actionLabel="See All"
-          onAction={() => router.push('/(tabs)/library')}
-        />
-        {recentBhajans.map((b) => (
-          <Card key={b.id} onPress={() => router.push(`/bhajan/${b.id}` as never)}>
-            <View style={styles.itemRow}>
-              <View style={{ flex: 1 }}>
-                <Text numberOfLines={1} style={[styles.itemTitle, { color: colors.text, fontFamily: gujaratiFontBold }]}>
-                  {b.title}
-                </Text>
-                <Text numberOfLines={1} style={{ color: colors.textSecondary, fontSize: 12, marginTop: 2 }}>
-                  {b.poetWriter || 'Traditional'} • {b.raagName || 'Free Form'} • {b.scaleSur || 'Any Scale'}
-                </Text>
-              </View>
-              <Ionicons
-                name={b.musicTrackId ? 'musical-notes' : 'musical-notes-outline'}
-                size={18}
-                color={b.musicTrackId ? colors.primary : colors.textMuted}
-              />
-            </View>
-          </Card>
-        ))}
+        {hasModuleAccess(cloudUser, perms, 'bhajan_library') ? (
+          <>
+            <SectionTitle
+              title="Recently Opened Bhajans"
+              actionLabel="See All"
+              onAction={() => router.push('/(tabs)/library')}
+            />
+            {visibleBhajans.map((b) => (
+              <Card key={b.id} onPress={() => router.push(`/bhajan/${b.id}` as never)}>
+                <View style={styles.itemRow}>
+                  <View style={{ flex: 1 }}>
+                    <Text numberOfLines={1} style={[styles.itemTitle, { color: colors.text, fontFamily: gujaratiFontBold }]}>
+                      {b.title}
+                    </Text>
+                    <Text numberOfLines={1} style={{ color: colors.textSecondary, fontSize: 12, marginTop: 2 }}>
+                      {b.poetWriter || 'Traditional'} • {b.raagName || 'Free Form'} • {b.scaleSur || 'Any Scale'}
+                    </Text>
+                  </View>
+                  <Ionicons
+                    name={b.musicTrackId ? 'musical-notes' : 'musical-notes-outline'}
+                    size={18}
+                    color={b.musicTrackId ? colors.primary : colors.textMuted}
+                  />
+                </View>
+              </Card>
+            ))}
+          </>
+        ) : null}
 
-        {recentLists.length > 0 ? (
+        {canLists && recentLists.length > 0 ? (
           <>
             <SectionTitle
               title="Recent Performance Lists"

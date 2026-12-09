@@ -8,6 +8,12 @@ import { AppHeader, Card, Chip, EmptyState, SearchInput } from '@/components/ui'
 import { bhajanRepo } from '@/db/repositories/bhajanRepo';
 import { categoryRepo } from '@/db/repositories/categoryRepo';
 import { useAppStore } from '@/stores/useAppStore';
+import {
+  canPerformCapability,
+  hasModuleAccess,
+  isCategoryAccessible,
+  useAuthStore,
+} from '@/stores/useAuthStore';
 import { useTheme } from '@/theme/ThemeProvider';
 import type { Bhajan, Category } from '@/types/models';
 
@@ -15,6 +21,8 @@ export default function LibraryScreen() {
   const { colors, gujaratiFontBold, gujaratiFontRegular } = useTheme();
   const params = useLocalSearchParams<{ type?: string }>();
   const dataRevision = useAppStore((s) => s.dataRevision);
+  const cloudUser = useAuthStore((s) => s.user);
+  const perms = useAuthStore((s) => s.effectivePermissions);
 
   const [search, setSearch] = useState('');
   const [categories, setCategories] = useState<Category[]>([]);
@@ -32,9 +40,12 @@ export default function LibraryScreen() {
         search,
       }),
     ]);
-    setCategories(cats);
-    setItems(bhajans);
-  }, [selectedCatId, favOnly, search, params.type]);
+    setCategories(cats.filter((c) => isCategoryAccessible(cloudUser, perms, c.id)));
+    setItems(bhajans.filter((b) => isCategoryAccessible(cloudUser, perms, b.categoryId)));
+  }, [selectedCatId, favOnly, search, params.type, cloudUser, perms]);
+
+  const canCreateEdit = canPerformCapability(cloudUser, perms, 'canCreateEdit');
+  const canCategories = hasModuleAccess(cloudUser, perms, 'categories');
 
   useEffect(() => {
     void Promise.resolve().then(loadData);
@@ -47,20 +58,24 @@ export default function LibraryScreen() {
         subtitle={`${items.length} compositions • Offline ready`}
         rightAction={
           <View style={{ flexDirection: 'row', gap: 8 }}>
-            <Pressable
-              onPress={() => router.push('/categories')}
-              style={[styles.hdrBtn, { backgroundColor: colors.surfaceMuted }]}
-              accessibilityLabel="Manage Categories"
-            >
-              <Ionicons name="pricetags-outline" size={18} color={colors.text} />
-            </Pressable>
-            <Pressable
-              onPress={() => router.push('/bhajan/edit')}
-              style={[styles.hdrBtn, { backgroundColor: colors.primary }]}
-              accessibilityLabel="Add Bhajan"
-            >
-              <Ionicons name="add" size={22} color="#FFFFFF" />
-            </Pressable>
+            {canCategories ? (
+              <Pressable
+                onPress={() => router.push('/categories')}
+                style={[styles.hdrBtn, { backgroundColor: colors.surfaceMuted }]}
+                accessibilityLabel="Manage Categories"
+              >
+                <Ionicons name="pricetags-outline" size={18} color={colors.text} />
+              </Pressable>
+            ) : null}
+            {canCreateEdit ? (
+              <Pressable
+                onPress={() => router.push('/bhajan/edit')}
+                style={[styles.hdrBtn, { backgroundColor: colors.primary }]}
+                accessibilityLabel="Add Bhajan"
+              >
+                <Ionicons name="add" size={22} color="#FFFFFF" />
+              </Pressable>
+            ) : null}
           </View>
         }
       />

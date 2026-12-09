@@ -61,12 +61,15 @@ export type MediaStorageBackend = 'local_only' | 'google_drive';
 export type StructuredDatabaseBackend =
   | 'local_sqlite_only'
   | 'google_drive_json'
+  | 'central_cloud'
   | 'mongodb'
   | 'mysql'
   | 'postgres_rest';
 
 export type StorageArchitecturePreset =
   | 'individual_local'
+  | 'central_cloud_only'
+  | 'google_drive_plus_central_cloud'
   | 'google_drive_only'
   | 'mongodb_only'
   | 'mysql_only'
@@ -76,6 +79,7 @@ export type StorageArchitecturePreset =
   | 'google_drive_plus_postgres';
 
 export interface RemoteDatabaseConfig {
+  centralCloudUrl?: string;
   mongoMode: 'atlas_data_api' | 'custom_rest';
   mongoEndpointUrl: string;
   mongoDataSource: string;
@@ -655,4 +659,95 @@ export interface BackupRecord {
   cloudFileId: string | null;
   recordSummaryJson: string;
   createdAt: string;
+}
+
+export type CloudUserRole = 'admin' | 'user';
+export type CloudUserStatus = 'pending' | 'approved' | 'rejected' | 'suspended';
+
+export type AppModuleKey =
+  | 'bhajan_library'
+  | 'categories'
+  | 'pdf_books'
+  | 'performance_lists'
+  | 'event_calendar'
+  | 'music_library'
+  | 'raags'
+  | 'riyaz'
+  | 'posters'
+  | 'toolkit'
+  | 'favorites'
+  | 'search'
+  | 'drive_sync'
+  | 'backup_export'
+  | 'trash_bin'
+  | 'activity_logs'
+  | 'settings';
+
+export interface PackageCapabilities {
+  canCreateEdit: boolean;
+  canDelete: boolean;
+  canExport: boolean;
+  canViewMasterData: boolean;
+  canEditMasterData: boolean;
+}
+
+export interface AccessPackage {
+  id: string;
+  name: string;
+  description: string;
+  modules: Partial<Record<AppModuleKey, boolean>>;
+  allowedCategoryIds: string[] | 'all';
+  capabilities: PackageCapabilities;
+  isSystem: boolean;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface EffectivePermissions {
+  modules: Record<AppModuleKey, boolean>;
+  allowedCategoryIds: string[] | 'all';
+  capabilities: PackageCapabilities;
+}
+
+export interface CloudUser {
+  id: string;
+  username: string;
+  email: string;
+  displayName: string;
+  role: CloudUserRole;
+  status: CloudUserStatus;
+  packageId: string | null;
+  packageName?: string | null;
+  customPermissionsJson: string | null;
+  notes: string;
+  createdAt: string;
+  updatedAt: string;
+  approvedAt: string | null;
+  approvedBy: string | null;
+  lastLoginAt: string | null;
+}
+
+export interface CloudGlobalSettings {
+  id: string;
+  appName: string;
+  announcementBanner: string;
+  defaultThemeMode: ThemeMode;
+  defaultAccentColor: AccentPalette;
+  defaultGujaratiFont: GujaratiFontFamily;
+  defaultFontSizeScale: number;
+  allowSelfRegistration: boolean;
+  requireAdminApproval: boolean;
+  defaultPackageId: string;
+  defaultStorageMode: StorageArchitecturePreset;
+  maintenanceMode: boolean;
+  updatedAt: string;
+  updatedBy: string | null;
+}
+
+export interface CloudAuthSession {
+  token: string;
+  user: CloudUser;
+  accessPackage: AccessPackage | null;
+  effectivePermissions: EffectivePermissions;
+  globalSettings: CloudGlobalSettings;
 }

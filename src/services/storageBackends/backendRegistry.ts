@@ -7,6 +7,7 @@ import type {
   StructuredDatabaseBackend,
 } from '@/types/models';
 import { safeJsonParse } from '@/utils/format';
+import { CentralCloudAdapter } from './centralCloudAdapter';
 import { MongoDbAdapter } from './mongoDbAdapter';
 import { MySqlAdapter } from './mySqlAdapter';
 import { PostgresRestAdapter } from './postgresRestAdapter';
@@ -22,6 +23,20 @@ export interface StoragePresetMeta {
 }
 
 export const STORAGE_PRESETS: StoragePresetMeta[] = [
+  {
+    id: 'central_cloud_only',
+    title: 'Central Cloud Database (Shared Android / iOS / Web)',
+    subtitle: 'Single shared Cloudflare D1 database + common config & access control across all devices',
+    mediaBackend: 'local_only',
+    dbBackend: 'central_cloud',
+  },
+  {
+    id: 'google_drive_plus_central_cloud',
+    title: 'Google Drive + Central Cloud Database',
+    subtitle: 'PDFs, audio & posters in Google Drive; central settings, users & master data in Cloudflare D1',
+    mediaBackend: 'google_drive',
+    dbBackend: 'central_cloud',
+  },
   {
     id: 'google_drive_only',
     title: 'Google Drive Storage (Default)',
@@ -115,6 +130,9 @@ export async function createRemoteDatabaseAdapter(
   const stored = await secureBackendCredentials.getAll();
   const creds: BackendCredentials = { ...stored, ...overrideCreds };
 
+  if (backend === 'central_cloud') {
+    return new CentralCloudAdapter(config);
+  }
   if (backend === 'mongodb') {
     return new MongoDbAdapter(config, creds.mongoApiKey);
   }

@@ -52,10 +52,11 @@ jobs:
       - name: Verify Cloudflare Static Web bundle files
         run: |
           test -f wrangler.jsonc
+          test -f worker/index.ts
           test -f dist/index.html
           test -f dist/_headers
           find dist/assets -name "wa-sqlite*.wasm" | grep -q .
-          echo "Static web bundle verified (wrangler.jsonc, index.html, _headers, wa-sqlite.wasm present)."
+          echo "Static web + Worker bundle verified."
 
       - name: Cleanup build .env
         if: always()
@@ -80,13 +81,13 @@ jobs:
             echo "enabled=false" >> "$GITHUB_OUTPUT"
           fi
 
-      - name: Deploy to Cloudflare Workers Static Assets (if API secrets configured)
+      - name: Deploy to Cloudflare Workers + D1 (if API secrets configured)
         if: steps.cf_check.outputs.enabled == 'true'
-        uses: cloudflare/wrangler-action@v3
-        with:
-          apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-          command: deploy
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_D1_DATABASE_ID: ${{ secrets.CLOUDFLARE_D1_DATABASE_ID }}
+        run: npm run deploy:cloudflare
 
       - name: Deployment setup notice (when Cloudflare API secrets are not set)
         if: steps.cf_check.outputs.enabled != 'true'

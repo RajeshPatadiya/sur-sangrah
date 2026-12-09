@@ -1,0 +1,167 @@
+import { DEFAULT_ACCESS_PACKAGES } from '../src/config/accessControl';
+import { hashPassword } from './crypto';
+import type { D1DatabaseLike, WorkerEnv } from './types';
+
+const SCHEMA_STATEMENTS = [
+  `CREATE TABLE IF NOT EXISTS cloud_access_packages (
+    id TEXT PRIMARY KEY,
+    name TEXT NOT NULL,
+    description TEXT NOT NULL DEFAULT '',
+    modules_json TEXT NOT NULL DEFAULT '{}',
+    allowed_category_ids_json TEXT NOT NULL DEFAULT '"all"',
+    can_create_edit INTEGER NOT NULL DEFAULT 1,
+    can_delete INTEGER NOT NULL DEFAULT 0,
+    can_export INTEGER NOT NULL DEFAULT 1,
+    can_view_master_data INTEGER NOT NULL DEFAULT 1,
+    can_edit_master_data INTEGER NOT NULL DEFAULT 0,
+    is_system INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+  )`,
+  `CREATE TABLE IF NOT EXISTS cloud_users (
+    id TEXT PRIMARY KEY,
+    username TEXT NOT NULL UNIQUE,
+    email TEXT NOT NULL UNIQUE,
+    display_name TEXT NOT NULL,
+    password_hash TEXT NOT NULL,
+    role TEXT NOT NULL DEFAULT 'user',
+    status TEXT NOT NULL DEFAULT 'pending',
+    package_id TEXT,
+    custom_permissions_json TEXT,
+    notes TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    approved_at TEXT,
+    approved_by TEXT,
+    last_login_at TEXT
+  )`,
+  `CREATE TABLE IF NOT EXISTS cloud_global_settings (
+    id TEXT PRIMARY KEY,
+    app_name TEXT NOT NULL DEFAULT 'Sur Sangrah',
+    announcement_banner TEXT NOT NULL DEFAULT '',
+    default_theme_mode TEXT NOT NULL DEFAULT 'system',
+    default_accent_color TEXT NOT NULL DEFAULT 'saffron',
+    default_gujarati_font TEXT NOT NULL DEFAULT 'noto_sans',
+    default_font_scale REAL NOT NULL DEFAULT 1.0,
+    allow_self_registration INTEGER NOT NULL DEFAULT 1,
+    require_admin_approval INTEGER NOT NULL DEFAULT 1,
+    default_package_id TEXT NOT NULL DEFAULT 'pkg_reader',
+    default_storage_mode TEXT NOT NULL DEFAULT 'central_cloud_only',
+    maintenance_mode INTEGER NOT NULL DEFAULT 0,
+    updated_at TEXT NOT NULL,
+    updated_by TEXT
+  )`,
+  `CREATE TABLE IF NOT EXISTS cloud_records (
+    entity_type TEXT NOT NULL,
+    record_id TEXT NOT NULL,
+    payload_json TEXT NOT NULL,
+    category_id TEXT,
+    version INTEGER NOT NULL DEFAULT 1,
+    is_deleted INTEGER NOT NULL DEFAULT 0,
+    deleted_at TEXT,
+    updated_at TEXT NOT NULL,
+    checksum TEXT,
+    updated_by_user_id TEXT,
+    PRIMARY KEY (entity_type, record_id)
+  )`,
+  `CREATE INDEX IF NOT EXISTS idx_cloud_records_entity_updated ON cloud_records(entity_type, updated_at)`,
+  `CREATE INDEX IF NOT EXISTS idx_cloud_users_status ON cloud_users(status)`,
+];
+
+let schemaBootstrapped = false;
+
+export function resetWorkerSchemaFlag(): void {
+  schemaBootstrapped = false;
+}
+
+export async function ensureCloudSchema(db: D1DatabaseLike): Promise<void> {
+  if (schemaBootstrapped) return;
+
+  for (const sql of SCHEMA_STATEMENTS) {
+    await db.prepare(sql).run();
+  }
+
+  const now = new Date().toISOString();
+  for (const pkg of DEFAULT_ACCESS_PACKAGES) {
+    await db
+      .prepare(
+        `INSERT OR IGNORE INTO cloud_access_packages (
+          id, name, description, modules_json, allowed_category_ids_json,
+          can_create_edit, can_delete, can_export, can_view_master_data, can_edit_master_data,
+          is_system, created_at, updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+      )
+      .bind(
+        pkg.id,
+        pkg.name,
+        pkg.description,
+        JSON.stringify(pkg.modules),
+        JSON.stringify(pkg.allowedCategoryIds),
+        pkg.capabilities.canCreateEdit ? 1 : 0,
+        pkg.capabilities.canDelete ? 1 : 0,
+        pkg.capabilities.canExport ? 1 : 0,
+        pkg.capabilities.canViewMasterData ? 1 : 0,
+        pkg.capabilities.canEditMasterData ? 1 : 0,
+        pkg.isSystem ? 1 : 0,
+        now,
+        now
+      )
+      .run();
+  }
+
+  await db
+    .prepare(
+      `INSERT OR IGNORE INTO cloud_global_settings (
+        id, app_name, announcement_banner, default_theme_mode, default_accent_color,
+        default_gujarati_font, default_font_scale, allow_self_registration,
+        require_admin_approval, default_package_id, default_storage_mode,
+        maintenance_mode, updated_at, updated_by
+      ) VALUES ('global', 'Sur Sangrah', '', 'system', 'saffron', 'noto_sans', 1.0, 1, 1, 'pkg_reader', 'central_cloud_only', 0, ?, 'system')`
+    )
+    .bind(now)
+    .run();
+
+  schemaBootstrapped = true;
+}
+
+export async function ensureBootstrapAdmin(db: D1DatabaseLike, env: WorkerEnv): Promise<boolean> {
+  const email = (env.ADMIN_BOOTSTRAP_EMAIL || '').trim().toLowerCase();
+  const username = (env.ADMIN_BOOTSTRAP_USERNAME || '').trim().toLowerCase();
+  const password = (env.ADMIN_BOOTSTRAP_PASSWORD || '').trim();
+  if (!email || !username || !password) {
+    const anyAdmin = await db
+      .prepare(`SELECT id FROM cloud_users WHERE role = 'admin' AND status = 'approved' LIMIT 1`)
+      .first<{ id: string }>();
+    return Boolean(anyAdmin);
+  }
+
+  const existing = await db
+    .prepare(`SELECT id, role, status FROM cloud_users WHERE lower(username) = ? OR lower(email) = ? LIMIT 1`)
+    .bind(username, email)
+    .first<{ id: string; role: string; status: string }>();
+
+  const now = new Date().toISOString();
+  if (!existing) {
+    const hash = await hashPassword(password);
+    await db
+      .prepare(
+        `INSERT INTO cloud_users (
+          id, username, email, display_name, password_hash, role, status,
+          package_id, custom_permissions_json, notes, created_at, updated_at, approved_at, approved_by
+        ) VALUES ('admin_root', ?, ?, 'Admin', ?, 'admin', 'approved', 'pkg_full', NULL, 'Bootstrap Administrator', ?, ?, ?, 'system')`
+      )
+      .bind(username, email, hash, now, now, now)
+      .run();
+    return true;
+  }
+
+  if (existing.role !== 'admin' || existing.status !== 'approved') {
+    await db
+      .prepare(
+        `UPDATE cloud_users SET role = 'admin', status = 'approved', package_id = 'pkg_full', updated_at = ? WHERE id = ?`
+      )
+      .bind(now, existing.id)
+      .run();
+  }
+  return true;
+}

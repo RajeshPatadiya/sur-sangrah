@@ -1,4 +1,4 @@
-import { APP_CONFIG, DEFAULT_DRIVE_STRUCTURE } from '@/config/appConfig';
+import { APP_CONFIG, DEFAULT_CLOUD_BASE_URL, DEFAULT_DRIVE_STRUCTURE } from '@/config/appConfig';
 import { getDatabase } from '@/db/client';
 import { SEED_IDS } from '@/db/seed';
 import type { AppSettings, RemoteDatabaseConfig, UserProfile } from '@/types/models';
@@ -7,6 +7,7 @@ import { nowIso } from '@/utils/id';
 import { enqueueSyncOperation } from './syncHelper';
 
 export const DEFAULT_REMOTE_DB_CONFIG: RemoteDatabaseConfig = {
+  centralCloudUrl: DEFAULT_CLOUD_BASE_URL,
   mongoMode: 'custom_rest',
   mongoEndpointUrl: '',
   mongoDataSource: 'Cluster0',

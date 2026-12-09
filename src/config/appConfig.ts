@@ -80,9 +80,16 @@ export const DEFAULT_DRIVE_STRUCTURE: DriveFolderConfig = {
   accessLogs: 'Access Logs',
 };
 
+export const DEFAULT_CLOUD_BASE_URL =
+  process.env.EXPO_PUBLIC_CLOUD_API_URL ||
+  (typeof window !== 'undefined' && window.location?.origin?.startsWith('http')
+    ? window.location.origin
+    : 'https://sur-sangrah.patadiya-rajesh2013.workers.dev');
+
 export const APP_CONFIG = {
   defaultAppName: process.env.EXPO_PUBLIC_APP_NAME || 'Sur Sangrah',
   defaultTimezone: 'Asia/Kolkata',
+  cloudApiUrl: DEFAULT_CLOUD_BASE_URL,
   appVersion: '1.0.0',
   buildVersion: '100',
   oauth: {

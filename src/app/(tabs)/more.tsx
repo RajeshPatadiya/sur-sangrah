@@ -6,44 +6,98 @@ import { router } from 'expo-router';
 import { AppHeader, Card } from '@/components/ui';
 import { trashRepo } from '@/db/repositories/trashRepo';
 import { useAppStore } from '@/stores/useAppStore';
+import { hasModuleAccess, useAuthStore } from '@/stores/useAuthStore';
 import { useTheme } from '@/theme/ThemeProvider';
+import type { AppModuleKey } from '@/types/models';
 
 const MORE_ITEMS: {
+  moduleKey: AppModuleKey;
   title: string;
   subtitle: string;
   icon: keyof typeof Ionicons.glyphMap;
   color: string;
   route: string;
 }[] = [
-  { title: 'Master Music Library', subtitle: 'Central audio database, albums, playlists & offline cache', icon: 'disc', color: '#0F766E', route: '/music' },
-  { title: 'Programs & Event Calendar', subtitle: 'Book events, organizer details, advance fees & early reminders', icon: 'calendar', color: '#DC2626', route: '/events' },
-  { title: 'PDF Books & Reader', subtitle: 'Bhajan & Santvani books, bookmarks, add pages to Performance Lists', icon: 'document-text', color: '#B45309', route: '/pdf' },
-  { title: 'Raag & Prahar Database', subtitle: 'Classical Raag details, Thaat, Vadi/Samvadi & configurable timetable', icon: 'sparkles', color: '#7C3AED', route: '/raag' },
-  { title: 'Master Poster Studio', subtitle: 'Create Santvani, Bhajan Sandhya & event posters with Gujarati fonts', icon: 'image', color: '#9333EA', route: '/poster' },
-  { title: 'Artist Toolkit', subtitle: 'Live stage mode shortcuts, teleprompter, scale & Prahar reference', icon: 'mic', color: '#EA580C', route: '/toolkit' },
-  { title: 'Favorites & Collections', subtitle: 'Custom groups for Bhajans, Raags, PDF pages & Performance Lists', icon: 'heart', color: '#E11D48', route: '/favorites' },
-  { title: 'Global Search', subtitle: 'Search Gujarati, Hindi & English lyrics, books, tracks & Raags', icon: 'search', color: '#2563EB', route: '/search' },
-  { title: 'Google Drive & Sync Center', subtitle: 'Cloud folders, Sync dashboard, pending queue & conflict resolution', icon: 'cloud', color: '#059669', route: '/drive' },
-  { title: 'Export, Backup & Restore', subtitle: 'JSON, CSV, TXT, PDF & ZIP backups with restore preview', icon: 'archive', color: '#D97706', route: '/settings/backup' },
-  { title: 'Master Trash Bin', subtitle: 'Recover deleted items or permanently delete data', icon: 'trash-bin', color: '#DC2626', route: '/settings/trash' },
-  { title: 'Access Logs & Analytics', subtitle: 'Most opened Bhajans, PDFs, music, Riyaz stats & log retention', icon: 'bar-chart', color: '#475569', route: '/settings/logs' },
-  { title: 'Settings & Security', subtitle: 'Theme, accents, Gujarati font, App Lock PIN/Biometrics, Reminders', icon: 'settings', color: '#1E1B4B', route: '/settings' },
+  { moduleKey: 'music_library', title: 'Master Music Library', subtitle: 'Central audio database, albums, playlists & offline cache', icon: 'disc', color: '#0F766E', route: '/music' },
+  { moduleKey: 'event_calendar', title: 'Programs & Event Calendar', subtitle: 'Book events, organizer details, advance fees & early reminders', icon: 'calendar', color: '#DC2626', route: '/events' },
+  { moduleKey: 'pdf_books', title: 'PDF Books & Reader', subtitle: 'Bhajan & Santvani books, bookmarks, add pages to Performance Lists', icon: 'document-text', color: '#B45309', route: '/pdf' },
+  { moduleKey: 'raags', title: 'Raag & Prahar Database', subtitle: 'Classical Raag details, Thaat, Vadi/Samvadi & configurable timetable', icon: 'sparkles', color: '#7C3AED', route: '/raag' },
+  { moduleKey: 'posters', title: 'Master Poster Studio', subtitle: 'Create Santvani, Bhajan Sandhya & event posters with Gujarati fonts', icon: 'image', color: '#9333EA', route: '/poster' },
+  { moduleKey: 'toolkit', title: 'Artist Toolkit', subtitle: 'Live stage mode shortcuts, teleprompter, scale & Prahar reference', icon: 'mic', color: '#EA580C', route: '/toolkit' },
+  { moduleKey: 'favorites', title: 'Favorites & Collections', subtitle: 'Custom groups for Bhajans, Raags, PDF pages & Performance Lists', icon: 'heart', color: '#E11D48', route: '/favorites' },
+  { moduleKey: 'search', title: 'Global Search', subtitle: 'Search Gujarati, Hindi & English lyrics, books, tracks & Raags', icon: 'search', color: '#2563EB', route: '/search' },
+  { moduleKey: 'drive_sync', title: 'Cloud & Drive Sync Center', subtitle: 'Cloud folders, Sync dashboard, pending queue & conflict resolution', icon: 'cloud', color: '#059669', route: '/drive' },
+  { moduleKey: 'backup_export', title: 'Export, Backup & Restore', subtitle: 'JSON, CSV, TXT, PDF & ZIP backups with restore preview', icon: 'archive', color: '#D97706', route: '/settings/backup' },
+  { moduleKey: 'trash_bin', title: 'Master Trash Bin', subtitle: 'Recover deleted items or permanently delete data', icon: 'trash-bin', color: '#DC2626', route: '/settings/trash' },
+  { moduleKey: 'activity_logs', title: 'Access Logs & Analytics', subtitle: 'Most opened Bhajans, PDFs, music, Riyaz stats & log retention', icon: 'bar-chart', color: '#475569', route: '/settings/logs' },
+  { moduleKey: 'settings', title: 'Settings & Security', subtitle: 'Theme, accents, Gujarati font, App Lock PIN/Biometrics, Reminders', icon: 'settings', color: '#1E1B4B', route: '/settings' },
 ];
 
 export default function MoreTabScreen() {
   const { colors, gujaratiFontBold } = useTheme();
   const dataRevision = useAppStore((s) => s.dataRevision);
+  const user = useAuthStore((s) => s.user);
+  const perms = useAuthStore((s) => s.effectivePermissions);
+  const accessPackage = useAuthStore((s) => s.accessPackage);
   const [trashCount, setTrashCount] = useState(0);
 
   useEffect(() => {
     trashRepo.getCount().then(setTrashCount).catch(() => undefined);
   }, [dataRevision]);
 
+  const visibleItems = MORE_ITEMS.filter((item) => hasModuleAccess(user, perms, item.moduleKey));
+
   return (
     <SafeAreaView style={{ flex: 1, backgroundColor: colors.background }} edges={['top']}>
-      <AppHeader title="Studio Modules" subtitle="All tools, cloud sync & configuration" />
+      <AppHeader
+        title="Studio Modules"
+        subtitle={
+          user
+            ? `${user.displayName} • ${user.role === 'admin' ? 'Admin' : accessPackage?.name || 'Access Package'}`
+            : 'All tools, cloud sync & configuration'
+        }
+      />
       <ScrollView contentContainerStyle={{ padding: 14, paddingBottom: 40 }}>
-        {MORE_ITEMS.map((item) => {
+        {user?.role === 'admin' ? (
+          <Card
+            onPress={() => router.push('/admin' as never)}
+            style={{ borderColor: colors.primary, borderWidth: 1.5 }}
+          >
+            <View style={styles.row}>
+              <View style={[styles.iconBox, { backgroundColor: `${colors.primary}22` }]}>
+                <Ionicons name="shield-checkmark" size={22} color={colors.primary} />
+              </View>
+              <View style={{ flex: 1 }}>
+                <Text style={[styles.title, { color: colors.primary }]}>Admin Control Panel</Text>
+                <Text style={{ color: colors.textSecondary, fontSize: 12, marginTop: 2 }}>
+                  Approve users, manage access packages, common app config & central master data
+                </Text>
+              </View>
+              <Ionicons name="chevron-forward" size={18} color={colors.primary} />
+            </View>
+          </Card>
+        ) : null}
+
+        <Card onPress={() => router.push('/auth' as never)}>
+          <View style={styles.row}>
+            <View style={[styles.iconBox, { backgroundColor: '#0284C718' }]}>
+              <Ionicons name="person-circle" size={24} color="#0284C7" />
+            </View>
+            <View style={{ flex: 1 }}>
+              <Text style={[styles.title, { color: colors.text }]}>
+                {user ? `Cloud Account (@${user.username})` : 'Cloud Account & Login'}
+              </Text>
+              <Text style={{ color: colors.textSecondary, fontSize: 12, marginTop: 2 }}>
+                {user
+                  ? `${user.email} • Package: ${user.role === 'admin' ? 'Full Admin' : accessPackage?.name || 'Default'}`
+                  : 'Sign in, check approval status, or inspect central cloud URL'}
+              </Text>
+            </View>
+            <Ionicons name="chevron-forward" size={18} color={colors.textMuted} />
+          </View>
+        </Card>
+
+        {visibleItems.map((item) => {
           const isTrash = item.route === '/settings/trash';
           return (
             <Card key={item.route} onPress={() => router.push(item.route as never)}>

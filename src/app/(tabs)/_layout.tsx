@@ -1,10 +1,18 @@
 import React from 'react';
 import { Tabs } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
+import { hasModuleAccess, useAuthStore } from '@/stores/useAuthStore';
 import { useTheme } from '@/theme/ThemeProvider';
 
 export default function TabsLayout() {
   const { colors } = useTheme();
+  const user = useAuthStore((s) => s.user);
+  const perms = useAuthStore((s) => s.effectivePermissions);
+
+  const canLibrary =
+    hasModuleAccess(user, perms, 'bhajan_library') || hasModuleAccess(user, perms, 'categories');
+  const canPerformance = hasModuleAccess(user, perms, 'performance_lists');
+  const canRiyaz = hasModuleAccess(user, perms, 'riyaz');
 
   return (
     <Tabs
@@ -36,6 +44,7 @@ export default function TabsLayout() {
         name="library"
         options={{
           title: 'Library',
+          href: canLibrary ? undefined : null,
           tabBarIcon: ({ color, size }) => <Ionicons name="book" size={size} color={color as string} />,
         }}
       />
@@ -43,6 +52,7 @@ export default function TabsLayout() {
         name="performance"
         options={{
           title: 'Performance',
+          href: canPerformance ? undefined : null,
           tabBarIcon: ({ color, size }) => <Ionicons name="mic" size={size} color={color as string} />,
         }}
       />
@@ -50,6 +60,7 @@ export default function TabsLayout() {
         name="riyaz"
         options={{
           title: 'Riyaz',
+          href: canRiyaz ? undefined : null,
           tabBarIcon: ({ color, size }) => <Ionicons name="radio" size={size} color={color as string} />,
         }}
       />

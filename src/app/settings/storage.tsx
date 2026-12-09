@@ -215,6 +215,7 @@ export default function StorageBackendSettingsScreen() {
           <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ marginTop: 6 }}>
             {(
               [
+                ['central_cloud', 'Central Cloud (D1)'],
                 ['google_drive_json', 'Google Drive JSON'],
                 ['mongodb', 'MongoDB'],
                 ['mysql', 'MySQL'],
@@ -241,6 +242,25 @@ export default function StorageBackendSettingsScreen() {
               </View>
               <Ionicons name="chevron-forward" size={18} color={colors.textMuted} />
             </View>
+          </Card>
+        )}
+
+        {/* Central Cloud Configuration */}
+        {dbBackend === 'central_cloud' && (
+          <Card>
+            <Text style={[styles.sectionHead, { color: colors.primary }]}>CENTRAL CLOUD DATABASE (D1)</Text>
+            <Text style={{ color: colors.textSecondary, fontSize: 12, marginBottom: 8 }}>
+              Shared across Web, Android, and iOS. Uses your signed-in Cloud Account and Admin Access Package.
+            </Text>
+            <Text style={[styles.lbl, { color: colors.textSecondary }]}>Central Cloud API Base URL</Text>
+            <TextInput
+              style={inputStyle}
+              value={config.centralCloudUrl || ''}
+              onChangeText={(v) => setConfig({ ...config, centralCloudUrl: v })}
+              placeholder="https://sur-sangrah.patadiya-rajesh2013.workers.dev"
+              placeholderTextColor={colors.textMuted}
+              autoCapitalize="none"
+            />
           </Card>
         )}
 

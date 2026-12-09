@@ -78,6 +78,7 @@ function isModuleEnabledForEntity(modules: Record<string, boolean>, entityType: 
     return modules.riyaz !== false;
   }
   if (entityType.startsWith('poster')) return modules.posters !== false;
+  if (entityType === 'event_booking') return modules.event_calendar !== false;
   return true;
 }
 
@@ -711,7 +712,14 @@ class SyncEngine {
     let downloaded = 0;
     let conflicts = 0;
 
-    const entityTypes: RecordEntityType[] = ['bhajan', 'performance_list', 'performance_list_item'];
+    const entityTypes: RecordEntityType[] = [
+      'category',
+      'raag',
+      'bhajan',
+      'performance_list',
+      'performance_list_item',
+      'event_booking',
+    ];
     for (const entityType of entityTypes) {
       let envelopes: Awaited<ReturnType<RemoteDatabaseAdapter['listRecords']>> = [];
       try {
@@ -730,7 +738,65 @@ class SyncEngine {
           continue;
         }
 
-        if (entityType === 'bhajan') {
+        if (entityType === 'category') {
+          const exists = await db.getFirstAsync<{ id: string }>('SELECT id FROM categories WHERE id = ?', [env.entityId]);
+          if (!exists) {
+            const p = env.payload;
+            await db.runAsync(
+              `INSERT OR IGNORE INTO categories (id, name, gujarati_name, slug, kind, color, icon, sort_order, is_default, created_at, updated_at, version, sync_status, cloud_file_id, cloud_revision)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'synced', ?, ?)`,
+              [
+                env.entityId,
+                String(p.name || 'Category'),
+                String(p.gujaratiName || ''),
+                String(p.slug || env.entityId),
+                String(p.kind || 'bhajan'),
+                String(p.color || '#D97706'),
+                String(p.icon || 'musical-notes'),
+                Number(p.sortOrder || 0),
+                p.isDefault ? 1 : 0,
+                String(p.createdAt || nowIso()),
+                String(p.updatedAt || env.updatedAt),
+                Number(p.version || 1),
+                env.remoteId ?? env.entityId,
+                env.remoteRevision ?? null,
+              ]
+            );
+            downloaded += 1;
+          }
+        } else if (entityType === 'raag') {
+          const exists = await db.getFirstAsync<{ id: string }>('SELECT id FROM raags WHERE id = ?', [env.entityId]);
+          if (!exists) {
+            const p = env.payload;
+            await db.runAsync(
+              `INSERT OR IGNORE INTO raags (id, name, gujarati_name, thaat_id, thaat_name, jaati, vadi, samvadi, aaroh, avaroh, pakad, prahar_id, prahar_name, description, is_favorite, created_at, updated_at, version, sync_status, cloud_file_id, cloud_revision)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'synced', ?, ?)`,
+              [
+                env.entityId,
+                String(p.name || 'Raag'),
+                String(p.gujaratiName || ''),
+                (p.thaatId as string | null) ?? null,
+                String(p.thaatName || ''),
+                String(p.jaati || ''),
+                String(p.vadi || ''),
+                String(p.samvadi || ''),
+                String(p.aaroh || ''),
+                String(p.avaroh || ''),
+                String(p.pakad || ''),
+                (p.praharId as string | null) ?? null,
+                String(p.praharName || ''),
+                String(p.description || ''),
+                p.isFavorite ? 1 : 0,
+                String(p.createdAt || nowIso()),
+                String(p.updatedAt || env.updatedAt),
+                Number(p.version || 1),
+                env.remoteId ?? env.entityId,
+                env.remoteRevision ?? null,
+              ]
+            );
+            downloaded += 1;
+          }
+        } else if (entityType === 'bhajan') {
           const outcome = await this.applyPulledBhajan(
             env.entityId,
             env.payload,
@@ -740,6 +806,41 @@ class SyncEngine {
           );
           if (outcome === 'downloaded') downloaded += 1;
           else if (outcome === 'conflict') conflicts += 1;
+        } else if (entityType === 'event_booking') {
+          const exists = await db.getFirstAsync<{ id: string }>('SELECT id FROM event_bookings WHERE id = ?', [env.entityId]);
+          if (!exists) {
+            const p = env.payload;
+            await db.runAsync(
+              `INSERT OR IGNORE INTO event_bookings (id, title, category, event_date, event_time, end_time, venue, address, organizer_name, organizer_phone, scale_sur, linked_performance_list_id, honorarium_amount, advance_amount, status, reminder_enabled, reminder_minutes_before, notes, created_at, updated_at, version, sync_status, cloud_file_id, cloud_revision)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'synced', ?, ?)`,
+              [
+                env.entityId,
+                String(p.title || 'Program'),
+                String(p.category || 'Bhajan Sandhya'),
+                String(p.eventDate || nowIso().slice(0, 10)),
+                String(p.eventTime || '20:00'),
+                String(p.endTime || ''),
+                String(p.venue || ''),
+                String(p.address || ''),
+                String(p.organizerName || ''),
+                String(p.organizerPhone || ''),
+                String(p.scaleSur || ''),
+                (p.linkedPerformanceListId as string | null) ?? null,
+                String(p.honorariumAmount || ''),
+                String(p.advanceAmount || ''),
+                String(p.status || 'booked'),
+                p.reminderEnabled !== false ? 1 : 0,
+                Number(p.reminderMinutesBefore ?? 60),
+                String(p.notes || ''),
+                String(p.createdAt || nowIso()),
+                String(p.updatedAt || env.updatedAt),
+                Number(p.version || 1),
+                env.remoteId ?? env.entityId,
+                env.remoteRevision ?? null,
+              ]
+            );
+            downloaded += 1;
+          }
         } else if (entityType === 'performance_list') {
           const exists = await db.getFirstAsync<{ id: string }>('SELECT id FROM performance_lists WHERE id = ?', [env.entityId]);
           if (!exists) {

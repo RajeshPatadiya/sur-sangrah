@@ -13,6 +13,7 @@ import {
 } from '@/services/notificationService';
 import { describeStorageMode } from '@/services/storageBackends/backendRegistry';
 import { useAppStore } from '@/stores/useAppStore';
+import { useAuthStore } from '@/stores/useAuthStore';
 import { ACCENT_PRESETS } from '@/theme/tokens';
 import { useTheme } from '@/theme/ThemeProvider';
 import type { AccentPalette, GujaratiFontFamily, LayoutDensity, ThemeMode, UserProfile } from '@/types/models';
@@ -22,6 +23,8 @@ export default function SettingsScreen() {
   const { colors } = useTheme();
   const settings = useAppStore((s) => s.settings);
   const refreshSettings = useAppStore((s) => s.refreshSettings);
+  const cloudUser = useAuthStore((s) => s.user);
+  const accessPackage = useAuthStore((s) => s.accessPackage);
 
   const [profile, setProfile] = useState<UserProfile | null>(null);
   const [appName, setAppName] = useState(settings?.appName || APP_CONFIG.defaultAppName);
@@ -92,6 +95,26 @@ export default function SettingsScreen() {
         </Card>
 
         {/* Quick Navigation Sections */}
+        {cloudUser?.role === 'admin' ? (
+          <Card onPress={() => router.push('/admin' as never)} style={{ borderColor: colors.primary, borderWidth: 1.5 }}>
+            <Text style={{ color: colors.primary, fontWeight: '800', fontSize: 11 }}>ADMINISTRATOR</Text>
+            <Text style={{ color: colors.text, fontWeight: '700', marginTop: 2 }}>Admin Control Panel</Text>
+            <Text style={{ color: colors.textSecondary, fontSize: 12 }}>
+              Approve users, manage access packages, common app config & central master data
+            </Text>
+          </Card>
+        ) : null}
+        <Card onPress={() => router.push('/auth' as never)}>
+          <Text style={{ color: colors.primary, fontWeight: '800', fontSize: 11 }}>CENTRAL CLOUD ACCOUNT</Text>
+          <Text style={{ color: colors.text, fontWeight: '700', marginTop: 2 }}>
+            {cloudUser ? `@${cloudUser.username} (${cloudUser.role})` : 'Sign In / Cloud Profile'}
+          </Text>
+          <Text style={{ color: colors.textSecondary, fontSize: 12 }}>
+            {cloudUser
+              ? `Package: ${cloudUser.role === 'admin' ? 'Full Access' : accessPackage?.name || 'Default'}`
+              : 'Connect to Central Cloudflare D1 database across Web, Android & iOS'}
+          </Text>
+        </Card>
         <Card onPress={() => router.push('/settings/storage')}>
           <Text style={{ color: colors.primary, fontWeight: '800', fontSize: 11 }}>STORAGE & DATABASE MODE</Text>
           <Text style={{ color: colors.text, fontWeight: '700', marginTop: 2 }}>{describeStorageMode(settings)}</Text>

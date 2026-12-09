@@ -19,6 +19,7 @@ import {
 } from '@expo-google-fonts/noto-serif-gujarati';
 import { NotoSansDevanagari_400Regular } from '@expo-google-fonts/noto-sans-devanagari';
 import { AnimatedMusicSplash } from '@/components/AnimatedMusicSplash';
+import { CloudAuthGate } from '@/components/CloudAuthGate';
 import { ErrorBoundary } from '@/components/ErrorBoundary';
 import { MiniAudioPlayer } from '@/components/MiniAudioPlayer';
 import { PinLockGate } from '@/components/PinLockGate';
@@ -28,6 +29,7 @@ import { settingsRepo } from '@/db/repositories/settingsRepo';
 import { consumeWebOAuthHashCallback } from '@/services/googleDriveAuth';
 import { registerBackgroundSyncTask, syncEngine } from '@/services/syncEngine';
 import { useAppStore } from '@/stores/useAppStore';
+import { useAuthStore } from '@/stores/useAuthStore';
 import { ThemeProvider, useTheme } from '@/theme/ThemeProvider';
 
 const queryClient = new QueryClient();
@@ -39,10 +41,12 @@ function AppShell() {
     <View style={{ flex: 1, backgroundColor: colors.background }}>
       <StatusBar style={isDark ? 'light' : 'dark'} />
       <PinLockGate>
-        <View style={{ flex: 1 }}>
-          <Stack screenOptions={{ headerShown: false }} />
-        </View>
-        <MiniAudioPlayer />
+        <CloudAuthGate>
+          <View style={{ flex: 1 }}>
+            <Stack screenOptions={{ headerShown: false }} />
+          </View>
+          <MiniAudioPlayer />
+        </CloudAuthGate>
       </PinLockGate>
     </View>
   );
@@ -86,6 +90,7 @@ export default function RootLayout() {
         }
       }
       await refreshSettings();
+      await useAuthStore.getState().initializeAuth().catch(() => undefined);
       registerBackgroundSyncTask();
       await activityRepo.log({ eventType: 'app_open', recordTitle: 'App Launch' });
       const settings = await settingsRepo.getSettings();

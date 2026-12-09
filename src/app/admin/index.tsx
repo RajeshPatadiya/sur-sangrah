@@ -1,0 +1,911 @@
+import React, { useCallback, useEffect, useState } from 'react';
+import {
+  ActivityIndicator,
+  Alert,
+  Modal,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  Switch,
+  Text,
+  TextInput,
+  View,
+} from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
+import { Ionicons } from '@expo/vector-icons';
+import { AppHeader, Card, Chip, PrimaryButton, SectionTitle } from '@/components/ui';
+import { buildAllModulesMap, MODULE_CATALOG } from '@/config/accessControl';
+import { categoryRepo } from '@/db/repositories/categoryRepo';
+import {
+  cloudApi,
+  pushAllLocalMasterDataToCloud,
+  type AdminCloudRecordItem,
+  type AdminMasterStatsResponse,
+} from '@/services/cloudApi';
+import { syncEngine } from '@/services/syncEngine';
+import { useAppStore } from '@/stores/useAppStore';
+import { applyCentralGlobalSettings, useAuthStore } from '@/stores/useAuthStore';
+import { useTheme } from '@/theme/ThemeProvider';
+import type {
+  AccentPalette,
+  AccessPackage,
+  AppModuleKey,
+  Category,
+  CloudGlobalSettings,
+  CloudUser,
+  GujaratiFontFamily,
+  StorageArchitecturePreset,
+  ThemeMode,
+} from '@/types/models';
+import { confirmAction } from '@/utils/confirmDialog';
+
+type AdminTab = 'users' | 'packages' | 'settings' | 'master';
+
+export default function AdminControlPanelScreen() {
+  const { colors } = useTheme();
+  const bumpRevision = useAppStore((s) => s.bumpRevision);
+  const currentUser = useAuthStore((s) => s.user);
+  const refreshSession = useAuthStore((s) => s.refreshSession);
+
+  const [tab, setTab] = useState<AdminTab>('users');
+  const [loading, setLoading] = useState(true);
+  const [busyMsg, setBusyMsg] = useState<string | null>(null);
+  const [statusBanner, setStatusBanner] = useState<string | null>(null);
+
+  const [users, setUsers] = useState<CloudUser[]>([]);
+  const [userFilter, setUserFilter] = useState<'all' | 'pending' | 'approved' | 'suspended'>('all');
+  const [packages, setPackages] = useState<AccessPackage[]>([]);
+  const [categories, setCategories] = useState<Category[]>([]);
+  const [globalForm, setGlobalForm] = useState<CloudGlobalSettings | null>(null);
+  const [masterStats, setMasterStats] = useState<AdminMasterStatsResponse | null>(null);
+  const [cloudRecords, setCloudRecords] = useState<AdminCloudRecordItem[]>([]);
+  const [selectedEntityFilter, setSelectedEntityFilter] = useState<string>('bhajan');
+
+  // Assign Package modal
+  const [assigningUser, setAssigningUser] = useState<CloudUser | null>(null);
+
+  // Create User modal
+  const [newUserModal, setNewUserModal] = useState(false);
+  const [newUsername, setNewUsername] = useState('');
+  const [newEmail, setNewEmail] = useState('');
+  const [newDisplayName, setNewDisplayName] = useState('');
+  const [newPassword, setNewPassword] = useState('');
+  const [newUserRole, setNewUserRole] = useState<'user' | 'admin'>('user');
+  const [newUserPkgId, setNewUserPkgId] = useState('pkg_reader');
+
+  // Create/Edit Package modal
+  const [pkgModal, setPkgModal] = useState(false);
+  const [editingPkgId, setEditingPkgId] = useState<string | null>(null);
+  const [pkgName, setPkgName] = useState('');
+  const [pkgDesc, setPkgDesc] = useState('');
+  const [pkgModules, setPkgModules] = useState<Record<AppModuleKey, boolean>>(buildAllModulesMap(true));
+  const [pkgAllCategories, setPkgAllCategories] = useState(true);
+  const [pkgCategoryIds, setPkgCategoryIds] = useState<string[]>([]);
+  const [pkgCaps, setPkgCaps] = useState({
+    canCreateEdit: true,
+    canDelete: false,
+    canExport: true,
+    canViewMasterData: true,
+    canEditMasterData: false,
+  });
+
+  const loadAdminData = useCallback(async () => {
+    setLoading(true);
+    try {
+      const [uRes, pRes, boot, stats, cats] = await Promise.all([
+        cloudApi.adminListUsers('all'),
+        cloudApi.adminListPackages(),
+        cloudApi.bootstrap(),
+        cloudApi.adminGetMasterStats(),
+        categoryRepo.listCategories(),
+      ]);
+      setUsers(uRes.users);
+      setPackages(pRes.packages);
+      if (boot.globalSettings) setGlobalForm(boot.globalSettings);
+      setMasterStats(stats);
+      setCategories(cats);
+      const recRes = await cloudApi.adminListRecords(selectedEntityFilter);
+      setCloudRecords(recRes.records);
+      setStatusBanner(null);
+    } catch (err) {
+      setStatusBanner(err instanceof Error ? err.message : 'Unable to load admin cloud data.');
+    } finally {
+      setLoading(false);
+    }
+  }, [selectedEntityFilter]);
+
+  useEffect(() => {
+    void Promise.resolve().then(loadAdminData);
+  }, [loadAdminData]);
+
+  const openPackageEditor = (pkg?: AccessPackage) => {
+    if (pkg) {
+      setEditingPkgId(pkg.id);
+      setPkgName(pkg.name);
+      setPkgDesc(pkg.description);
+      const merged = buildAllModulesMap(false);
+      for (const k of Object.keys(merged) as AppModuleKey[]) {
+        merged[k] = pkg.modules[k] === true;
+      }
+      setPkgModules(merged);
+      setPkgAllCategories(pkg.allowedCategoryIds === 'all');
+      setPkgCategoryIds(Array.isArray(pkg.allowedCategoryIds) ? pkg.allowedCategoryIds : []);
+      setPkgCaps({ ...pkg.capabilities });
+    } else {
+      setEditingPkgId(null);
+      setPkgName('');
+      setPkgDesc('');
+      setPkgModules(buildAllModulesMap(false));
+      setPkgAllCategories(true);
+      setPkgCategoryIds([]);
+      setPkgCaps({
+        canCreateEdit: true,
+        canDelete: false,
+        canExport: true,
+        canViewMasterData: true,
+        canEditMasterData: false,
+      });
+    }
+    setPkgModal(true);
+  };
+
+  const handleSavePackage = async () => {
+    if (!pkgName.trim()) {
+      Alert.alert('Required', 'Enter a package name.');
+      return;
+    }
+    setBusyMsg('Saving access package...');
+    try {
+      const payload: Partial<AccessPackage> = {
+        name: pkgName.trim(),
+        description: pkgDesc.trim(),
+        modules: pkgModules,
+        allowedCategoryIds: pkgAllCategories ? 'all' : pkgCategoryIds,
+        capabilities: pkgCaps,
+      };
+      if (editingPkgId) {
+        await cloudApi.adminUpdatePackage(editingPkgId, payload);
+      } else {
+        await cloudApi.adminCreatePackage(payload);
+      }
+      setPkgModal(false);
+      await loadAdminData();
+      await refreshSession();
+      setStatusBanner('Access package saved.');
+    } catch (err) {
+      Alert.alert('Error', err instanceof Error ? err.message : 'Failed to save package');
+    } finally {
+      setBusyMsg(null);
+    }
+  };
+
+  const handleCreateUser = async () => {
+    if (!newUsername.trim() || !newEmail.trim() || newPassword.length < 6) {
+      Alert.alert('Validation', 'Enter username, email, and a password of 6+ characters.');
+      return;
+    }
+    setBusyMsg('Creating user...');
+    try {
+      await cloudApi.adminCreateUser({
+        username: newUsername.trim(),
+        email: newEmail.trim(),
+        displayName: newDisplayName.trim() || newUsername.trim(),
+        password: newPassword,
+        role: newUserRole,
+        status: 'approved',
+        packageId: newUserRole === 'admin' ? 'pkg_full' : newUserPkgId,
+      });
+      setNewUserModal(false);
+      setNewUsername('');
+      setNewEmail('');
+      setNewDisplayName('');
+      setNewPassword('');
+      await loadAdminData();
+      setStatusBanner('User created and approved.');
+    } catch (err) {
+      Alert.alert('Error', err instanceof Error ? err.message : 'Could not create user');
+    } finally {
+      setBusyMsg(null);
+    }
+  };
+
+  const handleSaveGlobalSettings = async () => {
+    if (!globalForm) return;
+    setBusyMsg('Publishing common configuration to cloud...');
+    try {
+      const res = await cloudApi.adminUpdateGlobalSettings(globalForm);
+      setGlobalForm(res.globalSettings);
+      await applyCentralGlobalSettings(res.globalSettings);
+      await refreshSession();
+      setStatusBanner('Common app settings saved centrally for Android, iOS & Web.');
+    } catch (err) {
+      Alert.alert('Error', err instanceof Error ? err.message : 'Failed to save global settings');
+    } finally {
+      setBusyMsg(null);
+    }
+  };
+
+  const handlePushMasterData = async () => {
+    setBusyMsg('Uploading local master data to Central Cloud...');
+    try {
+      const res = await pushAllLocalMasterDataToCloud();
+      await loadAdminData();
+      bumpRevision();
+      setStatusBanner(`Uploaded ${res.totalPushed} central records to Cloudflare D1.`);
+    } catch (err) {
+      Alert.alert('Sync Failed', err instanceof Error ? err.message : 'Upload failed');
+    } finally {
+      setBusyMsg(null);
+    }
+  };
+
+  const handlePullSync = async () => {
+    setBusyMsg('Syncing central records down to this device...');
+    try {
+      const res = await syncEngine.runSyncNow({ bypassNetworkCheck: true });
+      await loadAdminData();
+      bumpRevision();
+      setStatusBanner(`Synced: ${res.uploadedCount} pushed, ${res.downloadedCount} pulled.`);
+    } catch (err) {
+      Alert.alert('Sync Failed', err instanceof Error ? err.message : 'Sync failed');
+    } finally {
+      setBusyMsg(null);
+    }
+  };
+
+  const filteredUsers = users.filter((u) =>
+    userFilter === 'all' ? true : u.status === userFilter
+  );
+  const pendingCount = users.filter((u) => u.status === 'pending').length;
+
+  const inputStyle = [
+    styles.input,
+    { color: colors.text, borderColor: colors.border, backgroundColor: colors.surfaceMuted },
+  ];
+
+  return (
+    <SafeAreaView style={{ flex: 1, backgroundColor: colors.background }} edges={['top']}>
+      <AppHeader
+        title="Admin Control Panel"
+        subtitle={`Signed in as @${currentUser?.username || 'admin'} • Central D1 Cloud`}
+        showBack
+        rightAction={
+          <Pressable onPress={() => loadAdminData()} style={styles.iconAction}>
+            <Ionicons name="refresh" size={20} color={colors.primary} />
+          </Pressable>
+        }
+      />
+
+      {/* Top Admin Tabs */}
+      <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.tabStrip}>
+        <Chip
+          label={`Users${pendingCount > 0 ? ` (${pendingCount} Pending)` : ''}`}
+          selected={tab === 'users'}
+          onPress={() => setTab('users')}
+        />
+        <Chip label={`Packages (${packages.length})`} selected={tab === 'packages'} onPress={() => setTab('packages')} />
+        <Chip label="Common Config" selected={tab === 'settings'} onPress={() => setTab('settings')} />
+        <Chip label="Master Data" selected={tab === 'master'} onPress={() => setTab('master')} />
+      </ScrollView>
+
+      {busyMsg ? (
+        <View style={[styles.statusStrip, { backgroundColor: `${colors.primary}15` }]}>
+          <ActivityIndicator size="small" color={colors.primary} />
+          <Text style={{ color: colors.primary, fontSize: 12, fontWeight: '700' }}>{busyMsg}</Text>
+        </View>
+      ) : statusBanner ? (
+        <View style={[styles.statusStrip, { backgroundColor: `${colors.primary}15` }]}>
+          <Text style={{ color: colors.text, fontSize: 12, flex: 1 }}>{statusBanner}</Text>
+        </View>
+      ) : null}
+
+      {loading && users.length === 0 ? (
+        <View style={styles.center}>
+          <ActivityIndicator size="large" color={colors.primary} />
+        </View>
+      ) : (
+        <ScrollView contentContainerStyle={{ padding: 14, paddingBottom: 48 }}>
+          {/* USERS & APPROVALS */}
+          {tab === 'users' && (
+            <>
+              <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 }}>
+                <ScrollView horizontal showsHorizontalScrollIndicator={false}>
+                  <Chip label="All" selected={userFilter === 'all'} onPress={() => setUserFilter('all')} />
+                  <Chip label={`Pending (${pendingCount})`} selected={userFilter === 'pending'} onPress={() => setUserFilter('pending')} color="#D97706" />
+                  <Chip label="Approved" selected={userFilter === 'approved'} onPress={() => setUserFilter('approved')} color="#059669" />
+                  <Chip label="Suspended" selected={userFilter === 'suspended'} onPress={() => setUserFilter('suspended')} color="#DC2626" />
+                </ScrollView>
+                <PrimaryButton title="+ User" onPress={() => setNewUserModal(true)} style={{ paddingVertical: 8, paddingHorizontal: 12 }} />
+              </View>
+
+              {filteredUsers.map((u) => {
+                const statusColor =
+                  u.status === 'approved'
+                    ? '#059669'
+                    : u.status === 'pending'
+                      ? '#D97706'
+                      : '#DC2626';
+                return (
+                  <Card key={u.id}>
+                    <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'flex-start', gap: 10 }}>
+                      <View style={{ flex: 1 }}>
+                        <Text style={{ color: colors.text, fontWeight: '800', fontSize: 15 }}>
+                          {u.displayName} (@{u.username})
+                        </Text>
+                        <Text style={{ color: colors.textSecondary, fontSize: 12 }}>{u.email}</Text>
+                        <Text style={{ color: colors.primary, fontSize: 12, fontWeight: '700', marginTop: 4 }}>
+                          Package: {u.role === 'admin' ? 'Administrator (Full)' : u.packageName || u.packageId || 'None'}
+                        </Text>
+                        {u.notes ? (
+                          <Text style={{ color: colors.textMuted, fontSize: 11, marginTop: 2 }}>
+                            Note: {u.notes}
+                          </Text>
+                        ) : null}
+                      </View>
+                      <View style={{ alignItems: 'flex-end', gap: 4 }}>
+                        <View style={[styles.pill, { backgroundColor: `${statusColor}20` }]}>
+                          <Text style={{ color: statusColor, fontSize: 11, fontWeight: '800' }}>
+                            {u.status.toUpperCase()}
+                          </Text>
+                        </View>
+                        <Text style={{ color: colors.textMuted, fontSize: 10, fontWeight: '700' }}>
+                          {u.role.toUpperCase()}
+                        </Text>
+                      </View>
+                    </View>
+
+                    <View style={styles.actionRow}>
+                      {u.status !== 'approved' ? (
+                        <Chip
+                          label="Approve"
+                          selected
+                          color="#059669"
+                          onPress={async () => {
+                            await cloudApi.adminUpdateUser(u.id, { status: 'approved' });
+                            await loadAdminData();
+                          }}
+                        />
+                      ) : null}
+                      {u.status === 'pending' ? (
+                        <Chip
+                          label="Reject"
+                          color="#DC2626"
+                          onPress={async () => {
+                            await cloudApi.adminUpdateUser(u.id, { status: 'rejected' });
+                            await loadAdminData();
+                          }}
+                        />
+                      ) : null}
+                      {u.status === 'approved' && u.id !== currentUser?.id ? (
+                        <Chip
+                          label="Suspend"
+                          color="#DC2626"
+                          onPress={async () => {
+                            await cloudApi.adminUpdateUser(u.id, { status: 'suspended' });
+                            await loadAdminData();
+                          }}
+                        />
+                      ) : null}
+                      <Chip
+                        label="Assign Package"
+                        onPress={() => setAssigningUser(u)}
+                      />
+                      {u.id !== currentUser?.id ? (
+                        <Chip
+                          label={u.role === 'admin' ? 'Make User' : 'Make Admin'}
+                          onPress={async () => {
+                            await cloudApi.adminUpdateUser(u.id, {
+                              role: u.role === 'admin' ? 'user' : 'admin',
+                            });
+                            await loadAdminData();
+                          }}
+                        />
+                      ) : null}
+                      {u.id !== currentUser?.id ? (
+                        <Chip
+                          label="Delete"
+                          color="#DC2626"
+                          onPress={async () => {
+                            const ok = await confirmAction({
+                              title: 'Delete Cloud User?',
+                              message: `Remove @${u.username} permanently?`,
+                              confirmLabel: 'Delete',
+                              destructive: true,
+                            });
+                            if (ok) {
+                              await cloudApi.adminDeleteUser(u.id);
+                              await loadAdminData();
+                            }
+                          }}
+                        />
+                      ) : null}
+                    </View>
+                  </Card>
+                );
+              })}
+            </>
+          )}
+
+          {/* ACCESS PACKAGES */}
+          {tab === 'packages' && (
+            <>
+              <SectionTitle
+                title="Master Access Packages"
+                actionLabel="+ Create Package"
+                onAction={() => openPackageEditor()}
+              />
+              {packages.map((pkg) => {
+                const enabledModules = MODULE_CATALOG.filter((m) => pkg.modules[m.key] === true);
+                return (
+                  <Card key={pkg.id}>
+                    <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
+                      <View style={{ flex: 1 }}>
+                        <Text style={{ color: colors.text, fontWeight: '800', fontSize: 15 }}>
+                          {pkg.name}
+                        </Text>
+                        <Text style={{ color: colors.textSecondary, fontSize: 12, marginTop: 2 }}>
+                          {pkg.description || 'Custom access package'}
+                        </Text>
+                      </View>
+                      <Chip label="Edit" selected onPress={() => openPackageEditor(pkg)} />
+                    </View>
+
+                    <Text style={{ color: colors.primary, fontSize: 11, fontWeight: '700', marginTop: 8 }}>
+                      {enabledModules.length}/{MODULE_CATALOG.length} Modules • Categories:{' '}
+                      {pkg.allowedCategoryIds === 'all'
+                        ? 'All'
+                        : `${pkg.allowedCategoryIds.length} selected`}
+                    </Text>
+                    <Text style={{ color: colors.textMuted, fontSize: 11, marginTop: 2 }}>
+                      Edit: {pkg.capabilities.canCreateEdit ? 'Yes' : 'No'} • Delete:{' '}
+                      {pkg.capabilities.canDelete ? 'Yes' : 'No'} • Export:{' '}
+                      {pkg.capabilities.canExport ? 'Yes' : 'No'} • Master Edit:{' '}
+                      {pkg.capabilities.canEditMasterData ? 'Yes' : 'No'}
+                    </Text>
+                    {!pkg.isSystem ? (
+                      <View style={{ flexDirection: 'row', marginTop: 8 }}>
+                        <Chip
+                          label="Delete Package"
+                          color="#DC2626"
+                          onPress={async () => {
+                            const ok = await confirmAction({
+                              title: 'Delete Access Package?',
+                              message: `Users on "${pkg.name}" will fall back to Reader.`,
+                              confirmLabel: 'Delete',
+                              destructive: true,
+                            });
+                            if (ok) {
+                              await cloudApi.adminDeletePackage(pkg.id);
+                              await loadAdminData();
+                            }
+                          }}
+                        />
+                      </View>
+                    ) : null}
+                  </Card>
+                );
+              })}
+            </>
+          )}
+
+          {/* COMMON APP SETTINGS */}
+          {tab === 'settings' && globalForm && (
+            <>
+              <SectionTitle title="Central App Settings (Web / Android / iOS)" />
+              <Card>
+                <Text style={[styles.lbl, { color: colors.textSecondary }]}>Application Display Name</Text>
+                <TextInput
+                  style={inputStyle}
+                  value={globalForm.appName}
+                  onChangeText={(v) => setGlobalForm({ ...globalForm, appName: v })}
+                />
+
+                <Text style={[styles.lbl, { color: colors.textSecondary }]}>Announcement Banner (Optional)</Text>
+                <TextInput
+                  style={inputStyle}
+                  value={globalForm.announcementBanner}
+                  onChangeText={(v) => setGlobalForm({ ...globalForm, announcementBanner: v })}
+                  placeholder="Shown to all signed-in users across devices"
+                  placeholderTextColor={colors.textMuted}
+                />
+
+                <Text style={[styles.lbl, { color: colors.textSecondary }]}>Default Theme Mode</Text>
+                <View style={styles.chipWrap}>
+                  {(['system', 'light', 'dark'] as ThemeMode[]).map((m) => (
+                    <Chip
+                      key={m}
+                      label={m}
+                      selected={globalForm.defaultThemeMode === m}
+                      onPress={() => setGlobalForm({ ...globalForm, defaultThemeMode: m })}
+                    />
+                  ))}
+                </View>
+
+                <Text style={[styles.lbl, { color: colors.textSecondary }]}>Default Accent Color</Text>
+                <View style={styles.chipWrap}>
+                  {(['saffron', 'indigo', 'crimson', 'teal'] as AccentPalette[]).map((c) => (
+                    <Chip
+                      key={c}
+                      label={c}
+                      selected={globalForm.defaultAccentColor === c}
+                      onPress={() => setGlobalForm({ ...globalForm, defaultAccentColor: c })}
+                    />
+                  ))}
+                </View>
+
+                <Text style={[styles.lbl, { color: colors.textSecondary }]}>Default Gujarati Font</Text>
+                <View style={styles.chipWrap}>
+                  {(['noto_sans', 'noto_serif', 'system'] as GujaratiFontFamily[]).map((f) => (
+                    <Chip
+                      key={f}
+                      label={f}
+                      selected={globalForm.defaultGujaratiFont === f}
+                      onPress={() => setGlobalForm({ ...globalForm, defaultGujaratiFont: f })}
+                    />
+                  ))}
+                </View>
+
+                <Text style={[styles.lbl, { color: colors.textSecondary }]}>Default Central Storage Mode</Text>
+                <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ marginTop: 6 }}>
+                  {(
+                    [
+                      ['central_cloud_only', 'Central Cloud D1'],
+                      ['google_drive_plus_central_cloud', 'Drive + Central D1'],
+                      ['google_drive_only', 'Google Drive'],
+                      ['individual_local', 'Local Only'],
+                    ] as [StorageArchitecturePreset, string][]
+                  ).map(([id, lbl]) => (
+                    <Chip
+                      key={id}
+                      label={lbl}
+                      selected={globalForm.defaultStorageMode === id}
+                      onPress={() => setGlobalForm({ ...globalForm, defaultStorageMode: id })}
+                    />
+                  ))}
+                </ScrollView>
+
+                <Text style={[styles.lbl, { color: colors.textSecondary }]}>Default Package for New Users</Text>
+                <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ marginTop: 6 }}>
+                  {packages.map((p) => (
+                    <Chip
+                      key={p.id}
+                      label={p.name}
+                      selected={globalForm.defaultPackageId === p.id}
+                      onPress={() => setGlobalForm({ ...globalForm, defaultPackageId: p.id })}
+                    />
+                  ))}
+                </ScrollView>
+
+                <View style={styles.switchRow}>
+                  <Text style={{ color: colors.text, fontWeight: '600', flex: 1 }}>Allow User Self-Registration</Text>
+                  <Switch
+                    value={globalForm.allowSelfRegistration}
+                    onValueChange={(v) => setGlobalForm({ ...globalForm, allowSelfRegistration: v })}
+                  />
+                </View>
+                <View style={styles.switchRow}>
+                  <Text style={{ color: colors.text, fontWeight: '600', flex: 1 }}>Require Admin Approval</Text>
+                  <Switch
+                    value={globalForm.requireAdminApproval}
+                    onValueChange={(v) => setGlobalForm({ ...globalForm, requireAdminApproval: v })}
+                  />
+                </View>
+                <View style={styles.switchRow}>
+                  <Text style={{ color: colors.danger, fontWeight: '700', flex: 1 }}>Maintenance Mode (Admin Only)</Text>
+                  <Switch
+                    value={globalForm.maintenanceMode}
+                    onValueChange={(v) => setGlobalForm({ ...globalForm, maintenanceMode: v })}
+                  />
+                </View>
+
+                <PrimaryButton
+                  title="Save & Publish Common Settings"
+                  icon="cloud-upload"
+                  onPress={handleSaveGlobalSettings}
+                  style={{ marginTop: 14 }}
+                />
+              </Card>
+            </>
+          )}
+
+          {/* MASTER DATA */}
+          {tab === 'master' && (
+            <>
+              <Card>
+                <Text style={{ color: colors.text, fontWeight: '800', fontSize: 15 }}>
+                  Central Cloud Master Data Sync
+                </Text>
+                <Text style={{ color: colors.textSecondary, fontSize: 12, marginTop: 4 }}>
+                  Push your current local Categories, Bhajans, Raags, Prahars, Events, Music & Performance Lists to Cloudflare D1 so Android, iOS & Web share one master library.
+                </Text>
+                <View style={{ flexDirection: 'row', gap: 10, marginTop: 12 }}>
+                  <PrimaryButton
+                    title="Push Local -> Cloud"
+                    icon="cloud-upload-outline"
+                    onPress={handlePushMasterData}
+                    style={{ flex: 1 }}
+                  />
+                  <PrimaryButton
+                    title="Sync Both Ways"
+                    icon="sync"
+                    variant="outline"
+                    onPress={handlePullSync}
+                    style={{ flex: 1 }}
+                  />
+                </View>
+              </Card>
+
+              <SectionTitle title="Central Database Counts" />
+              <Card>
+                {masterStats?.recordCounts?.length ? (
+                  masterStats.recordCounts.map((rc) => (
+                    <View key={rc.entity_type} style={styles.statLine}>
+                      <Text style={{ color: colors.text, fontWeight: '700' }}>{rc.entity_type}</Text>
+                      <Text style={{ color: colors.textSecondary, fontSize: 12 }}>
+                        {rc.active_count} active • {rc.trashed_count} trashed
+                      </Text>
+                    </View>
+                  ))
+                ) : (
+                  <Text style={{ color: colors.textMuted, fontSize: 12 }}>
+                    No records in Central Cloud yet. Tap &ldquo;Push Local -&gt; Cloud&rdquo; above to seed D1.
+                  </Text>
+                )}
+              </Card>
+
+              <SectionTitle title="Inspect Central Records" />
+              <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ marginBottom: 8 }}>
+                {['bhajan', 'category', 'raag', 'event_booking', 'performance_list', 'pdf_book', 'music_track'].map(
+                  (et) => (
+                    <Chip
+                      key={et}
+                      label={et}
+                      selected={selectedEntityFilter === et}
+                      onPress={() => setSelectedEntityFilter(et)}
+                    />
+                  )
+                )}
+              </ScrollView>
+              {cloudRecords.map((rec) => {
+                const title = String(rec.payload.title || rec.payload.name || rec.entityId);
+                return (
+                  <Card key={`${rec.entityType}:${rec.entityId}`}>
+                    <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 10 }}>
+                      <View style={{ flex: 1 }}>
+                        <Text numberOfLines={1} style={{ color: colors.text, fontWeight: '700' }}>
+                          {title}
+                        </Text>
+                        <Text style={{ color: colors.textMuted, fontSize: 11 }}>
+                          {rec.entityId} • {rec.isDeleted ? 'TRASHED' : 'ACTIVE'} • {rec.updatedAt.slice(0, 10)}
+                        </Text>
+                      </View>
+                      <Chip
+                        label="Remove"
+                        color="#DC2626"
+                        onPress={async () => {
+                          const ok = await confirmAction({
+                            title: 'Delete Central Record?',
+                            message: `Permanently delete "${title}" from Cloudflare D1?`,
+                            confirmLabel: 'Delete',
+                            destructive: true,
+                          });
+                          if (ok) {
+                            await cloudApi.adminDeleteRecord(rec.entityType, rec.entityId);
+                            await loadAdminData();
+                          }
+                        }}
+                      />
+                    </View>
+                  </Card>
+                );
+              })}
+            </>
+          )}
+        </ScrollView>
+      )}
+
+      {/* Assign Package Modal */}
+      <Modal visible={Boolean(assigningUser)} transparent animationType="fade" onRequestClose={() => setAssigningUser(null)}>
+        <View style={styles.modalBackdrop}>
+          <View style={[styles.modalBox, { backgroundColor: colors.surface, borderColor: colors.border }]}>
+            <Text style={{ color: colors.text, fontWeight: '800', fontSize: 16 }}>
+              Assign Access Package: @{assigningUser?.username}
+            </Text>
+            <ScrollView style={{ maxHeight: 320, marginVertical: 12 }}>
+              {packages.map((p) => (
+                <Pressable
+                  key={p.id}
+                  onPress={async () => {
+                    if (!assigningUser) return;
+                    await cloudApi.adminUpdateUser(assigningUser.id, { packageId: p.id });
+                    setAssigningUser(null);
+                    await loadAdminData();
+                  }}
+                  style={[
+                    styles.pkgOption,
+                    {
+                      borderColor: assigningUser?.packageId === p.id ? colors.primary : colors.border,
+                      backgroundColor:
+                        assigningUser?.packageId === p.id ? `${colors.primary}12` : colors.surfaceMuted,
+                    },
+                  ]}
+                >
+                  <Text style={{ color: colors.text, fontWeight: '700' }}>{p.name}</Text>
+                  <Text style={{ color: colors.textSecondary, fontSize: 11 }}>{p.description}</Text>
+                </Pressable>
+              ))}
+            </ScrollView>
+            <PrimaryButton title="Close" variant="outline" onPress={() => setAssigningUser(null)} />
+          </View>
+        </View>
+      </Modal>
+
+      {/* Create User Modal */}
+      <Modal visible={newUserModal} transparent animationType="slide" onRequestClose={() => setNewUserModal(false)}>
+        <View style={styles.modalBackdrop}>
+          <View style={[styles.modalBox, { backgroundColor: colors.surface, borderColor: colors.border }]}>
+            <Text style={{ color: colors.text, fontWeight: '800', fontSize: 16, marginBottom: 10 }}>
+              Create Approved User
+            </Text>
+            <TextInput style={inputStyle} placeholder="Display Name" placeholderTextColor={colors.textMuted} value={newDisplayName} onChangeText={setNewDisplayName} />
+            <TextInput style={[...inputStyle, { marginTop: 8 }]} placeholder="Username" placeholderTextColor={colors.textMuted} autoCapitalize="none" value={newUsername} onChangeText={setNewUsername} />
+            <TextInput style={[...inputStyle, { marginTop: 8 }]} placeholder="Email" placeholderTextColor={colors.textMuted} autoCapitalize="none" value={newEmail} onChangeText={setNewEmail} />
+            <TextInput style={[...inputStyle, { marginTop: 8 }]} placeholder="Password (6+ chars)" placeholderTextColor={colors.textMuted} secureTextEntry value={newPassword} onChangeText={setNewPassword} />
+            <View style={{ flexDirection: 'row', gap: 8, marginTop: 10 }}>
+              <Chip label="User" selected={newUserRole === 'user'} onPress={() => setNewUserRole('user')} />
+              <Chip label="Admin" selected={newUserRole === 'admin'} onPress={() => setNewUserRole('admin')} />
+            </View>
+            {newUserRole === 'user' ? (
+              <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ marginTop: 8 }}>
+                {packages.map((p) => (
+                  <Chip key={p.id} label={p.name} selected={newUserPkgId === p.id} onPress={() => setNewUserPkgId(p.id)} />
+                ))}
+              </ScrollView>
+            ) : null}
+            <View style={{ flexDirection: 'row', gap: 10, marginTop: 14 }}>
+              <PrimaryButton title="Cancel" variant="outline" onPress={() => setNewUserModal(false)} style={{ flex: 1 }} />
+              <PrimaryButton title="Create User" onPress={handleCreateUser} style={{ flex: 1 }} />
+            </View>
+          </View>
+        </View>
+      </Modal>
+
+      {/* Create/Edit Package Modal */}
+      <Modal visible={pkgModal} transparent animationType="slide" onRequestClose={() => setPkgModal(false)}>
+        <View style={styles.modalBackdrop}>
+          <View style={[styles.modalBox, { backgroundColor: colors.surface, borderColor: colors.border, maxHeight: '88%' }]}>
+            <Text style={{ color: colors.text, fontWeight: '800', fontSize: 16 }}>
+              {editingPkgId ? 'Edit Access Package' : 'Create Access Package'}
+            </Text>
+            <ScrollView style={{ marginVertical: 10 }}>
+              <TextInput style={inputStyle} placeholder="Package Name" placeholderTextColor={colors.textMuted} value={pkgName} onChangeText={setPkgName} />
+              <TextInput style={[...inputStyle, { marginTop: 8 }]} placeholder="Description" placeholderTextColor={colors.textMuted} value={pkgDesc} onChangeText={setPkgDesc} />
+
+              <Text style={[styles.lbl, { color: colors.primary, marginTop: 12 }]}>DATA CAPABILITIES</Text>
+              {(
+                [
+                  ['canCreateEdit', 'Allow Create & Edit'],
+                  ['canDelete', 'Allow Delete / Move to Trash'],
+                  ['canExport', 'Allow Exports & Backups'],
+                  ['canViewMasterData', 'Allow Viewing Master Data'],
+                  ['canEditMasterData', 'Allow Editing Shared Master Data'],
+                ] as const
+              ).map(([k, label]) => (
+                <View key={k} style={styles.switchRow}>
+                  <Text style={{ color: colors.text, fontSize: 13, flex: 1 }}>{label}</Text>
+                  <Switch
+                    value={pkgCaps[k]}
+                    onValueChange={(v) => setPkgCaps((prev) => ({ ...prev, [k]: v }))}
+                  />
+                </View>
+              ))}
+
+              <Text style={[styles.lbl, { color: colors.primary, marginTop: 12 }]}>CATEGORY DATA ACCESS</Text>
+              <View style={styles.switchRow}>
+                <Text style={{ color: colors.text, fontSize: 13, flex: 1 }}>Allow All Categories</Text>
+                <Switch value={pkgAllCategories} onValueChange={setPkgAllCategories} />
+              </View>
+              {!pkgAllCategories ? (
+                <View style={styles.chipWrap}>
+                  {categories.map((cat) => {
+                    const selected = pkgCategoryIds.includes(cat.id);
+                    return (
+                      <Chip
+                        key={cat.id}
+                        label={cat.name}
+                        selected={selected}
+                        onPress={() =>
+                          setPkgCategoryIds((prev) =>
+                            selected ? prev.filter((id) => id !== cat.id) : [...prev, cat.id]
+                          )
+                        }
+                      />
+                    );
+                  })}
+                </View>
+              ) : null}
+
+              <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginTop: 12 }}>
+                <Text style={[styles.lbl, { color: colors.primary }]}>ALLOWED MODULES & MENUS</Text>
+                <View style={{ flexDirection: 'row', gap: 6 }}>
+                  <Chip label="All" onPress={() => setPkgModules(buildAllModulesMap(true))} />
+                  <Chip label="None" onPress={() => setPkgModules(buildAllModulesMap(false))} />
+                </View>
+              </View>
+              {MODULE_CATALOG.map((m) => (
+                <View key={m.key} style={styles.switchRow}>
+                  <View style={{ flex: 1, paddingRight: 8 }}>
+                    <Text style={{ color: colors.text, fontSize: 13, fontWeight: '600' }}>{m.label}</Text>
+                    <Text style={{ color: colors.textMuted, fontSize: 11 }}>{m.description}</Text>
+                  </View>
+                  <Switch
+                    value={pkgModules[m.key] === true}
+                    onValueChange={(v) => setPkgModules((prev) => ({ ...prev, [m.key]: v }))}
+                  />
+                </View>
+              ))}
+            </ScrollView>
+            <View style={{ flexDirection: 'row', gap: 10 }}>
+              <PrimaryButton title="Cancel" variant="outline" onPress={() => setPkgModal(false)} style={{ flex: 1 }} />
+              <PrimaryButton title="Save Package" onPress={handleSavePackage} style={{ flex: 1 }} />
+            </View>
+          </View>
+        </View>
+      </Modal>
+    </SafeAreaView>
+  );
+}
+
+const styles = StyleSheet.create({
+  tabStrip: { paddingHorizontal: 14, paddingVertical: 8, maxHeight: 54 },
+  statusStrip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    marginHorizontal: 14,
+    marginBottom: 8,
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    borderRadius: 10,
+  },
+  center: { flex: 1, alignItems: 'center', justifyContent: 'center' },
+  iconAction: { padding: 8 },
+  pill: { borderRadius: 999, paddingHorizontal: 8, paddingVertical: 3 },
+  actionRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 6, marginTop: 10 },
+  lbl: { fontSize: 12, fontWeight: '700', marginTop: 10, marginBottom: 4 },
+  input: { borderWidth: 1, borderRadius: 10, paddingHorizontal: 12, paddingVertical: 9, fontSize: 14 },
+  chipWrap: { flexDirection: 'row', flexWrap: 'wrap', gap: 6, marginTop: 4 },
+  switchRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingVertical: 8,
+  },
+  statLine: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    paddingVertical: 6,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    borderBottomColor: '#CBD5E144',
+  },
+  modalBackdrop: {
+    flex: 1,
+    backgroundColor: 'rgba(0,0,0,0.55)',
+    alignItems: 'center',
+    justifyContent: 'center',
+    padding: 18,
+  },
+  modalBox: {
+    width: '100%',
+    maxWidth: 500,
+    borderRadius: 16,
+    borderWidth: 1,
+    padding: 16,
+  },
+  pkgOption: {
+    borderWidth: 1,
+    borderRadius: 10,
+    padding: 10,
+    marginBottom: 8,
+  },
+});
