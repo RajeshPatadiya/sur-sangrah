@@ -330,15 +330,22 @@ class SyncEngine {
       }
 
       const pendingOps = await syncRepo.listPendingOperations();
-      const total = pendingOps.length;
+      const folderPrepSteps = activeDriveSync ? 1 : 0;
+      const driveScanSteps = activeDriveSync ? 22 : 0;
+      const remoteDbSteps = remoteAdapter ? 1 : 0;
+      const total = Math.max(1, folderPrepSteps + pendingOps.length + driveScanSteps + remoteDbSteps);
+      let completedSteps = folderPrepSteps;
 
       this.emit({
         isSyncing: true,
-        currentItem: total > 0 ? `Syncing ${total} queued items...` : 'Checking cloud & Drive updates...',
-        phase: 'Uploading',
-        processed: 0,
+        currentItem:
+          pendingOps.length > 0
+            ? `Syncing ${pendingOps.length} queued items...`
+            : 'Checking Google Drive & Central Cloud updates...',
+        phase: pendingOps.length > 0 ? 'Uploading' : activeDriveSync ? 'Scanning Drive' : 'Central Cloud Sync',
+        processed: completedSteps,
         total,
-        remaining: total,
+        remaining: Math.max(0, total - completedSteps),
         uploadedCount: 0,
         downloadedCount: 0,
         failedCount: 0,
@@ -349,6 +356,7 @@ class SyncEngine {
         const op = pendingOps[i];
         if (!isModuleEnabledForEntity(settings.syncModules, op.entityType)) {
           await syncRepo.updateOperationProgress(op.id, { status: 'completed' });
+          completedSteps += 1;
           continue;
         }
         const payloadObj = safeJsonParse<Record<string, unknown>>(op.payloadJson, {});
@@ -356,16 +364,17 @@ class SyncEngine {
         const accessMode = op.operationType === 'DELETE' ? 'delete' : 'write';
         if (!canUserSyncEntity(op.entityType, accessMode, catId, Boolean(payloadObj.isDrmProtected))) {
           await syncRepo.updateOperationProgress(op.id, { status: 'completed' });
+          completedSteps += 1;
           continue;
         }
 
         this.emit({
           isSyncing: true,
-          currentItem: `${op.operationType} ${op.entityType} (${i + 1}/${total})`,
+          currentItem: `${op.operationType} ${op.entityType} (${i + 1}/${pendingOps.length})`,
           phase: 'Uploading',
-          processed: i,
+          processed: completedSteps,
           total,
-          remaining: Math.max(0, total - i),
+          remaining: Math.max(0, total - completedSteps),
           uploadedCount,
           downloadedCount,
           failedCount,
@@ -393,24 +402,40 @@ class SyncEngine {
             incrementRetry: true,
           });
         }
+        completedSteps += 1;
       }
 
       if (activeDriveSync) {
         this.emit({
           isSyncing: true,
-          currentItem: 'Scanning Google Drive folders & syncing additions...',
+          currentItem: 'Scanning Google Drive folders & discovering uploads...',
           phase: 'Scanning Drive',
-          processed: total,
+          processed: completedSteps,
           total,
-          remaining: 0,
+          remaining: Math.max(0, total - completedSteps),
           uploadedCount,
           downloadedCount,
           failedCount,
           lastError: null,
         });
-        const pulled = await this.pullRemoteMetadata(folderMap);
+        const pulled = await this.pullRemoteMetadata(folderMap, (label) => {
+          completedSteps = Math.min(total - remoteDbSteps, completedSteps + 1);
+          this.emit({
+            isSyncing: true,
+            currentItem: label,
+            phase: 'Scanning Drive',
+            processed: completedSteps,
+            total,
+            remaining: Math.max(0, total - completedSteps),
+            uploadedCount,
+            downloadedCount,
+            failedCount,
+            lastError: null,
+          });
+        });
         downloadedCount += pulled.downloaded;
         conflictCount += pulled.conflicts;
+        completedSteps = Math.max(completedSteps, total - remoteDbSteps);
 
         // Also persist App Settings & full Backup JSON into Google Drive in Drive/Hybrid mode
         await this.syncSettingsAndBackupToDrive(folderMap, settings).catch(() => undefined);
@@ -421,9 +446,9 @@ class SyncEngine {
           isSyncing: true,
           currentItem: `Syncing with ${remoteAdapter.displayName}...`,
           phase: 'Central Cloud Sync',
-          processed: total,
+          processed: completedSteps,
           total,
-          remaining: 0,
+          remaining: Math.max(0, total - completedSteps),
           uploadedCount,
           downloadedCount,
           failedCount,
@@ -1164,7 +1189,10 @@ class SyncEngine {
     return 'skipped';
   }
 
-  private async pullRemoteMetadata(folderMap: Record<string, string>): Promise<{ downloaded: number; conflicts: number }> {
+  private async pullRemoteMetadata(
+    folderMap: Record<string, string>,
+    onStep?: (label: string) => void
+  ): Promise<{ downloaded: number; conflicts: number }> {
     const db = await getDatabase();
     let downloaded = 0;
     let conflicts = 0;
@@ -1180,6 +1208,7 @@ class SyncEngine {
     ];
 
     for (const target of jsonTargets) {
+      onStep?.(`Scanning ${target.folderKey}...`);
       if (!canUserSyncEntity(target.entityType, 'read')) continue;
       const folderId = folderMap[target.folderKey];
       if (!folderId) continue;
@@ -1224,27 +1253,31 @@ class SyncEngine {
       }
     }
 
-    // Discover media binaries uploaded directly into Google Drive's structured folders
+    // Discover media binaries uploaded directly into Google Drive's structured folders & parent/root folders
     const mediaFolderTargets: {
       folderKey: string;
-      entityType: 'pdf_book' | 'music_track' | 'taal_kit_item';
+      entityType: 'pdf_book' | 'music_track' | 'taal_kit_item' | 'auto';
       subLabel: string;
     }[] = [
       { folderKey: 'pdfBooks.bhajanBooks', entityType: 'pdf_book', subLabel: 'Bhajan Books' },
       { folderKey: 'pdfBooks.santvaniBooks', entityType: 'pdf_book', subLabel: 'Santvani Books' },
       { folderKey: 'pdfBooks.raagBooks', entityType: 'pdf_book', subLabel: 'Raag Books' },
       { folderKey: 'pdfBooks.otherBooks', entityType: 'pdf_book', subLabel: 'Other Books' },
+      { folderKey: 'pdfBooks', entityType: 'pdf_book', subLabel: 'Other Books' },
       { folderKey: 'musicLibrary.audio', entityType: 'music_track', subLabel: 'Audio' },
       { folderKey: 'musicLibrary.albums', entityType: 'music_track', subLabel: 'Albums' },
       { folderKey: 'musicLibrary.instrumentals', entityType: 'music_track', subLabel: 'Instrumentals' },
       { folderKey: 'musicLibrary.tanpura', entityType: 'music_track', subLabel: 'Tanpura' },
       { folderKey: 'musicLibrary.otherMusic', entityType: 'music_track', subLabel: 'Other Music' },
+      { folderKey: 'musicLibrary', entityType: 'music_track', subLabel: 'Audio' },
       { folderKey: 'taalKit.audio', entityType: 'taal_kit_item', subLabel: 'audio' },
       { folderKey: 'taalKit.video', entityType: 'taal_kit_item', subLabel: 'video' },
+      { folderKey: 'taalKit', entityType: 'taal_kit_item', subLabel: 'audio' },
+      { folderKey: 'root', entityType: 'auto', subLabel: 'Drive Root' },
     ];
 
     for (const target of mediaFolderTargets) {
-      if (!canUserSyncEntity(target.entityType, 'read')) continue;
+      onStep?.(`Scanning Drive: ${target.subLabel}...`);
       const folderId = folderMap[target.folderKey];
       if (!folderId) continue;
 
@@ -1257,26 +1290,59 @@ class SyncEngine {
 
       for (const f of files) {
         if (f.mimeType === 'application/vnd.google-apps.folder' || f.name.endsWith('.json')) continue;
-        const isDrm = f.appProperties?.isDrmProtected === 'true' || target.entityType === 'taal_kit_item';
+        const lowerName = f.name.toLowerCase();
+        const lowerMime = (f.mimeType || '').toLowerCase();
+
+        let resolvedType: 'pdf_book' | 'music_track' | 'taal_kit_item';
+        let resolvedSubLabel = target.subLabel;
+
+        if (target.entityType === 'auto') {
+          if (lowerMime === 'application/pdf' || lowerName.endsWith('.pdf')) {
+            resolvedType = 'pdf_book';
+            resolvedSubLabel = 'Other Books';
+          } else if (
+            lowerMime.startsWith('audio/') ||
+            /\.(mp3|wav|m4a|aac|ogg|flac)$/i.test(lowerName)
+          ) {
+            resolvedType = 'music_track';
+            resolvedSubLabel = 'Audio';
+          } else if (
+            lowerMime.startsWith('video/') ||
+            /\.(mp4|mov|webm|mkv)$/i.test(lowerName)
+          ) {
+            resolvedType = 'taal_kit_item';
+            resolvedSubLabel = 'video';
+          } else {
+            continue;
+          }
+        } else if (target.entityType === 'taal_kit_item' && target.folderKey === 'taalKit') {
+          resolvedType = 'taal_kit_item';
+          resolvedSubLabel = lowerMime.startsWith('video/') || /\.(mp4|mov|webm|mkv)$/i.test(lowerName) ? 'video' : 'audio';
+        } else {
+          resolvedType = target.entityType;
+        }
+
+        if (!canUserSyncEntity(resolvedType, 'read')) continue;
+        const isDrm = f.appProperties?.isDrmProtected === 'true' || resolvedType === 'taal_kit_item';
         const catId = f.appProperties?.categoryId || null;
-        if (!canUserSyncEntity(target.entityType, 'read', catId, isDrm)) continue;
+        if (!canUserSyncEntity(resolvedType, 'read', catId, isDrm)) continue;
 
         const entityId = f.appProperties?.entityId || `drv_${f.id}`;
         const cleanTitle = f.name.replace(/\.[^/.]+$/, '');
         const payload: Record<string, unknown> =
-          target.entityType === 'pdf_book'
+          resolvedType === 'pdf_book'
             ? {
                 title: cleanTitle,
                 fileName: f.name,
-                bookCategory: target.subLabel,
+                bookCategory: resolvedSubLabel,
                 fileSizeBytes: Number(f.size || 0),
                 isDrmProtected: f.appProperties?.isDrmProtected === 'true',
                 categoryId: catId,
               }
-            : target.entityType === 'music_track'
+            : resolvedType === 'music_track'
               ? {
                   title: cleanTitle,
-                  category: target.subLabel,
+                  category: resolvedSubLabel,
                   mimeType: f.mimeType || 'audio/mpeg',
                   fileSizeBytes: Number(f.size || 0),
                   isDrmProtected: f.appProperties?.isDrmProtected === 'true',
@@ -1285,8 +1351,8 @@ class SyncEngine {
               : {
                   title: cleanTitle,
                   taalName: f.appProperties?.taalName || 'Keherva',
-                  mediaType: target.subLabel === 'video' ? 'video' : 'audio',
-                  mimeType: f.mimeType || (target.subLabel === 'video' ? 'video/mp4' : 'audio/mpeg'),
+                  mediaType: resolvedSubLabel === 'video' ? 'video' : 'audio',
+                  mimeType: f.mimeType || (resolvedSubLabel === 'video' ? 'video/mp4' : 'audio/mpeg'),
                   fileName: f.name,
                   fileSizeBytes: Number(f.size || 0),
                   isDrmProtected: true,
@@ -1294,7 +1360,7 @@ class SyncEngine {
                 };
 
         const outcome = await this.applyPulledEntityRecord(
-          target.entityType,
+          resolvedType,
           entityId,
           payload,
           f.id,

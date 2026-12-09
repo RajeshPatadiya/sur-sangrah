@@ -1,6 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
-  Alert,
   FlatList,
   Modal,
   Pressable,
@@ -13,6 +12,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { useLocalSearchParams } from 'expo-router';
 import { getDocumentFileUri, localFileExists } from '@/utils/platformFile';
+import { showNotice } from '@/utils/confirmDialog';
 import { AddToPerformanceModal } from '@/components/AddToPerformanceModal';
 import { PdfViewer, type PdfViewerRef } from '@/components/pdf/PdfViewer';
 import { AppHeader, Card, LoadingView, PrimaryButton, safeGoHome } from '@/components/ui';
@@ -104,7 +104,7 @@ export default function PdfReaderScreen() {
       }
     } catch (err) {
       if (!autoStreamTriedRef.current) {
-        Alert.alert('Stream / Download Error', err instanceof Error ? err.message : 'Unable to open PDF from Drive.');
+        showNotice('Stream / Download Error', err instanceof Error ? err.message : 'Unable to open PDF from Drive.');
       }
     } finally {
       setDownloading(false);
@@ -137,7 +137,7 @@ export default function PdfReaderScreen() {
     });
     setBookmarks(await pdfRepo.listBookmarks(book.id));
     bumpRevision();
-    Alert.alert('Bookmarked', `Saved bookmark for Page ${bm.pageNumber}.`);
+    showNotice('Bookmarked', `Saved bookmark for Page ${bm.pageNumber}.`);
   };
 
   if (!book) {
@@ -336,7 +336,7 @@ export default function PdfReaderScreen() {
               }).catch(() => undefined);
             }}
             onError={(err) => {
-              Alert.alert('PDF Render Error', err.message || 'Unable to display PDF.');
+              showNotice('PDF Render Error', err.message || 'Unable to display PDF.');
             }}
             style={[styles.pdfCanvas, darkFilter ? { opacity: 0.88 } : null]}
           />
@@ -457,7 +457,7 @@ export default function PdfReaderScreen() {
         onClose={() => setPerfModalVisible(false)}
         source={{ kind: 'pdf_page', pdfBook: book, pageNumber: currentPage }}
         onSaved={() => {
-          Alert.alert('Saved', `Page ${currentPage} of "${book.title}" added to Performance List.`);
+          showNotice('Saved', `Page ${currentPage} of "${book.title}" added to Performance List.`);
         }}
       />
     </SafeAreaView>

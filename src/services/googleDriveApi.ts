@@ -454,10 +454,23 @@ export const googleDriveApi: DriveClient = {
 
   async searchFiles(query: string): Promise<DriveFileMeta[]> {
     const headers = await authHeaders();
-    const safe = query.replace(/'/g, "\\'");
-    const q = `name contains '${safe}' and trashed = false`;
+    const trimmed = query.trim();
+    const lower = trimmed.toLowerCase();
+    const safe = trimmed.replace(/\\/g, '\\\\').replace(/'/g, "\\'");
+
+    let q: string;
+    if (!trimmed || trimmed === '.' || trimmed === '*') {
+      q = "mimeType != 'application/vnd.google-apps.folder' and trashed = false";
+    } else if (lower === '.pdf' || lower === 'pdf') {
+      q = "(mimeType = 'application/pdf' or name contains '.pdf') and trashed = false";
+    } else if (lower === 'audio' || lower === '.mp3') {
+      q = "(mimeType contains 'audio/' or name contains '.mp3' or name contains '.wav' or name contains '.m4a' or name contains '.aac') and trashed = false";
+    } else {
+      q = `name contains '${safe}' and trashed = false`;
+    }
+
     const res = await fetch(
-      `${DRIVE_API}/files?q=${encodeURIComponent(q)}&fields=files(id,name,mimeType,size,modifiedTime,headRevisionId,parents)&pageSize=50`,
+      `${DRIVE_API}/files?q=${encodeURIComponent(q)}&orderBy=modifiedTime desc&fields=files(id,name,mimeType,size,modifiedTime,headRevisionId,parents,appProperties)&pageSize=100`,
       { headers }
     );
     if (!res.ok) throw new Error(`Drive search failed (${res.status})`);

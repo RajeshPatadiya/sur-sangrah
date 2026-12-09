@@ -17,6 +17,7 @@ import {
   copyPickedFileToAppStorage,
   deleteLocalFileIfExists,
   getDocumentFileUri,
+  localFileExists,
 } from '@/utils/platformFile';
 import { AiSuggestionsStrip } from '@/components/AiSuggestionsStrip';
 import { AppHeader, Card, Chip, EmptyState, PrimaryButton, SearchInput } from '@/components/ui';
@@ -251,6 +252,8 @@ export default function MasterMusicLibraryScreen() {
         }
         renderItem={({ item }) => {
           const isCurrent = playerSnap.currentTrack?.id === item.id;
+          const isOfflineReady = Boolean(item.isDownloaded && localFileExists(item.localPath));
+          const isRemoteCloud = Boolean(item.cloudFileId && !isOfflineReady);
           return (
             <Card>
               <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
@@ -278,10 +281,24 @@ export default function MasterMusicLibraryScreen() {
                     {item.raagName ? ` • Raag ${item.raagName}` : ''}
                     {item.scaleSur ? ` • ${item.scaleSur}` : ''}
                   </Text>
-                  <Text style={{ color: colors.textMuted, fontSize: 11, marginTop: 2 }}>
-                    {item.durationSeconds ? formatDuration(item.durationSeconds) : formatBytes(item.fileSizeBytes)} •{' '}
-                    {item.isDownloaded ? 'Offline Cached' : item.cloudFileId ? 'Cloud Drive' : 'Metadata Only'}
-                  </Text>
+                  <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, marginTop: 4, flexWrap: 'wrap' }}>
+                    <Text style={{ color: colors.textMuted, fontSize: 11 }}>
+                      {item.durationSeconds ? formatDuration(item.durationSeconds) : formatBytes(item.fileSizeBytes)}
+                    </Text>
+                    {isOfflineReady ? (
+                      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 3, paddingHorizontal: 6, paddingVertical: 2, borderRadius: 6, backgroundColor: `${colors.success}1C` }}>
+                        <Ionicons name="checkmark-circle" size={11} color={colors.success} />
+                        <Text style={{ color: colors.success, fontSize: 10, fontWeight: '700' }}>Offline Ready</Text>
+                      </View>
+                    ) : isRemoteCloud ? (
+                      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 3, paddingHorizontal: 6, paddingVertical: 2, borderRadius: 6, backgroundColor: `${colors.primary}18` }}>
+                        <Ionicons name="cloud-outline" size={11} color={colors.primary} />
+                        <Text style={{ color: colors.primary, fontSize: 10, fontWeight: '700' }}>Cloud • Tap Play to Cache</Text>
+                      </View>
+                    ) : (
+                      <Text style={{ color: colors.textMuted, fontSize: 11 }}>• Metadata Only</Text>
+                    )}
+                  </View>
                 </Pressable>
                 <Pressable
                   onPress={async () => {

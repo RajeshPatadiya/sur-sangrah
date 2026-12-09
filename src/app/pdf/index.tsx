@@ -1,6 +1,5 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import {
-  Alert,
   FlatList,
   Modal,
   Pressable,
@@ -19,11 +18,14 @@ import {
   copyPickedFileToAppStorage,
   deleteLocalFileIfExists,
   getDocumentFileUri,
+  localFileExists,
 } from '@/utils/platformFile';
 import { AppHeader, Card, Chip, EmptyState, PrimaryButton, SearchInput } from '@/components/ui';
-import { confirmMoveToTrash } from '@/utils/confirmDialog';
+import { confirmMoveToTrash, showNotice } from '@/utils/confirmDialog';
 import { pdfRepo } from '@/db/repositories/pdfRepo';
+import { syncRepo } from '@/db/repositories/syncRepo';
 import { googleDriveApi, type DriveFileMeta } from '@/services/googleDriveApi';
+import { syncEngine } from '@/services/syncEngine';
 import { useAppStore } from '@/stores/useAppStore';
 import { canPerformCapability, useAuthStore } from '@/stores/useAuthStore';
 import { useTheme } from '@/theme/ThemeProvider';
@@ -52,6 +54,11 @@ export default function PdfBooksLibraryScreen() {
   const [downloadingId, setDownloadingId] = useState<string | null>(null);
   const [driveModal, setDriveModal] = useState(false);
   const [drivePdfs, setDrivePdfs] = useState<DriveFileMeta[]>([]);
+  const [driveLoading, setDriveLoading] = useState(false);
+  const [driveSyncing, setDriveSyncing] = useState(false);
+  const [driveError, setDriveError] = useState<string | null>(null);
+  const [driveConnected, setDriveConnected] = useState(false);
+  const [driveFilter, setDriveFilter] = useState('');
   const [renameBook, setRenameBook] = useState<PDFBook | null>(null);
   const [renameTitle, setRenameTitle] = useState('');
 
@@ -66,7 +73,7 @@ export default function PdfBooksLibraryScreen() {
 
   const handleImportDevicePdf = async () => {
     if (!canCreateEdit) {
-      Alert.alert('Read-Only Package', 'Your current Access Package does not allow uploading new PDFs.');
+      showNotice('Read-Only Package', 'Your current Access Package does not allow uploading new PDFs.');
       return;
     }
     const res = await DocumentPicker.getDocumentAsync({
@@ -90,25 +97,69 @@ export default function PdfBooksLibraryScreen() {
     bumpRevision();
   };
 
-  const handleBrowseDrivePdfs = async () => {
-    if (!canCreateEdit) {
-      Alert.alert('Read-Only Package', 'Your current Access Package does not allow importing new Drive PDFs.');
-      return;
-    }
+  const loadDrivePdfListing = useCallback(async () => {
+    setDriveLoading(true);
+    setDriveError(null);
     try {
+      const account = await syncRepo.getDriveAccount();
+      setDriveConnected(Boolean(account));
+      if (!account) {
+        setDrivePdfs([]);
+        setDriveError('Google Drive is not connected yet. Connect your Drive account first to sync and browse PDFs.');
+        return;
+      }
       const files = await googleDriveApi.searchFiles('.pdf');
       setDrivePdfs(files.filter((f) => f.mimeType === 'application/pdf' || f.name.toLowerCase().endsWith('.pdf')));
-      setDriveModal(true);
     } catch (err) {
-      Alert.alert(
-        'Google Drive',
-        err instanceof Error ? err.message : 'Connect your Google Drive account first to browse Drive PDFs.'
+      setDrivePdfs([]);
+      setDriveError(
+        err instanceof Error ? err.message : 'Unable to fetch PDFs from Google Drive. Check your Drive connection.'
       );
+    } finally {
+      setDriveLoading(false);
+    }
+  }, []);
+
+  const handleBrowseDrivePdfs = async () => {
+    setDriveModal(true);
+    await loadDrivePdfListing();
+  };
+
+  const handleSyncDriveFolders = async () => {
+    setDriveSyncing(true);
+    setDriveError(null);
+    try {
+      const res = await syncEngine.runSyncNow({ bypassNetworkCheck: true });
+      bumpRevision();
+      await load();
+      await loadDrivePdfListing();
+      if (!res.executed && res.reason) {
+        setDriveError(res.reason);
+      } else {
+        showNotice(
+          'Drive Folders Synced',
+          `Discovered/downloaded ${res.downloadedCount} item(s) and uploaded ${res.uploadedCount} item(s). Remote PDFs show a cloud icon and cache offline once opened.`
+        );
+      }
+    } catch (err) {
+      setDriveError(err instanceof Error ? err.message : 'Drive sync failed.');
+    } finally {
+      setDriveSyncing(false);
     }
   };
 
   const handleImportDrivePdf = async (f: DriveFileMeta) => {
-    await pdfRepo.createBook({
+    if (!canCreateEdit) {
+      showNotice('Read-Only Package', 'Your current Access Package does not allow importing new Drive PDFs.');
+      return;
+    }
+    const existing = books.find((b) => b.cloudFileId === f.id);
+    if (existing) {
+      setDriveModal(false);
+      router.push(`/pdf/${existing.id}?page=${existing.lastOpenedPage}` as never);
+      return;
+    }
+    const created = await pdfRepo.createBook({
       title: f.name.replace(/\.pdf$/i, ''),
       fileName: f.name,
       bookCategory: cat === 'All' ? 'Bhajan Books' : cat,
@@ -118,12 +169,13 @@ export default function PdfBooksLibraryScreen() {
     });
     setDriveModal(false);
     bumpRevision();
+    showNotice('Linked from Drive', `"${created.title}" added with cloud badge. Tap it once to open & cache offline.`);
   };
 
   const handleDownloadOffline = async (book: PDFBook) => {
     if (!book.cloudFileId) return;
     if (book.isDrmProtected && !canDownloadMedia) {
-      Alert.alert(
+      showNotice(
         'DRM Read-Only PDF',
         'This PDF book is DRM protected. Open it in the inbuilt reader instead of downloading offline copies unless Admin grants Download permission.'
       );
@@ -136,7 +188,7 @@ export default function PdfBooksLibraryScreen() {
       await pdfRepo.updateBook(book.id, { localPath: localUri, isDownloaded: true });
       bumpRevision();
     } catch (err) {
-      Alert.alert('Download Failed', err instanceof Error ? err.message : 'Unable to download PDF.');
+      showNotice('Download Failed', err instanceof Error ? err.message : 'Unable to download PDF.');
     } finally {
       setDownloadingId(null);
     }
@@ -153,15 +205,15 @@ export default function PdfBooksLibraryScreen() {
         subtitle="Bhajan, Santvani & Raag Books"
         showBack
         rightAction={
-          canCreateEdit ? (
-            <View style={{ flexDirection: 'row', gap: 8 }}>
-              <Pressable
-                onPress={handleBrowseDrivePdfs}
-                style={[styles.hdrBtn, { backgroundColor: colors.surfaceMuted }]}
-                accessibilityLabel="Import from Google Drive"
-              >
-                <Ionicons name="cloud-download-outline" size={19} color={colors.primary} />
-              </Pressable>
+          <View style={{ flexDirection: 'row', gap: 8 }}>
+            <Pressable
+              onPress={handleBrowseDrivePdfs}
+              style={[styles.hdrBtn, { backgroundColor: colors.surfaceMuted }]}
+              accessibilityLabel="Google Drive PDFs & Sync"
+            >
+              <Ionicons name="cloud-download-outline" size={19} color={colors.primary} />
+            </Pressable>
+            {canCreateEdit ? (
               <Pressable
                 onPress={handleImportDevicePdf}
                 style={[styles.hdrBtn, { backgroundColor: colors.primary }]}
@@ -169,8 +221,8 @@ export default function PdfBooksLibraryScreen() {
               >
                 <Ionicons name="add" size={22} color="#FFFFFF" />
               </Pressable>
-            </View>
-          ) : undefined
+            ) : null}
+          </View>
         }
       />
 
@@ -196,63 +248,161 @@ export default function PdfBooksLibraryScreen() {
             onAction={canCreateEdit ? handleImportDevicePdf : undefined}
           />
         }
-        renderItem={({ item }) => (
-          <Card onPress={() => router.push(`/pdf/${item.id}?page=${item.lastOpenedPage}` as never)}>
-            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}>
-              <View style={[styles.pdfIcon, { backgroundColor: `${colors.saffron}1C` }]}>
-                <Ionicons name="document-text" size={26} color={colors.saffron} />
-              </View>
-              <View style={{ flex: 1 }}>
-                <Text numberOfLines={1} style={{ color: colors.text, fontWeight: '700', fontSize: 15, fontFamily: gujaratiFontBold }}>
-                  {item.title}
-                </Text>
-                <Text style={{ color: colors.textSecondary, fontSize: 12, marginTop: 2 }}>
-                  {item.bookCategory} • {formatBytes(item.fileSizeBytes)}
-                  {item.pageCount > 0 ? ` • Page ${item.lastOpenedPage}/${item.pageCount}` : ''}
-                </Text>
-                <View style={{ flexDirection: 'row', gap: 8, marginTop: 5 }}>
-                  <View style={[styles.badge, { backgroundColor: item.isDownloaded ? `${colors.success}20` : colors.surfaceMuted }]}>
-                    <Text style={{ fontSize: 11, fontWeight: '700', color: item.isDownloaded ? colors.success : colors.textMuted }}>
-                      {downloadingId === item.id ? 'Downloading...' : item.isDownloaded ? 'Offline Cached' : 'Cloud Only'}
-                    </Text>
-                  </View>
-                  {item.isDrmProtected ? (
-                    <View style={[styles.badge, { backgroundColor: `${colors.warning}20` }]}>
-                      <Text style={{ fontSize: 11, fontWeight: '700', color: colors.warning }}>DRM Read-Only</Text>
-                    </View>
-                  ) : null}
+        renderItem={({ item }) => {
+          const isOfflineReady = Boolean(item.isDownloaded && localFileExists(item.localPath));
+          const isRemoteCloud = Boolean(item.cloudFileId && !isOfflineReady);
+          return (
+            <Card onPress={() => router.push(`/pdf/${item.id}?page=${item.lastOpenedPage}` as never)}>
+              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}>
+                <View style={[styles.pdfIcon, { backgroundColor: `${colors.saffron}1C` }]}>
+                  <Ionicons name="document-text" size={26} color={colors.saffron} />
                 </View>
+                <View style={{ flex: 1 }}>
+                  <Text numberOfLines={1} style={{ color: colors.text, fontWeight: '700', fontSize: 15, fontFamily: gujaratiFontBold }}>
+                    {item.title}
+                  </Text>
+                  <Text style={{ color: colors.textSecondary, fontSize: 12, marginTop: 2 }}>
+                    {item.bookCategory} • {formatBytes(item.fileSizeBytes)}
+                    {item.pageCount > 0 ? ` • Page ${item.lastOpenedPage}/${item.pageCount}` : ''}
+                  </Text>
+                  <View style={{ flexDirection: 'row', gap: 8, marginTop: 5, flexWrap: 'wrap' }}>
+                    {downloadingId === item.id ? (
+                      <View style={[styles.badge, { backgroundColor: `${colors.primary}20`, flexDirection: 'row', alignItems: 'center', gap: 4 }]}>
+                        <Ionicons name="cloud-download-outline" size={12} color={colors.primary} />
+                        <Text style={{ fontSize: 11, fontWeight: '700', color: colors.primary }}>Caching Offline...</Text>
+                      </View>
+                    ) : isOfflineReady ? (
+                      <View style={[styles.badge, { backgroundColor: `${colors.success}20`, flexDirection: 'row', alignItems: 'center', gap: 4 }]}>
+                        <Ionicons name="checkmark-circle" size={12} color={colors.success} />
+                        <Text style={{ fontSize: 11, fontWeight: '700', color: colors.success }}>Offline Ready</Text>
+                      </View>
+                    ) : isRemoteCloud ? (
+                      <View style={[styles.badge, { backgroundColor: `${colors.primary}18`, flexDirection: 'row', alignItems: 'center', gap: 4 }]}>
+                        <Ionicons name="cloud-outline" size={12} color={colors.primary} />
+                        <Text style={{ fontSize: 11, fontWeight: '700', color: colors.primary }}>Cloud • Tap to Open & Cache</Text>
+                      </View>
+                    ) : (
+                      <View style={[styles.badge, { backgroundColor: colors.surfaceMuted, flexDirection: 'row', alignItems: 'center', gap: 4 }]}>
+                        <Ionicons name="document-outline" size={12} color={colors.textMuted} />
+                        <Text style={{ fontSize: 11, fontWeight: '700', color: colors.textMuted }}>Metadata Only</Text>
+                      </View>
+                    )}
+                    {item.isDrmProtected ? (
+                      <View style={[styles.badge, { backgroundColor: `${colors.warning}20` }]}>
+                        <Text style={{ fontSize: 11, fontWeight: '700', color: colors.warning }}>DRM Read-Only</Text>
+                      </View>
+                    ) : null}
+                  </View>
+                </View>
+                {isRemoteCloud && (!item.isDrmProtected || canDownloadMedia) ? (
+                  <Pressable
+                    onPress={() => handleDownloadOffline(item)}
+                    style={{ padding: 6 }}
+                    accessibilityLabel="Download PDF for offline reading"
+                  >
+                    <Ionicons name="cloud-download-outline" size={20} color={colors.primary} />
+                  </Pressable>
+                ) : null}
+                <Pressable onPress={() => handleBookMenu(item)} style={{ padding: 6 }}>
+                  <Ionicons name="ellipsis-vertical" size={19} color={colors.textMuted} />
+                </Pressable>
               </View>
-              <Pressable onPress={() => handleBookMenu(item)} style={{ padding: 6 }}>
-                <Ionicons name="ellipsis-vertical" size={19} color={colors.textMuted} />
-              </Pressable>
-            </View>
-          </Card>
-        )}
+            </Card>
+          );
+        }}
       />
 
-      {/* Google Drive PDF Picker Modal */}
+      {/* Google Drive PDF Picker & Sync Modal */}
       <Modal visible={driveModal} animationType="slide" onRequestClose={() => setDriveModal(false)}>
         <SafeAreaView style={{ flex: 1, backgroundColor: colors.background }}>
           <AppHeader
             title="Google Drive PDFs"
+            subtitle="Sync folders or import PDFs"
             rightAction={
-              <Pressable onPress={() => setDriveModal(false)}>
+              <Pressable onPress={() => setDriveModal(false)} style={{ padding: 6 }}>
                 <Ionicons name="close" size={24} color={colors.text} />
               </Pressable>
             }
           />
+          <View style={{ padding: 14, gap: 10 }}>
+            <SearchInput
+              value={driveFilter}
+              onChangeText={setDriveFilter}
+              placeholder="Filter Drive PDFs by name..."
+            />
+            <View style={{ flexDirection: 'row', gap: 8, flexWrap: 'wrap' }}>
+              <PrimaryButton
+                title={driveSyncing ? 'Syncing Drive Folders...' : 'Sync Drive Folders Now'}
+                icon="sync"
+                disabled={driveSyncing}
+                onPress={handleSyncDriveFolders}
+                style={{ flex: 1 }}
+              />
+              {!driveConnected ? (
+                <PrimaryButton
+                  title="Connect Drive"
+                  icon="logo-google"
+                  variant="secondary"
+                  onPress={() => {
+                    setDriveModal(false);
+                    router.push('/drive' as never);
+                  }}
+                />
+              ) : (
+                <PrimaryButton
+                  title={driveLoading ? 'Refreshing...' : 'Refresh List'}
+                  icon="refresh"
+                  variant="outline"
+                  disabled={driveLoading}
+                  onPress={loadDrivePdfListing}
+                />
+              )}
+            </View>
+            {driveError ? (
+              <View style={{ padding: 10, borderRadius: 10, backgroundColor: `${colors.danger}18` }}>
+                <Text style={{ color: colors.danger, fontSize: 12, fontWeight: '600' }}>{driveError}</Text>
+              </View>
+            ) : null}
+          </View>
           <FlatList
-            data={drivePdfs}
-            keyExtractor={(f) => f.id}
-            contentContainerStyle={{ padding: 14 }}
-            ListEmptyComponent={<EmptyState icon="cloud-outline" title="No PDFs Found on Drive" message="No PDF files matched in your Google Drive." />}
-            renderItem={({ item }) => (
-              <Card onPress={() => handleImportDrivePdf(item)}>
-                <Text style={{ color: colors.text, fontWeight: '700' }}>{item.name}</Text>
-                <Text style={{ color: colors.textSecondary, fontSize: 12 }}>{formatBytes(Number(item.size || 0))}</Text>
-              </Card>
+            data={drivePdfs.filter((f) =>
+              !driveFilter.trim() ? true : f.name.toLowerCase().includes(driveFilter.trim().toLowerCase())
             )}
+            keyExtractor={(f) => f.id}
+            contentContainerStyle={{ paddingHorizontal: 14, paddingBottom: 32 }}
+            ListEmptyComponent={
+              <EmptyState
+                icon={driveConnected ? 'cloud-outline' : 'cloud-offline-outline'}
+                title={driveLoading ? 'Scanning Google Drive...' : driveConnected ? 'No Matching PDFs on Drive' : 'Google Drive Not Connected'}
+                message={
+                  driveConnected
+                    ? 'Upload PDF files into your Sur Sangrah Drive folder (or Root/PDF Books), then tap "Sync Drive Folders Now".'
+                    : 'Connect your Google Drive account in Cloud Storage & Sync to browse and sync PDFs.'
+                }
+                actionTitle={!driveConnected ? 'Go to Cloud Storage & Sync' : undefined}
+                onAction={!driveConnected ? () => { setDriveModal(false); router.push('/drive' as never); } : undefined}
+              />
+            }
+            renderItem={({ item }) => {
+              const linked = books.find((b) => b.cloudFileId === item.id);
+              return (
+                <Card onPress={() => handleImportDrivePdf(item)}>
+                  <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 10 }}>
+                    <View style={{ flex: 1 }}>
+                      <Text style={{ color: colors.text, fontWeight: '700' }}>{item.name}</Text>
+                      <Text style={{ color: colors.textSecondary, fontSize: 12, marginTop: 2 }}>
+                        {formatBytes(Number(item.size || 0))} • {linked ? 'Already in Library (Tap to Open)' : 'Tap to Add to Library'}
+                      </Text>
+                    </View>
+                    <Ionicons
+                      name={linked ? 'checkmark-circle' : 'cloud-download-outline'}
+                      size={20}
+                      color={linked ? colors.success : colors.primary}
+                    />
+                  </View>
+                </Card>
+              );
+            }}
           />
         </SafeAreaView>
       </Modal>

@@ -194,6 +194,21 @@ export const syncRepo = {
     );
   },
 
+  async retryFailedOperations(): Promise<number> {
+    const db = await getDatabase();
+    const res = await db.runAsync(
+      `UPDATE sync_operations SET status = 'queued', retry_count = 0, last_error = NULL, updated_at = ? WHERE status = 'failed'`,
+      [nowIso()]
+    );
+    return res.changes ?? 0;
+  },
+
+  async clearFailedOperations(): Promise<number> {
+    const db = await getDatabase();
+    const res = await db.runAsync(`DELETE FROM sync_operations WHERE status = 'failed'`);
+    return res.changes ?? 0;
+  },
+
   async listConflicts(): Promise<SyncConflict[]> {
     const db = await getDatabase();
     const rows = await db.getAllAsync<{

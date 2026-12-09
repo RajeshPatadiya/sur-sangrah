@@ -3,6 +3,7 @@ import { createAudioPlayer, setAudioModeAsync, type AudioPlayer } from 'expo-aud
 import { activityRepo } from '@/db/repositories/activityRepo';
 import { musicRepo } from '@/db/repositories/musicRepo';
 import type { MusicTrack } from '@/types/models';
+import { useAppStore } from '@/stores/useAppStore';
 import { getDocumentFileUri, localFileExists } from '@/utils/platformFile';
 import { googleDriveApi } from './googleDriveApi';
 
@@ -79,6 +80,7 @@ class AudioPlayerService {
           localPath: sourceUri,
           isDownloaded: track.isDrmProtected ? false : true,
         });
+        useAppStore.getState().bumpRevision();
       }
 
       if (!sourceUri) {

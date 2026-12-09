@@ -25,7 +25,7 @@ import { useAppStore } from '@/stores/useAppStore';
 import { canPerformCapability, isCategoryAccessible, useAuthStore } from '@/stores/useAuthStore';
 import { useTheme } from '@/theme/ThemeProvider';
 import type { MusicTrack, TaalKitItem, TaalKitMediaType } from '@/types/models';
-import { confirmMoveToTrash } from '@/utils/confirmDialog';
+import { confirmMoveToTrash, showNotice } from '@/utils/confirmDialog';
 import { formatBytes } from '@/utils/format';
 import { copyPickedFileToAppStorage, getDocumentFileUri, localFileExists } from '@/utils/platformFile';
 
@@ -120,7 +120,7 @@ export default function TaalKitScreen() {
     try {
       const src = await resolvePlayableSource(item);
       if (!src) {
-        Alert.alert(
+        showNotice(
           'Media Unavailable',
           'Connect Google Drive in Sync Center to stream this Taal Kit file.'
         );
@@ -283,6 +283,7 @@ export default function TaalKitScreen() {
           items.map((item) => {
             const drmLocked = item.isDrmProtected && !canDownloadDrm;
             const isPlayingThis = activeAudioId === item.id;
+            const isOfflineReady = localFileExists(item.localPath);
             return (
               <Card key={item.id}>
                 <View style={styles.row}>
@@ -299,7 +300,7 @@ export default function TaalKitScreen() {
                     />
                   </View>
                   <View style={{ flex: 1 }}>
-                    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
                       <Text numberOfLines={1} style={[styles.title, { color: colors.text, fontFamily: gujaratiFontBold }]}>
                         {item.title}
                       </Text>
@@ -307,6 +308,17 @@ export default function TaalKitScreen() {
                         <View style={[styles.drmPill, { backgroundColor: '#DC262618' }]}>
                           <Ionicons name="lock-closed" size={10} color="#DC2626" />
                           <Text style={{ color: '#DC2626', fontSize: 10, fontWeight: '800' }}>DRM</Text>
+                        </View>
+                      ) : null}
+                      {item.cloudFileId && !isOfflineReady ? (
+                        <View style={[styles.drmPill, { backgroundColor: `${colors.primary}18` }]}>
+                          <Ionicons name="cloud-outline" size={10} color={colors.primary} />
+                          <Text style={{ color: colors.primary, fontSize: 10, fontWeight: '800' }}>Cloud</Text>
+                        </View>
+                      ) : isOfflineReady ? (
+                        <View style={[styles.drmPill, { backgroundColor: `${colors.success}18` }]}>
+                          <Ionicons name="checkmark-circle" size={10} color={colors.success} />
+                          <Text style={{ color: colors.success, fontSize: 10, fontWeight: '800' }}>Offline</Text>
                         </View>
                       ) : null}
                     </View>

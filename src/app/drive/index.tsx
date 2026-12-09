@@ -1,6 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
-  Alert,
   Modal,
   Platform,
   Pressable,
@@ -35,7 +34,7 @@ import { enableBackgroundSyncSchedule, syncEngine, type SyncProgressState } from
 import { useAppStore } from '@/stores/useAppStore';
 import { useTheme } from '@/theme/ThemeProvider';
 import type { DriveAccount, DriveFolder, SyncConflict, SyncOperation } from '@/types/models';
-import { confirmAction } from '@/utils/confirmDialog';
+import { confirmAction, showNotice } from '@/utils/confirmDialog';
 import { formatBytes, formatRelativeDate } from '@/utils/format';
 
 export default function GoogleDriveSyncScreen() {
@@ -58,6 +57,10 @@ export default function GoogleDriveSyncScreen() {
   const [manualToken, setManualToken] = useState('');
   const [connectingToken, setConnectingToken] = useState(false);
   const [authNotice, setAuthNotice] = useState<string | null>(null);
+  const [syncFeedback, setSyncFeedback] = useState<{
+    tone: 'info' | 'success' | 'error';
+    message: string;
+  } | null>(null);
 
   const oauthRuntime = useMemo(() => getGoogleOAuthRuntimeConfig(), []);
   const effectiveClientId = oauthRuntime.clientId || 'unconfigured-client-id';
@@ -122,7 +125,7 @@ export default function GoogleDriveSyncScreen() {
   useEffect(() => {
     if (Platform.OS === 'web') return;
     if (response?.type === 'error') {
-      Alert.alert(
+      showNotice(
         'Google Sign-In Error',
         response.error?.message ||
           response.params?.error_description ||
@@ -144,7 +147,7 @@ export default function GoogleDriveSyncScreen() {
           load();
         })
         .catch((err) => {
-          Alert.alert('Google Sign-In Error', err instanceof Error ? err.message : 'Unable to sign in.');
+          showNotice('Google Sign-In Error', err instanceof Error ? err.message : 'Unable to sign in.');
         });
     }
   }, [response, request?.codeVerifier, oauthRuntime.redirectUri, oauthRuntime.clientId, bumpRevision, load]);
@@ -159,7 +162,7 @@ export default function GoogleDriveSyncScreen() {
           oauthRuntime.blockReason ||
           'Set your Google Cloud OAuth 2.0 Client IDs in .env before connecting Google Drive.';
         setAuthNotice(msg);
-        Alert.alert('Google OAuth Configuration Required', msg);
+        showNotice('Google OAuth Configuration Required', msg);
       }
       return;
     }
@@ -184,26 +187,58 @@ export default function GoogleDriveSyncScreen() {
       await syncEngine.runSyncNow().catch(() => undefined);
       bumpRevision();
       load();
-      Alert.alert('Connected', 'Google Drive connected successfully.');
+      showNotice('Connected', 'Google Drive connected successfully.');
     } catch (err) {
-      Alert.alert('Token Connection Failed', err instanceof Error ? err.message : 'Invalid token.');
+      showNotice('Token Connection Failed', err instanceof Error ? err.message : 'Invalid token.');
     } finally {
       setConnectingToken(false);
     }
   };
 
   const handleSyncNow = async () => {
-    const res = await syncEngine.runSyncNow();
-    if (!res.executed && res.reason) {
-      Alert.alert('Sync Notice', res.reason);
-    } else {
-      Alert.alert(
-        'Sync Finished',
-        `Uploaded: ${res.uploadedCount}\nDownloaded: ${res.downloadedCount}\nConflicts: ${res.conflictCount}\nFailed: ${res.failedCount}`
-      );
+    setSyncFeedback({ tone: 'info', message: 'Starting synchronization...' });
+    try {
+      const res = await syncEngine.runSyncNow();
+      if (!res.executed) {
+        const msg = res.reason || 'Synchronization did not run.';
+        setSyncFeedback({ tone: 'error', message: msg });
+        showNotice('Sync Notice', msg);
+      } else {
+        const msg = `Uploaded: ${res.uploadedCount} • Downloaded: ${res.downloadedCount} • Conflicts: ${res.conflictCount} • Failed: ${res.failedCount}`;
+        setSyncFeedback({
+          tone: res.failedCount > 0 ? 'error' : 'success',
+          message: res.reason ? `${msg}\n${res.reason}` : msg,
+        });
+        showNotice(
+          'Sync Finished',
+          `Uploaded: ${res.uploadedCount}\nDownloaded: ${res.downloadedCount}\nConflicts: ${res.conflictCount}\nFailed: ${res.failedCount}${res.reason ? `\n\n${res.reason}` : ''}`
+        );
+      }
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Sync failed unexpectedly.';
+      setSyncFeedback({ tone: 'error', message: msg });
+      showNotice('Sync Failed', msg);
+    } finally {
+      await load();
+      bumpRevision();
     }
-    load();
-    bumpRevision();
+  };
+
+  const handleRetryFailedOps = async () => {
+    const count = await syncRepo.retryFailedOperations();
+    await load();
+    if (count > 0) {
+      setSyncFeedback({ tone: 'info', message: `Re-queued ${count} failed item(s). Running sync...` });
+      await handleSyncNow();
+    } else {
+      showNotice('Queue Clean', 'No failed sync items to retry.');
+    }
+  };
+
+  const handleClearFailedOps = async () => {
+    const count = await syncRepo.clearFailedOperations();
+    await load();
+    setSyncFeedback({ tone: 'info', message: `Removed ${count} failed queue item(s).` });
   };
 
   const handleSearchDrive = async () => {
@@ -211,7 +246,7 @@ export default function GoogleDriveSyncScreen() {
     try {
       setDriveResults(await googleDriveApi.searchFiles(driveSearch.trim()));
     } catch (err) {
-      Alert.alert('Drive Search', err instanceof Error ? err.message : 'Search failed.');
+      showNotice('Drive Search', err instanceof Error ? err.message : 'Search failed.');
     }
   };
 
@@ -292,7 +327,7 @@ export default function GoogleDriveSyncScreen() {
               </>
             ) : (
               <View style={{ flex: 1, gap: 8 }}>
-                <View style={{ flexDirection: 'row', gap: 8 }}>
+                <View style={{ flexDirection: 'row', gap: 8, flexWrap: 'wrap' }}>
                   <PrimaryButton title="Connect Google Drive" icon="logo-google" onPress={handleConnect} style={{ flex: 1 }} />
                   <PrimaryButton
                     title="Token Connect"
@@ -301,6 +336,15 @@ export default function GoogleDriveSyncScreen() {
                     onPress={() => setTokenModal(true)}
                   />
                 </View>
+                {settings?.structuredDatabaseBackend !== 'local_sqlite_only' ? (
+                  <PrimaryButton
+                    title={syncingState.isSyncing ? 'Syncing Cloud...' : 'Sync Cloud Database Now'}
+                    icon="sync"
+                    variant="secondary"
+                    disabled={syncingState.isSyncing}
+                    onPress={handleSyncNow}
+                  />
+                ) : null}
                 {oauthRuntime.blockReason ? (
                   <Text style={{ color: colors.warning, fontSize: 11, lineHeight: 16 }}>
                     {oauthRuntime.blockReason}
@@ -318,29 +362,65 @@ export default function GoogleDriveSyncScreen() {
               </View>
             )}
           </View>
-          {syncingState.isSyncing || syncingState.total > 0 || syncingState.uploadedCount > 0 || syncingState.downloadedCount > 0 ? (() => {
+          {syncingState.isSyncing ||
+          syncingState.total > 0 ||
+          syncingState.phase !== 'Idle' ||
+          Boolean(syncFeedback) ? (() => {
             const pct =
               syncingState.total > 0
                 ? Math.min(100, Math.round((syncingState.processed / syncingState.total) * 100))
                 : syncingState.isSyncing
                   ? 35
                   : 100;
+            const barColor =
+              syncingState.phase === 'Error' || syncFeedback?.tone === 'error'
+                ? colors.danger
+                : syncingState.phase === 'Completed'
+                  ? colors.success
+                  : colors.primary;
             return (
-              <View style={{ marginTop: 12 }}>
-                <View style={{ flexDirection: 'row', justifyContent: 'space-between', marginBottom: 4 }}>
-                  <Text style={{ color: colors.primary, fontSize: 12, fontWeight: '700' }}>
-                    {syncingState.phase}: {syncingState.currentItem || 'Up to date'}
+              <View
+                style={{
+                  marginTop: 12,
+                  padding: 12,
+                  borderRadius: 12,
+                  backgroundColor: colors.surfaceMuted,
+                }}
+              >
+                <View style={{ flexDirection: 'row', justifyContent: 'space-between', marginBottom: 6 }}>
+                  <Text style={{ color: barColor, fontSize: 12, fontWeight: '700', flex: 1, marginRight: 8 }}>
+                    {syncingState.phase}: {syncingState.currentItem || syncFeedback?.message || 'Ready'}
                   </Text>
-                  <Text style={{ color: colors.textSecondary, fontSize: 12, fontWeight: '700' }}>
+                  <Text style={{ color: colors.textSecondary, fontSize: 12, fontWeight: '800' }}>
                     {pct}%
                   </Text>
                 </View>
-                <View style={{ height: 8, borderRadius: 999, backgroundColor: colors.surfaceMuted, overflow: 'hidden' }}>
-                  <View style={{ width: `${pct}%`, height: '100%', backgroundColor: colors.primary }} />
+                <View style={{ height: 10, borderRadius: 999, backgroundColor: colors.border, overflow: 'hidden' }}>
+                  <View style={{ width: `${pct}%`, height: '100%', backgroundColor: barColor }} />
                 </View>
-                <Text style={{ color: colors.textMuted, fontSize: 11, marginTop: 4 }}>
+                <Text style={{ color: colors.textMuted, fontSize: 11, marginTop: 6 }}>
                   Processed: {syncingState.processed}/{syncingState.total} • Remaining: {syncingState.remaining} • Uploaded: {syncingState.uploadedCount} • Downloaded: {syncingState.downloadedCount} • Failed: {syncingState.failedCount}
                 </Text>
+                {syncingState.lastError ? (
+                  <Text style={{ color: colors.danger, fontSize: 11, marginTop: 4 }}>
+                    Error: {syncingState.lastError}
+                  </Text>
+                ) : syncFeedback && !syncingState.isSyncing ? (
+                  <Text
+                    style={{
+                      color:
+                        syncFeedback.tone === 'error'
+                          ? colors.danger
+                          : syncFeedback.tone === 'success'
+                            ? colors.success
+                            : colors.textSecondary,
+                      fontSize: 11,
+                      marginTop: 4,
+                    }}
+                  >
+                    {syncFeedback.message}
+                  </Text>
+                ) : null}
               </View>
             );
           })() : null}
@@ -437,7 +517,7 @@ export default function GoogleDriveSyncScreen() {
             onPress={async () => {
               await settingsRepo.updateSettings({ driveRootFolderName: rootFolderName.trim() || 'Sur Sangrah' });
               await refreshSettings();
-              Alert.alert('Updated', 'Root Drive folder preference saved.');
+              showNotice('Updated', 'Root Drive folder preference saved.');
             }}
           />
           {folders.length > 0 ? (
@@ -447,22 +527,90 @@ export default function GoogleDriveSyncScreen() {
           ) : null}
         </Card>
 
-        {/* Pending Queue */}
-        {pendingOps.length > 0 ? (
-          <>
-            <SectionTitle title={`Offline Sync Queue (${pendingOps.length})`} />
-            {pendingOps.slice(0, 10).map((op) => (
-              <Card key={op.id}>
-                <Text style={{ color: colors.text, fontWeight: '700' }}>
-                  {op.operationType} • {op.entityType}
-                </Text>
-                <Text style={{ color: op.lastError ? colors.danger : colors.textSecondary, fontSize: 12 }}>
-                  Status: {op.status} {op.lastError ? `— ${op.lastError}` : ''}
-                </Text>
-              </Card>
-            ))}
-          </>
-        ) : null}
+        {/* Offline Sync Queue (always visible with Retry & Sync controls) */}
+        <SectionTitle title={`Offline Sync Queue (${pendingOps.length})`} />
+        <Card>
+          <View style={{ flexDirection: 'row', gap: 8, flexWrap: 'wrap', marginBottom: pendingOps.length > 0 ? 10 : 0 }}>
+            <PrimaryButton
+              title={syncingState.isSyncing ? 'Syncing...' : 'Run Queue Sync'}
+              icon="sync"
+              disabled={syncingState.isSyncing}
+              onPress={handleSyncNow}
+              style={{ flex: 1 }}
+            />
+            {pendingOps.some((op) => op.status === 'failed') ? (
+              <>
+                <PrimaryButton
+                  title="Retry Failed"
+                  icon="refresh"
+                  variant="secondary"
+                  disabled={syncingState.isSyncing}
+                  onPress={handleRetryFailedOps}
+                />
+                <PrimaryButton
+                  title="Clear Failed"
+                  icon="trash-outline"
+                  variant="outline"
+                  disabled={syncingState.isSyncing}
+                  onPress={handleClearFailedOps}
+                />
+              </>
+            ) : null}
+          </View>
+
+          {pendingOps.length === 0 ? (
+            <Text style={{ color: colors.textSecondary, fontSize: 12, marginTop: 8, lineHeight: 18 }}>
+              No pending offline operations. Any Bhajan, PDF, Audio, Poster, or Event changes made offline queue here and upload automatically when online.
+            </Text>
+          ) : (
+            pendingOps.slice(0, 25).map((op) => {
+              let label = op.entityId;
+              try {
+                const parsed = JSON.parse(op.payloadJson) as { title?: string; name?: string; fileName?: string };
+                label = parsed.title || parsed.name || parsed.fileName || op.entityId;
+              } catch {
+                // ignore malformed JSON
+              }
+              return (
+                <View
+                  key={op.id}
+                  style={{
+                    paddingVertical: 8,
+                    borderTopWidth: StyleSheet.hairlineWidth,
+                    borderTopColor: colors.border,
+                  }}
+                >
+                  <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+                    <Text numberOfLines={1} style={{ color: colors.text, fontWeight: '700', flex: 1 }}>
+                      {op.operationType} • {op.entityType} ({label})
+                    </Text>
+                    <Text
+                      style={{
+                        color:
+                          op.status === 'failed'
+                            ? colors.danger
+                            : op.status === 'in_progress'
+                              ? colors.primary
+                              : colors.warning,
+                        fontSize: 11,
+                        fontWeight: '800',
+                      }}
+                    >
+                      {op.status.toUpperCase()}
+                    </Text>
+                  </View>
+                  {op.lastError ? (
+                    <Text style={{ color: colors.danger, fontSize: 11, marginTop: 2 }}>{op.lastError}</Text>
+                  ) : (
+                    <Text style={{ color: colors.textMuted, fontSize: 11, marginTop: 2 }}>
+                      Queued {formatRelativeDate(op.createdAt)} • Target: {op.targetFolderKey || 'Cloud/Drive'}
+                    </Text>
+                  )}
+                </View>
+              );
+            })
+          )}
+        </Card>
 
         {/* Drive Content Search */}
         {account ? (
