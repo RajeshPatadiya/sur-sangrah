@@ -46,6 +46,7 @@ jest.mock('expo-secure-store', () => ({
   deleteItemAsync: jest.fn(async () => undefined),
 }));
 
+import { APP_CONFIG } from '@/config/appConfig';
 import { setDatabaseAdapter } from '@/db/client';
 import { initializeDatabase, resetDatabaseInitFlag } from '@/db/migrations';
 import { musicRepo } from '@/db/repositories/musicRepo';
@@ -53,7 +54,13 @@ import { pdfRepo } from '@/db/repositories/pdfRepo';
 import { settingsRepo } from '@/db/repositories/settingsRepo';
 import { syncRepo } from '@/db/repositories/syncRepo';
 import { SCHEMA_V1_SQL } from '@/db/schema';
-import type { DriveClient, DriveFileMeta } from '@/services/googleDriveApi';
+import {
+  DriveAccessScopeError,
+  isDriveReadScopeErrorMessage,
+  type DriveClient,
+  type DriveFileMeta,
+} from '@/services/googleDriveApi';
+import { tokenScopeIncludesDirectDriveRead } from '@/services/googleDriveAuth';
 import { syncEngine, type SyncProgressState } from '@/services/syncEngine';
 import { createSqlJsTestAdapter } from './helpers/sqlJsAdapter';
 
@@ -276,5 +283,32 @@ describe('Sync progress tracking, direct Drive discovery, and offline queue reco
     expect(cleared).toBe(1);
     pending = await syncRepo.listPendingOperations();
     expect(pending.some((p) => p.id === op!.id)).toBe(false);
+  });
+
+  test('OAuth config includes drive.readonly for direct Drive uploads and detects 403 app-access errors', () => {
+    expect(APP_CONFIG.oauth.scopes).toContain('https://www.googleapis.com/auth/drive.file');
+    expect(APP_CONFIG.oauth.scopes).toContain('https://www.googleapis.com/auth/drive.readonly');
+
+    expect(
+      tokenScopeIncludesDirectDriveRead(
+        'openid profile email https://www.googleapis.com/auth/drive.file https://www.googleapis.com/auth/drive.readonly'
+      )
+    ).toBe(true);
+    expect(
+      tokenScopeIncludesDirectDriveRead(
+        'openid email https://www.googleapis.com/auth/drive.file https://www.googleapis.com/auth/drive.metadata.readonly'
+      )
+    ).toBe(false);
+
+    expect(
+      isDriveReadScopeErrorMessage(
+        'The user has not granted the app 289432203259 read access to the file 1mHcST3Q0AcQswUxv6lrD2qukRCwLiyao.'
+      )
+    ).toBe(true);
+    expect(isDriveReadScopeErrorMessage('Network offline')).toBe(false);
+
+    const err = new DriveAccessScopeError('Needs direct read scope', '1mHcST3Q0AcQswUxv6lrD2qukRCwLiyao');
+    expect(err.fileId).toBe('1mHcST3Q0AcQswUxv6lrD2qukRCwLiyao');
+    expect(err.name).toBe('DriveAccessScopeError');
   });
 });

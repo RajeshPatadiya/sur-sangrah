@@ -115,7 +115,7 @@ export const APP_CONFIG = {
       'profile',
       'email',
       'https://www.googleapis.com/auth/drive.file',
-      'https://www.googleapis.com/auth/drive.metadata.readonly',
+      'https://www.googleapis.com/auth/drive.readonly',
     ],
   },
   posterAiEndpoint: process.env.EXPO_PUBLIC_POSTER_AI_ENDPOINT || '',

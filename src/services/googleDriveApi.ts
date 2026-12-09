@@ -7,6 +7,25 @@ import { getValidAccessToken } from './googleDriveAuth';
 const DRIVE_API = 'https://www.googleapis.com/drive/v3';
 const DRIVE_UPLOAD_API = 'https://www.googleapis.com/upload/drive/v3';
 
+export class DriveAccessScopeError extends Error {
+  readonly fileId: string;
+  constructor(message: string, fileId: string) {
+    super(message);
+    this.name = 'DriveAccessScopeError';
+    this.fileId = fileId;
+  }
+}
+
+export function isDriveReadScopeErrorMessage(msg: string): boolean {
+  const lower = msg.toLowerCase();
+  return (
+    lower.includes('has not granted the app') ||
+    lower.includes('insufficientpermissions') ||
+    lower.includes('drive read access') ||
+    lower.includes('drive.readonly')
+  );
+}
+
 export interface DriveFileMeta {
   id: string;
   name: string;
@@ -396,7 +415,23 @@ export const googleDriveApi: DriveClient = {
     const headers = await authHeaders();
     if (Platform.OS === 'web') {
       const res = await fetch(`${DRIVE_API}/files/${fileId}?alt=media`, { headers });
-      if (!res.ok) throw new Error(`Drive download failed (${res.status})`);
+      if (!res.ok) {
+        let detail = `Drive download failed (${res.status})`;
+        try {
+          const text = await res.text();
+          const parsed = JSON.parse(text) as { error?: { message?: string } };
+          if (parsed?.error?.message) detail = parsed.error.message;
+        } catch {
+          // keep fallback detail
+        }
+        if (res.status === 403 && isDriveReadScopeErrorMessage(detail)) {
+          throw new DriveAccessScopeError(
+            'Google Drive blocked reading this directly-uploaded file because your current session only has app-created file permission (drive.file). Re-authorize Google Drive once with Read Access (drive.readonly) to open direct Drive uploads.',
+            fileId
+          );
+        }
+        throw new Error(detail);
+      }
       const blob = await res.blob();
       if (blob.size <= 18 * 1024 * 1024 && typeof FileReader !== 'undefined') {
         const dataUri = await new Promise<string>((resolve, reject) => {
@@ -415,12 +450,23 @@ export const googleDriveApi: DriveClient = {
     if (!destFile.parentDirectory.exists) {
       destFile.parentDirectory.create({ intermediates: true, idempotent: true });
     }
-    const downloaded = await File.downloadFileAsync(
-      `${DRIVE_API}/files/${fileId}?alt=media`,
-      destFile,
-      { headers, idempotent: true }
-    );
-    return downloaded.uri;
+    try {
+      const downloaded = await File.downloadFileAsync(
+        `${DRIVE_API}/files/${fileId}?alt=media`,
+        destFile,
+        { headers, idempotent: true }
+      );
+      return downloaded.uri;
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Drive download failed';
+      if (msg.includes('403') || isDriveReadScopeErrorMessage(msg)) {
+        throw new DriveAccessScopeError(
+          'Google Drive blocked reading this directly-uploaded file because your current session only has app-created file permission (drive.file). Re-authorize Google Drive once with Read Access (drive.readonly) to open direct Drive uploads.',
+          fileId
+        );
+      }
+      throw err;
+    }
   },
 
   async getFileMetadata(fileId: string): Promise<DriveFileMeta> {

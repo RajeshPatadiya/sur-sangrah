@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   FlatList,
   Modal,
+  Platform,
   Pressable,
   StyleSheet,
   Text,
@@ -10,7 +11,7 @@ import {
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
-import { useLocalSearchParams } from 'expo-router';
+import { router, useLocalSearchParams } from 'expo-router';
 import { getDocumentFileUri, localFileExists } from '@/utils/platformFile';
 import { showNotice } from '@/utils/confirmDialog';
 import { AddToPerformanceModal } from '@/components/AddToPerformanceModal';
@@ -20,7 +21,8 @@ import { activityRepo } from '@/db/repositories/activityRepo';
 import { favoriteRepo } from '@/db/repositories/favoriteRepo';
 import { pdfRepo } from '@/db/repositories/pdfRepo';
 import { SEED_IDS } from '@/db/seed';
-import { googleDriveApi } from '@/services/googleDriveApi';
+import { DriveAccessScopeError, googleDriveApi, isDriveReadScopeErrorMessage } from '@/services/googleDriveApi';
+import { hasDirectDriveReadScope, startWebGoogleImplicitSignIn } from '@/services/googleDriveAuth';
 import { useAppStore } from '@/stores/useAppStore';
 import { canPerformCapability, useAuthStore } from '@/stores/useAuthStore';
 import { useTheme } from '@/theme/ThemeProvider';
@@ -55,6 +57,10 @@ export default function PdfReaderScreen() {
   const canViewDrm = canPerformCapability(cloudUser, effectivePerms, 'canViewDrmContent');
   const [perfModalVisible, setPerfModalVisible] = useState(false);
   const [downloading, setDownloading] = useState(false);
+  const [downloadError, setDownloadError] = useState<{
+    message: string;
+    needsDriveReadScope: boolean;
+  } | null>(null);
 
   const loadBook = useCallback(async () => {
     if (!id) return;
@@ -87,12 +93,13 @@ export default function PdfReaderScreen() {
     }
   };
 
-  const handleDownloadForOffline = useCallback(async (streamOnly = false) => {
+  const handleDownloadForOffline = useCallback(async (streamOnly = false, fromAuto = false) => {
     if (!book?.cloudFileId) return;
     if (!streamOnly && book.isDrmProtected && !canDownloadDrm) {
       streamOnly = true;
     }
     setDownloading(true);
+    setDownloadError(null);
     try {
       const destUri = getDocumentFileUri('pdf_books', `${book.id}.pdf`);
       const uri = await googleDriveApi.downloadFileToLocal(book.cloudFileId, destUri);
@@ -103,8 +110,13 @@ export default function PdfReaderScreen() {
         bumpRevision();
       }
     } catch (err) {
-      if (!autoStreamTriedRef.current) {
-        showNotice('Stream / Download Error', err instanceof Error ? err.message : 'Unable to open PDF from Drive.');
+      const msg = err instanceof Error ? err.message : 'Unable to open PDF from Drive.';
+      const hasRead = await hasDirectDriveReadScope().catch(() => false);
+      const needsScope =
+        err instanceof DriveAccessScopeError || isDriveReadScopeErrorMessage(msg) || !hasRead;
+      setDownloadError({ message: msg, needsDriveReadScope: needsScope });
+      if (!fromAuto) {
+        showNotice('Google Drive Access Error', msg);
       }
     } finally {
       setDownloading(false);
@@ -116,7 +128,7 @@ export default function PdfReaderScreen() {
     if (localFileExists(book.localPath) || !book.cloudFileId) return;
     autoStreamTriedRef.current = true;
     const streamOnly = Boolean(book.isDrmProtected && !canDownloadDrm);
-    void Promise.resolve().then(() => handleDownloadForOffline(streamOnly));
+    void Promise.resolve().then(() => handleDownloadForOffline(streamOnly, true));
   }, [book, canDownloadDrm, handleDownloadForOffline]);
 
   const handleBookmarkPage = async () => {
@@ -297,8 +309,50 @@ export default function PdfReaderScreen() {
                 title={downloading ? 'Loading...' : isDrmLocked ? 'Stream Book In-App' : 'Download & Open Book'}
                 icon="cloud-download"
                 disabled={downloading}
-                onPress={() => void handleDownloadForOffline(isDrmLocked)}
+                onPress={() => void handleDownloadForOffline(isDrmLocked, false)}
               />
+            ) : null}
+            {downloadError ? (
+              <View
+                style={{
+                  marginTop: 14,
+                  padding: 12,
+                  borderRadius: 12,
+                  backgroundColor: `${colors.danger}16`,
+                  borderWidth: 1,
+                  borderColor: `${colors.danger}40`,
+                  maxWidth: 440,
+                  gap: 10,
+                }}
+              >
+                <Text style={{ color: colors.danger, fontSize: 12, fontWeight: '700', textAlign: 'center', lineHeight: 18 }}>
+                  {downloadError.message}
+                </Text>
+                {downloadError.needsDriveReadScope ? (
+                  <PrimaryButton
+                    title="Grant Drive Read Access & Retry"
+                    icon="logo-google"
+                    variant="secondary"
+                    onPress={() => {
+                      if (Platform.OS === 'web') {
+                        try {
+                          startWebGoogleImplicitSignIn(undefined, {
+                            promptConsent: true,
+                            returnToPath: `/pdf/${book.id}?page=${currentPage}`,
+                          });
+                        } catch (err) {
+                          showNotice(
+                            'Google Drive Reconnect',
+                            err instanceof Error ? err.message : 'Open Cloud Storage & Sync to reconnect Google Drive.'
+                          );
+                        }
+                      } else {
+                        router.push('/drive' as never);
+                      }
+                    }}
+                  />
+                ) : null}
+              </View>
             ) : null}
           </View>
         ) : (

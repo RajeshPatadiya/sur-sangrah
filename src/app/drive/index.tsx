@@ -27,6 +27,7 @@ import {
   disconnectGoogleDrive,
   getGoogleOAuthRuntimeConfig,
   GOOGLE_DISCOVERY,
+  hasDirectDriveReadScope,
   startWebGoogleImplicitSignIn,
 } from '@/services/googleDriveAuth';
 import { describeStorageMode } from '@/services/storageBackends/backendRegistry';
@@ -56,6 +57,7 @@ export default function GoogleDriveSyncScreen() {
   const [tokenModal, setTokenModal] = useState(false);
   const [manualToken, setManualToken] = useState('');
   const [connectingToken, setConnectingToken] = useState(false);
+  const [hasDirectReadScope, setHasDirectReadScope] = useState(true);
   const [authNotice, setAuthNotice] = useState<string | null>(null);
   const [syncFeedback, setSyncFeedback] = useState<{
     tone: 'info' | 'success' | 'error';
@@ -80,18 +82,20 @@ export default function GoogleDriveSyncScreen() {
   );
 
   const load = useCallback(async () => {
-    const [acc, sum, flds, ops, confs] = await Promise.all([
+    const [acc, sum, flds, ops, confs, readScopeOk] = await Promise.all([
       syncRepo.getDriveAccount(),
       syncRepo.getDashboardSummary(),
       syncRepo.listDriveFolders(),
       syncRepo.listPendingOperations(),
       syncRepo.listConflicts(),
+      hasDirectDriveReadScope(),
     ]);
     setAccount(acc);
     setSummary(sum);
     setFolders(flds);
     setPendingOps(ops);
     setConflicts(confs);
+    setHasDirectReadScope(readScopeOk);
   }, []);
 
   useEffect(() => {
@@ -108,7 +112,10 @@ export default function GoogleDriveSyncScreen() {
           await enableBackgroundSyncSchedule();
           await syncEngine.runSyncNow().catch(() => undefined);
           bumpRevision();
-          load();
+          await load();
+          if (res.returnToPath && res.returnToPath.startsWith('/')) {
+            router.replace(res.returnToPath as never);
+          }
         })
         .catch((err) => {
           setAuthNotice(err instanceof Error ? err.message : 'Unable to finish Google Sign-In.');
@@ -168,7 +175,7 @@ export default function GoogleDriveSyncScreen() {
     }
     if (Platform.OS === 'web') {
       try {
-        startWebGoogleImplicitSignIn(oauthRuntime.redirectUri);
+        startWebGoogleImplicitSignIn(oauthRuntime.redirectUri, { promptConsent: true });
       } catch (err) {
         setAuthNotice(err instanceof Error ? err.message : 'Unable to start Google Sign-In.');
       }
@@ -362,6 +369,29 @@ export default function GoogleDriveSyncScreen() {
               </View>
             )}
           </View>
+          {account && !hasDirectReadScope ? (
+            <View
+              style={{
+                marginTop: 12,
+                padding: 12,
+                borderRadius: 12,
+                backgroundColor: `${colors.warning}1A`,
+                borderWidth: 1,
+                borderColor: `${colors.warning}50`,
+                gap: 8,
+              }}
+            >
+              <Text style={{ color: colors.warning, fontSize: 12, fontWeight: '700', lineHeight: 17 }}>
+                Your Drive connection does not include direct-upload read permission (drive.readonly). Files uploaded manually outside the app will fail with 403 until you re-authorize.
+              </Text>
+              <PrimaryButton
+                title="Grant Direct Drive Read Access"
+                icon="shield-checkmark-outline"
+                variant="secondary"
+                onPress={handleConnect}
+              />
+            </View>
+          ) : null}
           {syncingState.isSyncing ||
           syncingState.total > 0 ||
           syncingState.phase !== 'Idle' ||
@@ -691,8 +721,8 @@ export default function GoogleDriveSyncScreen() {
             <Text style={{ color: colors.text, fontWeight: '800', fontSize: 17 }}>
               Connect Google Drive via Token
             </Text>
-            <Text style={{ color: colors.textSecondary, fontSize: 12, lineHeight: 18 }}>
-              Google blocks exp:// redirect URIs in Expo Go (Error 400). Use the standalone IPA/APK build for 1-tap OAuth, OR paste a Google OAuth Access Token (scopes: drive.file + userinfo.email) generated from Google OAuth 2.0 Playground.
+              <Text style={{ color: colors.textSecondary, fontSize: 12, lineHeight: 18 }}>
+              Google blocks exp:// redirect URIs in Expo Go (Error 400). Use the standalone IPA/APK build for 1-tap OAuth, OR paste a Google OAuth Access Token (scopes: drive.file + drive.readonly + userinfo.email) generated from Google OAuth 2.0 Playground.
             </Text>
             <PrimaryButton
               title="Open OAuth 2.0 Playground"
@@ -700,7 +730,7 @@ export default function GoogleDriveSyncScreen() {
               icon="open-outline"
               onPress={() =>
                 WebBrowser.openBrowserAsync(
-                  'https://developers.google.com/oauthplayground/#step1&scopes=https%3A%2F%2Fwww.googleapis.com%2Fauth%2Fdrive.file%20https%3A%2F%2Fwww.googleapis.com%2Fauth%2Fuserinfo.email%20https%3A%2F%2Fwww.googleapis.com%2Fauth%2Fuserinfo.profile'
+                  'https://developers.google.com/oauthplayground/#step1&scopes=https%3A%2F%2Fwww.googleapis.com%2Fauth%2Fdrive.file%20https%3A%2F%2Fwww.googleapis.com%2Fauth%2Fdrive.readonly%20https%3A%2F%2Fwww.googleapis.com%2Fauth%2Fuserinfo.email%20https%3A%2F%2Fwww.googleapis.com%2Fauth%2Fuserinfo.profile'
                 )
               }
             />

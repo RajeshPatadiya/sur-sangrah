@@ -18,7 +18,6 @@ import { AppHeader, Card, Chip, EmptyState, PrimaryButton, SearchInput } from '@
 import { taalKitRepo } from '@/db/repositories/taalKitRepo';
 import { trashRepo } from '@/db/repositories/trashRepo';
 import { audioPlayerService } from '@/services/audioPlayerService';
-import { getValidAccessToken } from '@/services/googleDriveAuth';
 import { googleDriveApi } from '@/services/googleDriveApi';
 import { syncEngine } from '@/services/syncEngine';
 import { useAppStore } from '@/stores/useAppStore';
@@ -90,24 +89,12 @@ export default function TaalKitScreen() {
     if (item.cloudFileId && !item.cloudFileId.includes(':')) {
       setLoadingId(item.id);
       try {
-        if (Platform.OS === 'web') {
-          const token = await getValidAccessToken();
-          if (token) {
-            const res = await fetch(
-              `https://www.googleapis.com/drive/v3/files/${item.cloudFileId}?alt=media`,
-              { headers: { Authorization: `Bearer ${token}` } }
-            );
-            if (res.ok) {
-              const blob = await res.blob();
-              return URL.createObjectURL(blob);
-            }
-          }
-        }
         const ext = item.mediaType === 'video' ? 'mp4' : 'mp3';
         const dest = getDocumentFileUri('taal_kit_cache', `${item.id}.${ext}`);
         const uri = await googleDriveApi.downloadFileToLocal(item.cloudFileId, dest);
         // App-private cache only; do not expose as user download if DRM protected
         await taalKitRepo.update(item.id, { localPath: uri, isDownloaded: true });
+        bumpRevision();
         return uri;
       } finally {
         setLoadingId(null);

@@ -16,6 +16,7 @@ try {
 
 const SECURE_KEY_TOKENS = 'sur_sangrah_google_oauth_tokens';
 const WEB_OAUTH_STATE_KEY = 'sur_sangrah_web_oauth_state';
+const WEB_OAUTH_RETURN_TO_KEY = 'sur_sangrah_web_oauth_return_to';
 
 export interface StoredOAuthTokens {
   accessToken: string;
@@ -126,6 +127,20 @@ export async function saveStoredTokens(tokens: StoredOAuthTokens): Promise<void>
   await setSecureItem(SECURE_KEY_TOKENS, JSON.stringify(tokens), 'session');
 }
 
+export function tokenScopeIncludesDirectDriveRead(scope: string | null | undefined): boolean {
+  if (!scope) return false;
+  const parts = scope.trim().split(/\s+/);
+  return (
+    parts.includes('https://www.googleapis.com/auth/drive.readonly') ||
+    parts.includes('https://www.googleapis.com/auth/drive')
+  );
+}
+
+export async function hasDirectDriveReadScope(): Promise<boolean> {
+  const tokens = await getStoredTokens();
+  return tokenScopeIncludesDirectDriveRead(tokens?.scope);
+}
+
 export async function clearStoredTokens(): Promise<void> {
   await deleteSecureItem(SECURE_KEY_TOKENS, 'session');
 }
@@ -203,7 +218,7 @@ async function fetchAndSaveGoogleProfile(accessToken: string): Promise<DriveAcco
 
   if (!userRes.ok && !aboutRes.ok) {
     await clearStoredTokens();
-    throw new Error('Google rejected this OAuth token. Ensure drive.file and userinfo scopes are enabled.');
+    throw new Error('Google rejected this OAuth token. Ensure drive.file, drive.readonly, and userinfo scopes are enabled.');
   }
 
   const userJson = userRes.ok
@@ -287,7 +302,10 @@ export function generateWebOAuthState(): string {
  * or confidential Web Client code exchange without exposing client_secret.
  * Same-tab OAuth 2.0 token flow avoids both issues cleanly on static web hosts.
  */
-export function buildWebGoogleImplicitAuthUrl(redirectUri?: string): {
+export function buildWebGoogleImplicitAuthUrl(
+  redirectUri?: string,
+  options?: { promptConsent?: boolean }
+): {
   authUrl: string;
   state: string;
   redirectUri: string;
@@ -306,7 +324,7 @@ export function buildWebGoogleImplicitAuthUrl(redirectUri?: string): {
     response_type: 'token',
     scope: APP_CONFIG.oauth.scopes.join(' '),
     include_granted_scopes: 'true',
-    prompt: 'select_account',
+    prompt: options?.promptConsent ? 'consent select_account' : 'select_account',
     state,
   });
   return {
@@ -316,12 +334,22 @@ export function buildWebGoogleImplicitAuthUrl(redirectUri?: string): {
   };
 }
 
-export function startWebGoogleImplicitSignIn(redirectUri?: string): void {
+export function startWebGoogleImplicitSignIn(
+  redirectUri?: string,
+  options?: { promptConsent?: boolean; returnToPath?: string }
+): void {
   if (typeof window === 'undefined') {
     throw new Error('Web OAuth redirect is only available in a browser.');
   }
-  const { authUrl, state } = buildWebGoogleImplicitAuthUrl(redirectUri);
+  const { authUrl, state } = buildWebGoogleImplicitAuthUrl(redirectUri, {
+    promptConsent: options?.promptConsent,
+  });
   window.sessionStorage.setItem(WEB_OAUTH_STATE_KEY, state);
+  if (options?.returnToPath) {
+    window.sessionStorage.setItem(WEB_OAUTH_RETURN_TO_KEY, options.returnToPath);
+  } else {
+    window.sessionStorage.removeItem(WEB_OAUTH_RETURN_TO_KEY);
+  }
   window.location.assign(authUrl);
 }
 
@@ -329,6 +357,7 @@ export async function consumeWebOAuthHashCallback(): Promise<{
   handled: boolean;
   account?: DriveAccount;
   error?: string;
+  returnToPath?: string;
 }> {
   if (Platform.OS !== 'web' || typeof window === 'undefined') {
     return { handled: false };
@@ -347,8 +376,10 @@ export async function consumeWebOAuthHashCallback(): Promise<{
     return { handled: false };
   }
 
+  const returnToPath = window.sessionStorage.getItem(WEB_OAUTH_RETURN_TO_KEY) || undefined;
   window.history.replaceState(null, '', `${window.location.pathname}${window.location.search}`);
   window.sessionStorage.removeItem(WEB_OAUTH_STATE_KEY);
+  window.sessionStorage.removeItem(WEB_OAUTH_RETURN_TO_KEY);
 
   const returnedState = params.get('state');
   if (expectedState && returnedState !== expectedState) {
@@ -371,7 +402,7 @@ export async function consumeWebOAuthHashCallback(): Promise<{
   };
   await saveStoredTokens(tokens);
   const account = await fetchAndSaveGoogleProfile(accessToken);
-  return { handled: true, account };
+  return { handled: true, account, returnToPath };
 }
 
 export async function disconnectGoogleDrive(): Promise<void> {
