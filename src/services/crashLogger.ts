@@ -15,6 +15,7 @@ export interface CrashDeviceInfo {
   screen: string;
   scale: number;
   isTablet: boolean;
+  formFactor: 'desktop' | 'tablet' | 'phone';
   appVersion: string;
   executionEnv: string;
 }
@@ -56,12 +57,20 @@ export function getCrashDeviceInfo(): CrashDeviceInfo {
     // Ignore early Dimensions read failures
   }
   const minSide = Math.min(width, height);
+  const isDesktopWeb = Platform.OS === 'web' && width >= 1024;
+  const isTablet = !isDesktopWeb && minSide >= 600;
+  const formFactor: CrashDeviceInfo['formFactor'] = isDesktopWeb
+    ? 'desktop'
+    : isTablet
+      ? 'tablet'
+      : 'phone';
   return {
     os: Platform.OS,
     osVersion: String(Platform.Version ?? 'unknown'),
     screen: `${width}x${height}`,
     scale,
-    isTablet: minSide >= 600,
+    isTablet,
+    formFactor,
     appVersion: String(Constants.expoConfig?.version || '1.0.0'),
     executionEnv: String(Constants.executionEnvironment || 'standalone'),
   };
@@ -216,11 +225,17 @@ export async function clearCrashReports(): Promise<void> {
 }
 
 export function formatCrashReportText(entry: CrashReportEntry): string {
+  const formLabel =
+    entry.device.formFactor === 'desktop'
+      ? 'Desktop / Laptop'
+      : entry.device.isTablet
+        ? 'Tablet'
+        : 'Phone';
   const lines = [
     `=== Sur Sangrah Crash Report ===`,
     `Time: ${entry.timestamp}`,
     `Source: ${entry.source} (fatal=${entry.isFatal})`,
-    `Device: ${entry.device.os} ${entry.device.osVersion} | Screen: ${entry.device.screen} (${entry.device.scale}x) | Tablet: ${entry.device.isTablet ? 'Yes' : 'No'}`,
+    `Device: ${entry.device.os} ${entry.device.osVersion} | Screen: ${entry.device.screen} (${entry.device.scale}x) | Form: ${formLabel}`,
     `App Version: ${entry.device.appVersion} | Env: ${entry.device.executionEnv}`,
     `Error: ${entry.name}: ${entry.message}`,
     ``,
@@ -261,15 +276,19 @@ export function installGlobalCrashHandlers(): void {
     onunhandledrejection?: ((event: { reason?: unknown }) => void) | null;
   };
 
-  if (g.ErrorUtils?.setGlobalHandler) {
+  if (Platform.OS !== 'web' && g.ErrorUtils?.setGlobalHandler) {
     const prevHandler = g.ErrorUtils.getGlobalHandler?.();
     g.ErrorUtils.setGlobalHandler((error: unknown, isFatal?: boolean) => {
+      // Metro's lazy asyncRequire throws 'Requiring unknown module "..."' internally inside try/catch; never swallow it
+      const msg = error instanceof Error ? error.message : String(error ?? '');
+      if (msg.includes('Requiring unknown module')) {
+        throw error;
+      }
       recordCrashReport({
         error,
         source: 'global_js',
         isFatal: isFatal ?? true,
       });
-      // Allow UI ErrorBoundary recovery overlay to render; only invoke previous handler if non-fatal or in dev
       if (!isFatal && prevHandler) {
         try {
           prevHandler(error, isFatal);
@@ -281,6 +300,23 @@ export function installGlobalCrashHandlers(): void {
   }
 
   if (typeof g.addEventListener === 'function') {
+    if (Platform.OS === 'web') {
+      try {
+        g.addEventListener('error', (event: unknown) => {
+          const ev = event as { error?: unknown; message?: string };
+          const err = ev?.error ?? ev?.message;
+          const msg = err instanceof Error ? err.message : String(err ?? '');
+          if (!msg || msg.includes('Requiring unknown module')) return;
+          recordCrashReport({
+            error: err,
+            source: 'global_js',
+            isFatal: true,
+          });
+        });
+      } catch {
+        // Ignore
+      }
+    }
     try {
       g.addEventListener('unhandledrejection', (event: unknown) => {
         const reason =

@@ -114,7 +114,12 @@ export default function AccessLogsAnalyticsScreen() {
                           </Text>
                           <Text style={{ color: colors.textMuted, fontSize: 11, marginTop: 2 }}>
                             {formatRelativeDate(c.timestamp)} • {c.source} • {c.device.os.toUpperCase()} {c.device.osVersion} •{' '}
-                            {c.device.isTablet ? 'Tablet' : 'Phone'} ({c.device.screen})
+                            {c.device.formFactor === 'desktop'
+                              ? 'Desktop'
+                              : c.device.isTablet
+                                ? 'Tablet'
+                                : 'Phone'}{' '}
+                            ({c.device.screen})
                           </Text>
                         </View>
                         <Ionicons

@@ -36,15 +36,17 @@ export function AppHeader({
   subtitle,
   showBack = false,
   showHome = showBack,
+  showThemeToggle = true,
   rightAction,
 }: {
   title: string;
   subtitle?: string;
   showBack?: boolean;
   showHome?: boolean;
+  showThemeToggle?: boolean;
   rightAction?: React.ReactNode;
 }) {
-  const { colors, gujaratiFontBold } = useTheme();
+  const { isDark, colors, gujaratiFontBold, toggleTheme } = useTheme();
   return (
     <View style={[styles.header, { backgroundColor: colors.surface, borderBottomColor: colors.border }]}>
       <View style={styles.headerLeft}>
@@ -80,7 +82,24 @@ export function AppHeader({
           ) : null}
         </View>
       </View>
-      <View style={styles.headerRight}>{rightAction}</View>
+      <View style={[styles.headerRight, { flexDirection: 'row', alignItems: 'center', gap: 6 }]}>
+        {showThemeToggle ? (
+          <Pressable
+            onPress={() => {
+              void toggleTheme();
+            }}
+            style={({ pressed }) => [styles.iconBtn, { backgroundColor: colors.surfaceMuted, opacity: pressed ? 0.7 : 1 }]}
+            accessibilityLabel={isDark ? 'Switch to Light Mode' : 'Switch to Dark Mode'}
+          >
+            <Ionicons
+              name={isDark ? 'sunny' : 'moon'}
+              size={18}
+              color={isDark ? colors.gold : colors.primary}
+            />
+          </Pressable>
+        ) : null}
+        {rightAction}
+      </View>
     </View>
   );
 }

@@ -81,7 +81,7 @@ describe('crashLogger global stack trace & tablet reporting', () => {
 
     const reportText = formatCrashReportText(recorded);
     expect(reportText).toContain('=== Sur Sangrah Crash Report ===');
-    expect(reportText).toContain('Tablet: Yes');
+    expect(reportText).toContain('Form: Tablet');
     expect(reportText).toContain('--- Stack Trace ---');
     expect(reportText).toContain('--- Component Stack ---');
     expect(reportText).toContain('--- Startup Breadcrumbs ---');

@@ -65,7 +65,7 @@ const SHORTCUT_CATALOG: Record<string, ShortcutMeta> = {
 };
 
 export default function HomeDashboardScreen() {
-  const { colors, gujaratiFontBold, gujaratiFontRegular } = useTheme();
+  const { isDark, colors, gujaratiFontBold, gujaratiFontRegular, toggleTheme } = useTheme();
   const { width } = useWindowDimensions();
   const settings = useAppStore((s) => s.settings);
   const dataRevision = useAppStore((s) => s.dataRevision);
@@ -232,6 +232,19 @@ export default function HomeDashboardScreen() {
                 <Ionicons name="settings-outline" size={19} color={colors.text} />
               </Pressable>
             ) : null}
+            <Pressable
+              onPress={() => {
+                void toggleTheme();
+              }}
+              style={[styles.roundBtn, { backgroundColor: colors.surface, borderColor: colors.border }]}
+              accessibilityLabel={isDark ? 'Switch to Light Mode' : 'Switch to Dark Mode'}
+            >
+              <Ionicons
+                name={isDark ? 'sunny' : 'moon'}
+                size={19}
+                color={isDark ? colors.gold : colors.primary}
+              />
+            </Pressable>
           </View>
         </View>
 
@@ -379,7 +392,7 @@ export default function HomeDashboardScreen() {
                     </Pressable>
                   ) : null}
                 </View>
-                <Text style={{ color: '#FDE68A', fontSize: 11, fontWeight: '700', marginBottom: 4 }}>
+                <Text style={{ color: '#FDE68A', fontSize: 12, fontWeight: '700', marginBottom: 8 }}>
                   {prahar.nextPrahar?.name}
                 </Text>
                 <View style={styles.raagChipWrap}>
@@ -641,31 +654,35 @@ const styles = StyleSheet.create({
   upcomingTag: { color: '#FCD34D', fontSize: 10, fontWeight: '900', letterSpacing: 0.6 },
   upcomingTitle: { color: '#FFFFFF', fontSize: 15, fontWeight: '800', marginTop: 2 },
   upcomingMeta: { color: '#FDE68A', fontSize: 12, marginTop: 1 },
-  praharCard: { borderRadius: 18, padding: 16, marginBottom: 8 },
-  praharHeader: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 6 },
+  praharCard: { borderRadius: 18, padding: 18, marginBottom: 10 },
+  praharHeader: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 },
   praharBadge: { flexDirection: 'row', alignItems: 'center', gap: 6 },
   praharBadgeText: { color: '#FCD34D', fontSize: 11, fontWeight: '800', letterSpacing: 0.6 },
   configureLink: { color: '#FDE68A', fontSize: 12, fontWeight: '700', textDecorationLine: 'underline' },
   praharTitle: { color: '#FFFFFF', fontSize: 22, fontWeight: '800' },
-  praharSubtitle: { color: '#E2E8F0', fontSize: 12, marginTop: 2, marginBottom: 12 },
-  praharGrid: { flexDirection: 'row', gap: 10 },
+  praharSubtitle: { color: '#E2E8F0', fontSize: 12, marginTop: 3, marginBottom: 14 },
+  praharGrid: { flexDirection: 'row', gap: 12 },
   praharBox: {
     flex: 1,
     backgroundColor: 'rgba(255,255,255,0.1)',
-    borderRadius: 12,
-    padding: 10,
+    borderRadius: 14,
+    borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.16)',
+    padding: 14,
   },
-  praharBoxLabel: { color: '#FDE68A', fontSize: 11, fontWeight: '700', marginBottom: 3 },
-  praharBoxHdr: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 4, gap: 4 },
+  praharBoxLabel: { color: '#FDE68A', fontSize: 12, fontWeight: '800' },
+  praharBoxHdr: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 10, gap: 8 },
   viewAllLink: { color: '#FCD34D', fontSize: 11, fontWeight: '800', textDecorationLine: 'underline' },
-  raagChipWrap: { flexDirection: 'row', flexWrap: 'wrap', gap: 4 },
+  raagChipWrap: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginTop: 2, paddingBottom: 2 },
   miniRaagPill: {
-    backgroundColor: 'rgba(255,255,255,0.14)',
-    paddingHorizontal: 7,
-    paddingVertical: 3,
-    borderRadius: 8,
+    backgroundColor: 'rgba(255,255,255,0.16)',
+    borderWidth: 1,
+    borderColor: 'rgba(252,211,77,0.28)',
+    paddingHorizontal: 12,
+    paddingVertical: 7,
+    borderRadius: 10,
   },
-  miniRaagText: { color: '#FFFFFF', fontSize: 10, fontWeight: '600' },
+  miniRaagText: { color: '#FFFFFF', fontSize: 11.5, fontWeight: '700', letterSpacing: 0.2 },
   praharBoxValue: { color: '#FFFFFF', fontSize: 12, fontWeight: '600', lineHeight: 17 },
   praharQuickBtns: { flexDirection: 'row', gap: 10, marginTop: 12 },
   praharActionPill: {

@@ -97,7 +97,12 @@ export class ErrorBoundary extends React.Component<{ children: React.ReactNode }
             </Text>
             <Text style={styles.meta}>
               {entry.device.os.toUpperCase()} {entry.device.osVersion} • {entry.device.screen} •{' '}
-              {entry.device.isTablet ? 'Tablet' : 'Phone'} • v{entry.device.appVersion}
+              {entry.device.formFactor === 'desktop'
+                ? 'Desktop'
+                : entry.device.isTablet
+                  ? 'Tablet'
+                  : 'Phone'}{' '}
+              • v{entry.device.appVersion}
             </Text>
           </View>
 
