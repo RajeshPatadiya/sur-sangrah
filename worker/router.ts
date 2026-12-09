@@ -996,6 +996,43 @@ export async function handleApiRequest(request: Request, env: WorkerEnv): Promis
         .run();
       return json({ ok: true });
     }
+
+    if (request.method === 'POST' && path === '/api/admin/reset-database') {
+      const body = (await request.json().catch(() => ({}))) as {
+        clearUsers?: boolean;
+      };
+      await db.prepare(`DELETE FROM cloud_records`).run();
+      if (body.clearUsers) {
+        await db.prepare(`DELETE FROM cloud_users WHERE id != ?`).bind(ctx.user.id).run();
+      }
+      const now = new Date().toISOString();
+      await db
+        .prepare(
+          `UPDATE cloud_global_settings SET
+            app_name = 'Sur Sangrah',
+            announcement_banner = '',
+            default_theme_mode = 'system',
+            default_accent_color = 'saffron',
+            default_gujarati_font = 'noto_sans',
+            default_font_scale = 1.0,
+            allow_self_registration = 1,
+            require_admin_approval = 1,
+            default_package_id = 'pkg_reader',
+            default_storage_mode = 'central_cloud_only',
+            maintenance_mode = 0,
+            updated_at = ?,
+            updated_by = ?
+          WHERE id = 'global'`
+        )
+        .bind(now, ctx.user.id)
+        .run();
+
+      return json({
+        ok: true,
+        globalSettings: await getGlobalSettings(db),
+        clearedUsers: Boolean(body.clearUsers),
+      });
+    }
   }
 
   return json({ error: `Unknown API route: ${path}` }, 404);

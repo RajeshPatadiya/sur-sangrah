@@ -229,5 +229,16 @@ describe('Central Cloud D1 Backend, Admin Panel & Access Package RBAC', () => {
     expect(perms.modules.bhajan_library).toBe(true);
     expect(perms.modules.music_library).toBe(false);
     expect(perms.allowedCategoryIds).toEqual(['cat_allowed']);
+
+    // 10. Admin can reset central database back to clean fresh defaults
+    const resetRes = await callApi(env, '/api/admin/reset-database', {
+      method: 'POST',
+      token: adminToken,
+      body: { clearUsers: false },
+    });
+    expect(resetRes.status).toBe(200);
+    expect((resetRes.data.globalSettings as { appName: string }).appName).toBe('Sur Sangrah');
+    const afterPull = await callApi(env, '/api/sync/pull', { token: adminToken });
+    expect((afterPull.data.records as unknown[]).length).toBe(0);
   });
 });

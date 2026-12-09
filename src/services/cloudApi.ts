@@ -241,6 +241,17 @@ export const cloudApi = {
     );
   },
 
+  adminResetDatabase(clearUsers = false): Promise<{
+    ok: boolean;
+    globalSettings: CloudGlobalSettings;
+    clearedUsers: boolean;
+  }> {
+    return requestJson('/api/admin/reset-database', {
+      method: 'POST',
+      body: { clearUsers },
+    });
+  },
+
   syncPush(records: RemoteRecordEnvelope[]): Promise<{
     ok: boolean;
     accepted: number;

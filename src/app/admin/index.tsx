@@ -633,6 +633,34 @@ export default function AdminControlPanelScreen() {
                     style={{ flex: 1 }}
                   />
                 </View>
+                <PrimaryButton
+                  title="Reset to Fresh Central Database"
+                  icon="refresh-circle-outline"
+                  variant="danger"
+                  onPress={async () => {
+                    const ok = await confirmAction({
+                      title: 'Reset Central Cloud Database?',
+                      message:
+                        'This clears all synced records in Cloudflare D1 and resets global settings to defaults while keeping your Admin account intact.',
+                      confirmLabel: 'Reset Database',
+                      destructive: true,
+                    });
+                    if (!ok) return;
+                    setBusyMsg('Resetting central database...');
+                    try {
+                      const res = await cloudApi.adminResetDatabase(false);
+                      setGlobalForm(res.globalSettings);
+                      await applyCentralGlobalSettings(res.globalSettings);
+                      await loadAdminData();
+                      setStatusBanner('Central D1 database reset cleanly to fresh defaults.');
+                    } catch (err) {
+                      Alert.alert('Reset Failed', err instanceof Error ? err.message : 'Unable to reset.');
+                    } finally {
+                      setBusyMsg(null);
+                    }
+                  }}
+                  style={{ marginTop: 10 }}
+                />
               </Card>
 
               <SectionTitle title="Central Database Counts" />
