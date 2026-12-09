@@ -71,6 +71,7 @@
 - [Google Cloud & Drive Storage Setup](docs/GOOGLE_CLOUD_SETUP.md)
 - [SQLite Schema & Synchronization Guide](docs/DATABASE_AND_SYNC.md)
 - [Free Personal Mobile Builds & Device Installation (GitHub Actions)](docs/FREE_MOBILE_BUILD_AND_INSTALL.md)
+- [Free Lifetime Web Hosting on Cloudflare Pages](docs/FREE_CLOUDFLARE_WEB_HOSTING.md)
 - [Known Limitations & Future Roadmap](docs/KNOWN_LIMITATIONS_AND_ROADMAP.md)
 
 ### Free Personal Device Builds (GitHub Actions)
@@ -79,6 +80,7 @@ No Play Store or App Store publishing is needed for personal use. Public GitHub 
 
 - **Android APK**: `.github/workflows/build-android.yml` builds an offline standalone APK (signed with your GitHub Secret release keystore if configured, or standalone debug keystore fallback).
 - **iOS IPA**: `.github/workflows/build-ios.yml` builds a `codesign`-verified signed IPA when Apple certificate secrets are configured, or an unsigned IPA ready for free sideloading via **SideStore / AltStore / Sideloadly**.
+- **Web (Cloudflare Pages)**: `npm run build:web` exports a static bundle with `public/_headers` (`COOP`/`COEP` for `expo-sqlite` Web) and `public/_redirects` for permanently free hosting on Cloudflare Pages (see [Free Lifetime Web Hosting on Cloudflare Pages](docs/FREE_CLOUDFLARE_WEB_HOSTING.md)).
 
 See [Free Personal Mobile Builds & Device Installation](docs/FREE_MOBILE_BUILD_AND_INSTALL.md) for step-by-step setup.
 

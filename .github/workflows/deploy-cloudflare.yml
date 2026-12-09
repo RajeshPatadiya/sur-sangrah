@@ -1,0 +1,97 @@
+name: Deploy Web to Cloudflare Pages (Free)
+
+on:
+  workflow_dispatch:
+    inputs:
+      project_name:
+        description: 'Cloudflare Pages project name (default: sur-sangrah)'
+        required: false
+        default: ''
+  push:
+    branches: [master, main]
+    paths-ignore:
+      - 'docs/**'
+      - '*.md'
+      - '.github/workflows/build-android.yml'
+      - '.github/workflows/build-ios.yml'
+
+jobs:
+  build-and-deploy-web:
+    name: Build & Deploy Static Web (Cloudflare Pages)
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Configure public build env from GitHub Secrets (if provided)
+        env:
+          EXPO_PUBLIC_APP_NAME: ${{ secrets.EXPO_PUBLIC_APP_NAME }}
+          EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID: ${{ secrets.EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID }}
+          EXPO_PUBLIC_DRIVE_ROOT_FOLDER: ${{ secrets.EXPO_PUBLIC_DRIVE_ROOT_FOLDER }}
+          EXPO_PUBLIC_POSTER_AI_ENDPOINT: ${{ secrets.EXPO_PUBLIC_POSTER_AI_ENDPOINT }}
+        run: |
+          : > .env
+          [ -n "$EXPO_PUBLIC_APP_NAME" ] && echo "EXPO_PUBLIC_APP_NAME=$EXPO_PUBLIC_APP_NAME" >> .env || true
+          [ -n "$EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID" ] && echo "EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID=$EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID" >> .env || true
+          [ -n "$EXPO_PUBLIC_DRIVE_ROOT_FOLDER" ] && echo "EXPO_PUBLIC_DRIVE_ROOT_FOLDER=$EXPO_PUBLIC_DRIVE_ROOT_FOLDER" >> .env || true
+          [ -n "$EXPO_PUBLIC_POSTER_AI_ENDPOINT" ] && echo "EXPO_PUBLIC_POSTER_AI_ENDPOINT=$EXPO_PUBLIC_POSTER_AI_ENDPOINT" >> .env || true
+
+      - name: Export Expo Static Web Bundle
+        run: npm run build:web
+
+      - name: Verify Cloudflare Pages bundle files
+        run: |
+          test -f dist/index.html
+          test -f dist/_headers
+          test -f dist/_redirects
+          find dist/assets -name "wa-sqlite*.wasm" | grep -q .
+          echo "Static web bundle verified (index.html, _headers, _redirects, wa-sqlite.wasm present)."
+
+      - name: Cleanup build .env
+        if: always()
+        run: rm -f .env
+
+      - name: Upload Static Web Bundle Artifact (for Drag & Drop or manual preview)
+        uses: actions/upload-artifact@v4
+        with:
+          name: SurSangrah-Web-Dist
+          path: dist
+          retention-days: 30
+
+      - name: Check Cloudflare deployment secrets
+        id: cf_check
+        env:
+          CF_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CF_ACCOUNT: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          if [ -n "$CF_TOKEN" ] && [ -n "$CF_ACCOUNT" ]; then
+            echo "enabled=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "enabled=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Deploy to Cloudflare Pages (if API secrets configured)
+        if: steps.cf_check.outputs.enabled == 'true'
+        uses: cloudflare/wrangler-action@v3
+        with:
+          apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          command: pages deploy dist --project-name=${{ inputs.project_name || vars.CLOUDFLARE_PROJECT_NAME || 'sur-sangrah' }} --branch=${{ github.ref_name }} --commit-dirty=true
+
+      - name: Deployment setup notice (when Cloudflare API secrets are not set)
+        if: steps.cf_check.outputs.enabled != 'true'
+        run: |
+          echo "Web export succeeded and SurSangrah-Web-Dist artifact was uploaded."
+          echo "To auto-deploy free forever on Cloudflare Pages, either:"
+          echo "  1) Connect RajeshPatadiya/sur-sangrah in Cloudflare Dashboard (Pages -> Connect to Git, command: npm run build:web, output: dist, NODE_VERSION=22), OR"
+          echo "  2) Add CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID in GitHub Repository Secrets."
