@@ -1,6 +1,7 @@
 import { getDatabase } from '@/db/client';
 import type { PerformanceItemKind, PerformanceList, PerformanceListItem } from '@/types/models';
 import { generateUUID, nowIso } from '@/utils/id';
+import { getActiveUserId } from '@/utils/activeUserContext';
 import { enqueueSyncOperation } from './syncHelper';
 import { pdfRepo } from './pdfRepo';
 
@@ -27,6 +28,7 @@ interface RawPerfListRow {
   cloud_file_id: string | null;
   cloud_revision: string | null;
   checksum: string | null;
+  owner_user_id?: string | null;
 }
 
 interface RawPerfItemRow {
@@ -56,6 +58,7 @@ interface RawPerfItemRow {
   cloud_file_id: string | null;
   cloud_revision: string | null;
   checksum: string | null;
+  owner_user_id?: string | null;
 }
 
 function mapList(r: RawPerfListRow): PerformanceList {
@@ -82,6 +85,7 @@ function mapList(r: RawPerfListRow): PerformanceList {
     cloudFileId: r.cloud_file_id,
     cloudRevision: r.cloud_revision,
     checksum: r.checksum,
+    ownerUserId: r.owner_user_id ?? null,
   };
 }
 
@@ -181,6 +185,7 @@ export const performanceRepo = {
       cloudFileId: null,
       cloudRevision: null,
       checksum: null,
+      ownerUserId: getActiveUserId(),
     };
 
     const checksum = await enqueueSyncOperation({
@@ -196,8 +201,8 @@ export const performanceRepo = {
       `INSERT INTO performance_lists (
         id, title, category_id, category_name, subcategory_name, description,
         cover_color, cover_icon, event_date, venue, estimated_minutes, sort_order,
-        is_archived, is_favorite, created_at, updated_at, version, sync_status, checksum
-      ) VALUES (?, ?, NULL, ?, ?, ?, ?, ?, ?, ?, 0, 0, 0, 0, ?, ?, 1, 'pending', ?)`,
+        is_archived, is_favorite, created_at, updated_at, version, sync_status, checksum, owner_user_id
+      ) VALUES (?, ?, NULL, ?, ?, ?, ?, ?, ?, ?, 0, 0, 0, 0, ?, ?, 1, 'pending', ?, ?)`,
       [
         list.id,
         list.title,
@@ -211,6 +216,7 @@ export const performanceRepo = {
         ts,
         ts,
         checksum,
+        list.ownerUserId ?? null,
       ]
     );
     return list;
@@ -380,6 +386,7 @@ export const performanceRepo = {
       cloudFileId: null,
       cloudRevision: null,
       checksum: null,
+      ownerUserId: getActiveUserId(),
     };
 
     const checksum = await enqueueSyncOperation({

@@ -5,6 +5,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { router, useLocalSearchParams } from 'expo-router';
 import { AiSuggestionsStrip } from '@/components/AiSuggestionsStrip';
 import { MusicLinkButton } from '@/components/MusicLinkButton';
+import { OwnerBadge } from '@/components/OwnerBadge';
 import { AppHeader, Card, Chip, EmptyState, SearchInput } from '@/components/ui';
 import { bhajanRepo } from '@/db/repositories/bhajanRepo';
 import { categoryRepo } from '@/db/repositories/categoryRepo';
@@ -170,6 +171,7 @@ export default function LibraryScreen() {
                   {item.gujaratiLyrics || item.hindiLyrics || item.otherLyrics || 'No lyrics added yet'}
                 </Text>
                 <View style={styles.metaRow}>
+                  <OwnerBadge ownerUserId={item.ownerUserId} compact />
                   {item.raagName ? (
                     <View style={[styles.tag, { backgroundColor: colors.badgeBg }]}>
                       <Text style={{ color: colors.badgeText, fontSize: 11, fontWeight: '700' }}>

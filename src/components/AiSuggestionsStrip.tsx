@@ -8,7 +8,10 @@ import {
   type AiModuleSuggestionReport,
 } from '@/services/aiSuggestionService';
 import { audioPlayerService } from '@/services/audioPlayerService';
+import { parseAdminDeveloperConfig } from '@/db/repositories/settingsRepo';
+import { getUserPlanSummary } from '@/services/planEntitlements';
 import { useAppStore } from '@/stores/useAppStore';
+import { useAuthStore } from '@/stores/useAuthStore';
 import { useTheme } from '@/theme/ThemeProvider';
 
 export function AiSuggestionsStrip({
@@ -24,6 +27,14 @@ export function AiSuggestionsStrip({
 }) {
   const { colors, gujaratiFontBold } = useTheme();
   const dataRevision = useAppStore((s) => s.dataRevision);
+  const settings = useAppStore((s) => s.settings);
+  const authUser = useAuthStore((s) => s.user);
+  const authPkg = useAuthStore((s) => s.accessPackage);
+  const authPerms = useAuthStore((s) => s.effectivePermissions);
+  const authGlobal = useAuthStore((s) => s.globalSettings);
+  const planSummary = getUserPlanSummary(authUser, authPkg, authPerms, authGlobal);
+  const devCfg = parseAdminDeveloperConfig(settings?.developerConfigJson);
+  const aiAllowed = planSummary.canUseAi && devCfg.featureFlags.enableAiPitchFinder !== false;
 
   const [report, setReport] = useState<AiModuleSuggestionReport | null>(null);
   const [expanded, setExpanded] = useState(!compact);
@@ -48,8 +59,36 @@ export function AiSuggestionsStrip({
   );
 
   useEffect(() => {
+    if (!aiAllowed) return;
     void Promise.resolve().then(() => load(false));
-  }, [load, dataRevision]);
+  }, [load, dataRevision, aiAllowed]);
+
+  if (!devCfg.featureFlags.enableAiPitchFinder) return null;
+
+  if (!planSummary.canUseAi) {
+    return (
+      <Pressable
+        onPress={() => router.push('/settings/plan' as never)}
+        style={[styles.wrap, { backgroundColor: `${colors.primary}10`, borderColor: `${colors.primary}35` }]}
+      >
+        <View style={styles.hdr}>
+          <Ionicons name="sparkles" size={16} color={colors.primary} />
+          <View style={{ flex: 1 }}>
+            <Text numberOfLines={1} style={{ color: colors.text, fontWeight: '800', fontSize: 12 }}>
+              AI Prahar Bhajan & Pitch Picks
+            </Text>
+            <Text numberOfLines={1} style={{ color: colors.textSecondary, fontSize: 11 }}>
+              Premium Feature • Tap to view Paid SaaS Plan benefits
+            </Text>
+          </View>
+          <View style={[styles.pillBtn, { backgroundColor: colors.primary }]}>
+            <Ionicons name="lock-closed" size={11} color="#FFFFFF" />
+            <Text style={{ color: '#FFFFFF', fontSize: 10, fontWeight: '800' }}>Upgrade</Text>
+          </View>
+        </View>
+      </Pressable>
+    );
+  }
 
   if (!report) return null;
 

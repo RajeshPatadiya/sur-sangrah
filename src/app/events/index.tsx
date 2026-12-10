@@ -16,7 +16,10 @@ import { Ionicons } from '@expo/vector-icons';
 import { LinearGradient } from 'expo-linear-gradient';
 import { router } from 'expo-router';
 import { AiSuggestionsStrip } from '@/components/AiSuggestionsStrip';
+import { OwnerBadge } from '@/components/OwnerBadge';
 import { AppHeader, Card, Chip, EmptyState, PrimaryButton, SearchInput, SectionTitle } from '@/components/ui';
+import { canUserDeleteRecord } from '@/services/planEntitlements';
+import { useAuthStore } from '@/stores/useAuthStore';
 import {
   describeDaysUntilEvent,
   eventRepo,
@@ -66,6 +69,8 @@ export default function EventsCalendarScreen() {
   const settings = useAppStore((s) => s.settings);
   const dataRevision = useAppStore((s) => s.dataRevision);
   const bumpRevision = useAppStore((s) => s.bumpRevision);
+  const user = useAuthStore((s) => s.user);
+  const perms = useAuthStore((s) => s.effectivePermissions);
   const timeFormat: '12h' | '24h' = settings?.timeFormat === '24h' ? '24h' : '12h';
 
   const today = useMemo(() => new Date(), []);
@@ -751,11 +756,14 @@ export default function EventsCalendarScreen() {
                   <Text style={{ color: colors.primary, fontSize: 11, fontWeight: '700' }}>
                     {item.category}
                   </Text>
+                  <OwnerBadge ownerUserId={item.ownerUserId} compact />
                 </View>
 
-                <Pressable onPress={() => void handleDelete(item)} style={{ padding: 4 }}>
-                  <Ionicons name="trash-outline" size={18} color={colors.danger} />
-                </Pressable>
+                {canUserDeleteRecord(user, item.ownerUserId, perms) ? (
+                  <Pressable onPress={() => void handleDelete(item)} style={{ padding: 4 }}>
+                    <Ionicons name="trash-outline" size={18} color={colors.danger} />
+                  </Pressable>
+                ) : null}
               </View>
 
               <Text style={[styles.cardTitle, { color: colors.text, fontFamily: gujaratiFontBold }]}>

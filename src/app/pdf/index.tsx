@@ -21,6 +21,8 @@ import {
   localFileExists,
 } from '@/utils/platformFile';
 import { AppHeader, Card, Chip, EmptyState, PrimaryButton, SearchInput } from '@/components/ui';
+import { OwnerBadge } from '@/components/OwnerBadge';
+import { canUserDeleteRecord } from '@/services/planEntitlements';
 import { confirmMoveToTrash, showNotice } from '@/utils/confirmDialog';
 import { pdfRepo } from '@/db/repositories/pdfRepo';
 import { syncRepo } from '@/db/repositories/syncRepo';
@@ -287,6 +289,7 @@ export default function PdfBooksLibraryScreen() {
                         <Text style={{ fontSize: 11, fontWeight: '700', color: colors.textMuted }}>Metadata Only</Text>
                       </View>
                     )}
+                    <OwnerBadge ownerUserId={item.ownerUserId} compact />
                     {item.isDrmProtected ? (
                       <View style={[styles.badge, { backgroundColor: `${colors.warning}20` }]}>
                         <Text style={{ fontSize: 11, fontWeight: '700', color: colors.warning }}>DRM Read-Only</Text>
@@ -489,7 +492,7 @@ export default function PdfBooksLibraryScreen() {
               )
             ) : null}
 
-            {canDelete && menuBook ? (
+            {canDelete && menuBook && canUserDeleteRecord(cloudUser, menuBook.ownerUserId, effectivePerms) ? (
               <PrimaryButton
                 title="Move to Master Trash Bin"
                 icon="trash-outline"

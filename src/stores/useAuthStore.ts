@@ -3,6 +3,7 @@ import {
   ALL_MODULE_KEYS,
   FULL_EFFECTIVE_PERMISSIONS,
 } from '@/config/accessControl';
+import { setActiveUserContext } from '@/utils/activeUserContext';
 import { settingsRepo } from '@/db/repositories/settingsRepo';
 import { cloudApi, loadCachedSession, saveCachedSession } from '@/services/cloudApi';
 import { resolvePresetFromBackends, STORAGE_PRESETS } from '@/services/storageBackends/backendRegistry';
@@ -138,6 +139,12 @@ export const useAuthStore = create<AuthState>((set, get) => ({
           };
           await saveCachedSession(nextSession);
           await applyCentralGlobalSettings(me.globalSettings);
+          setActiveUserContext({
+            user: me.user,
+            accessPackage: me.accessPackage,
+            effectivePermissions: me.effectivePermissions,
+            globalSettings: me.globalSettings,
+          });
           set({
             user: me.user,
             accessPackage: me.accessPackage,
@@ -149,6 +156,11 @@ export const useAuthStore = create<AuthState>((set, get) => ({
           const msg = err instanceof Error ? err.message : '';
           if (msg.includes('401') || msg.toLowerCase().includes('expired')) {
             await saveCachedSession(null);
+            setActiveUserContext({
+              user: null,
+              accessPackage: null,
+              effectivePermissions: FULL_EFFECTIVE_PERMISSIONS,
+            });
             set({
               token: null,
               user: null,
@@ -170,6 +182,12 @@ export const useAuthStore = create<AuthState>((set, get) => ({
     const session = await cloudApi.login(identifier, password, source);
     await saveCachedSession(session);
     await applyCentralGlobalSettings(session.globalSettings);
+    setActiveUserContext({
+      user: session.user,
+      accessPackage: session.accessPackage,
+      effectivePermissions: session.effectivePermissions,
+      globalSettings: session.globalSettings,
+    });
     set({
       cloudConfigured: true,
       cloudReachable: true,
@@ -188,6 +206,12 @@ export const useAuthStore = create<AuthState>((set, get) => ({
     const session = await cloudApi.register(params);
     await saveCachedSession(session);
     await applyCentralGlobalSettings(session.globalSettings);
+    setActiveUserContext({
+      user: session.user,
+      accessPackage: session.accessPackage,
+      effectivePermissions: session.effectivePermissions,
+      globalSettings: session.globalSettings,
+    });
     set({
       cloudConfigured: true,
       cloudReachable: true,
@@ -218,6 +242,12 @@ export const useAuthStore = create<AuthState>((set, get) => ({
     };
     await saveCachedSession(nextSession);
     await applyCentralGlobalSettings(me.globalSettings);
+    setActiveUserContext({
+      user: me.user,
+      accessPackage: me.accessPackage,
+      effectivePermissions: me.effectivePermissions,
+      globalSettings: me.globalSettings,
+    });
     set({
       cloudConfigured: true,
       cloudReachable: true,
@@ -230,6 +260,11 @@ export const useAuthStore = create<AuthState>((set, get) => ({
 
   logout: async () => {
     await saveCachedSession(null);
+    setActiveUserContext({
+      user: null,
+      accessPackage: null,
+      effectivePermissions: FULL_EFFECTIVE_PERMISSIONS,
+    });
     set({
       token: null,
       user: null,

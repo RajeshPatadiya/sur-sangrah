@@ -5,6 +5,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { AppHeader, Card, Chip, EmptyState, PrimaryButton } from '@/components/ui';
 import { trashRepo, type TrashEntityType, type TrashItem } from '@/db/repositories/trashRepo';
 import { useAppStore } from '@/stores/useAppStore';
+import { useAuthStore } from '@/stores/useAuthStore';
 import { useTheme } from '@/theme/ThemeProvider';
 import { confirmAction, confirmPermanentDelete } from '@/utils/confirmDialog';
 import { formatRelativeDate } from '@/utils/format';
@@ -28,6 +29,8 @@ export default function MasterTrashBinScreen() {
   const { colors, gujaratiFontBold } = useTheme();
   const dataRevision = useAppStore((s) => s.dataRevision);
   const bumpRevision = useAppStore((s) => s.bumpRevision);
+  const user = useAuthStore((s) => s.user);
+  const isAdmin = !user || user.role === 'admin';
 
   const [filter, setFilter] = useState<TrashEntityType | 'all'>('all');
   const [items, setItems] = useState<TrashItem[]>([]);
@@ -109,7 +112,9 @@ export default function MasterTrashBinScreen() {
         <View style={[styles.notice, { backgroundColor: colors.surfaceMuted, borderColor: colors.border }]}>
           <Ionicons name="shield-checkmark-outline" size={18} color={colors.primary} />
           <Text style={{ color: colors.textSecondary, fontSize: 12, flex: 1, lineHeight: 17 }}>
-            Items deleted anywhere in Sur Sangrah stay safely here until you Restore them or Delete Forever.
+            {isAdmin
+              ? 'Master Trash Bin: items deleted across Sur Sangrah stay safely here until you Restore or Delete Forever.'
+              : 'Personal Trash Bin: only your own deleted creations appear here. Restore anytime or Delete Forever.'}
           </Text>
         </View>
         <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ marginTop: 10 }}>

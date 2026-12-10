@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { Alert, Pressable, ScrollView, StyleSheet, Switch, Text, TextInput, View } from 'react-native';
 import { ADMIN_THEME, AdminDashboardShell } from '@/components/admin/AdminDashboardShell';
+import { Ionicons } from '@expo/vector-icons';
 import { Chip, PrimaryButton } from '@/components/ui';
 import { settingsRepo } from '@/db/repositories/settingsRepo';
 import { cloudApi } from '@/services/cloudApi';
@@ -120,6 +121,12 @@ export default function AdminPanelThemeScreen() {
       statusBanner={banner}
     >
       {/* Live Dual Preview */}
+      <View style={styles.noticeCard}>
+        <Ionicons name="ribbon-outline" size={18} color={ADMIN_THEME.accent} />
+        <Text style={styles.noticeText}>
+          SaaS Theme Gating: Custom Premium Theme colors apply automatically for Admins and Paid/Active Plan users. Free Plan or expired users render with the standard Light/Dark theme until upgraded.
+        </Text>
+      </View>
       <View style={styles.card}>
         <Text style={styles.cardTitle}>Live Theme Preview (Light & Dark)</Text>
         <View style={styles.previewRow}>
@@ -358,6 +365,17 @@ export default function AdminPanelThemeScreen() {
 }
 
 const styles = StyleSheet.create({
+  noticeCard: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    backgroundColor: ADMIN_THEME.accentSoft,
+    borderWidth: 1,
+    borderColor: ADMIN_THEME.accent,
+    borderRadius: 12,
+    padding: 12,
+  },
+  noticeText: { flex: 1, color: ADMIN_THEME.textPrimary, fontSize: 12, fontWeight: '600', lineHeight: 17 },
   card: {
     backgroundColor: ADMIN_THEME.cardBg,
     borderWidth: 1,

@@ -1,5 +1,7 @@
 import {
+  computePlanExpiryIso,
   mapEntityTypeToModuleKey,
+  PAID_PLAN_DEFAULT_HIGHLIGHTS,
   resolveEffectivePermissions,
 } from '../src/config/accessControl';
 import type {
@@ -28,6 +30,13 @@ interface RawPackageRow {
   can_view_drm_content?: number;
   can_view_master_data: number;
   can_edit_master_data: number;
+  can_use_ai?: number;
+  can_use_premium_theme?: number;
+  can_use_cloud_sync?: number;
+  can_use_custom_storage?: number;
+  is_free_plan?: number;
+  max_local_items?: number | null;
+  feature_highlights_json?: string;
   is_system: number;
   created_at: string;
   updated_at: string;
@@ -43,6 +52,10 @@ interface RawUserRow {
   status: CloudUser['status'];
   package_id: string | null;
   package_name?: string | null;
+  plan_duration?: CloudUser['planDuration'];
+  plan_starts_at?: string | null;
+  plan_expires_at?: string | null;
+  allow_custom_storage?: number;
   custom_permissions_json: string | null;
   notes: string;
   created_at: string;
@@ -68,6 +81,9 @@ interface RawGlobalSettingsRow {
   allow_admin_self_login?: number;
   default_keep_screen_awake?: number;
   default_background_audio?: number;
+  allow_per_user_custom_storage?: number;
+  paid_plan_feature_highlights_json?: string;
+  free_plan_max_local_items?: number;
   custom_theme_json?: string;
   developer_config_json?: string;
   updated_at: string;
@@ -113,6 +129,7 @@ function parseJsonSafe<T>(raw: string | null | undefined, fallback: T): T {
 }
 
 function mapPackage(row: RawPackageRow): AccessPackage {
+  const isFree = Boolean(row.is_free_plan || row.id === 'pkg_free');
   return {
     id: row.id,
     name: row.name,
@@ -127,8 +144,15 @@ function mapPackage(row: RawPackageRow): AccessPackage {
       canViewDrmContent: row.can_view_drm_content !== 0,
       canViewMasterData: Boolean(row.can_view_master_data),
       canEditMasterData: Boolean(row.can_edit_master_data),
+      canUseAi: Boolean(row.can_use_ai),
+      canUsePremiumTheme: row.can_use_premium_theme !== undefined ? Boolean(row.can_use_premium_theme) : !isFree,
+      canUseCloudSync: row.can_use_cloud_sync !== undefined ? Boolean(row.can_use_cloud_sync) : !isFree,
+      canUseCustomStorage: Boolean(row.can_use_custom_storage),
     },
     isSystem: Boolean(row.is_system),
+    isFreePlan: isFree,
+    maxLocalItems: row.max_local_items ?? null,
+    featureHighlights: parseJsonSafe<string[]>(row.feature_highlights_json, []),
     createdAt: row.created_at,
     updatedAt: row.updated_at,
   };
@@ -144,6 +168,10 @@ function mapUser(row: RawUserRow): CloudUser {
     status: row.status,
     packageId: row.package_id,
     packageName: row.package_name ?? null,
+    planDuration: row.plan_duration ?? null,
+    planStartsAt: row.plan_starts_at ?? null,
+    planExpiresAt: row.plan_expires_at ?? null,
+    allowCustomStorage: Boolean(row.allow_custom_storage),
     customPermissionsJson: row.custom_permissions_json,
     notes: row.notes || '',
     createdAt: row.created_at,
@@ -155,6 +183,7 @@ function mapUser(row: RawUserRow): CloudUser {
 }
 
 function mapGlobalSettings(row: RawGlobalSettingsRow): CloudGlobalSettings {
+  const highlights = parseJsonSafe<string[]>(row.paid_plan_feature_highlights_json, []);
   return {
     id: row.id,
     appName: row.app_name || 'Sur Sangrah',
@@ -165,12 +194,15 @@ function mapGlobalSettings(row: RawGlobalSettingsRow): CloudGlobalSettings {
     defaultFontSizeScale: Number(row.default_font_scale || 1.0),
     allowSelfRegistration: Boolean(row.allow_self_registration),
     requireAdminApproval: Boolean(row.require_admin_approval),
-    defaultPackageId: row.default_package_id || 'pkg_reader',
+    defaultPackageId: row.default_package_id || 'pkg_free',
     defaultStorageMode: row.default_storage_mode || 'central_cloud_only',
     maintenanceMode: Boolean(row.maintenance_mode),
     allowAdminSelfLogin: row.allow_admin_self_login !== 0,
     defaultKeepScreenAwake: row.default_keep_screen_awake !== 0,
     defaultBackgroundAudio: row.default_background_audio !== 0,
+    allowPerUserCustomStorage: Boolean(row.allow_per_user_custom_storage),
+    paidPlanFeatureHighlights: highlights.length ? highlights : PAID_PLAN_DEFAULT_HIGHLIGHTS,
+    freePlanMaxLocalItems: Number(row.free_plan_max_local_items ?? 25),
     customThemeJson: row.custom_theme_json || '{}',
     developerConfigJson: row.developer_config_json || '{}',
     updatedAt: row.updated_at,
@@ -218,9 +250,14 @@ async function loadUserAuthContext(db: D1DatabaseLike, userId: string): Promise<
         .first<RawPackageRow>()
     : null;
 
+  const freePkgRow = await db
+    .prepare(`SELECT * FROM cloud_access_packages WHERE is_free_plan = 1 OR id = 'pkg_free' LIMIT 1`)
+    .first<RawPackageRow>();
+
   const user = mapUser(uRow);
   const accessPackage = pkgRow ? mapPackage(pkgRow) : null;
-  const effectivePermissions = resolveEffectivePermissions(user, accessPackage);
+  const fallbackFreePkg = freePkgRow ? mapPackage(freePkgRow) : null;
+  const effectivePermissions = resolveEffectivePermissions(user, accessPackage, fallbackFreePkg);
   return { user, accessPackage, effectivePermissions };
 }
 
@@ -249,16 +286,39 @@ function canUserAccessEntityRead(
   ctx: { user: CloudUser; effectivePermissions: EffectivePermissions },
   entityType: RecordEntityType,
   categoryId: string | null,
-  payloadJson?: string
+  payloadJson?: string,
+  rowUpdatedByUserId?: string | null
 ): boolean {
   if (ctx.user.role === 'admin') return true;
+
+  // Owner always sees their own uploaded/created records
+  const parsed = payloadJson ? parseJsonSafe<{ isDrmProtected?: boolean; ownerUserId?: string | null }>(payloadJson, {}) : {};
+  const ownerId = parsed.ownerUserId ?? rowUpdatedByUserId ?? null;
+  if (ownerId && ownerId === ctx.user.id) {
+    return true;
+  }
+
   if (!ctx.effectivePermissions.capabilities.canViewMasterData) return false;
   const mod = mapEntityTypeToModuleKey(entityType);
   if (mod && !ctx.effectivePermissions.modules[mod]) return false;
 
-  if (payloadJson && !ctx.effectivePermissions.capabilities.canViewDrmContent) {
-    const parsed = parseJsonSafe<{ isDrmProtected?: boolean }>(payloadJson, {});
-    if (parsed.isDrmProtected) return false;
+  if (parsed.isDrmProtected && !ctx.effectivePermissions.capabilities.canViewDrmContent) {
+    return false;
+  }
+
+  // Personal user-created entities (if tagged with another user's ownerUserId and not marked shared/admin master) remain private to that user!
+  if (
+    ownerId &&
+    ownerId !== ctx.user.id &&
+    (entityType === 'event_booking' ||
+      entityType === 'performance_list' ||
+      entityType === 'performance_list_item' ||
+      entityType === 'poster' ||
+      entityType === 'playlist' ||
+      entityType === 'favorite' ||
+      entityType === 'favorite_group')
+  ) {
+    return false;
   }
 
   const allowedCats = ctx.effectivePermissions.allowedCategoryIds;
@@ -272,13 +332,21 @@ function canUserWriteEntity(
   ctx: { user: CloudUser; effectivePermissions: EffectivePermissions },
   entityType: RecordEntityType,
   categoryId: string | null,
-  isDelete: boolean
+  isDelete: boolean,
+  existingOwnerId?: string | null
 ): boolean {
   if (ctx.user.role === 'admin') return true;
+  // End-user cannot edit or delete master/other-user records unless they own the record or hold canEditMasterData
+  if (existingOwnerId && existingOwnerId !== ctx.user.id && !ctx.effectivePermissions.capabilities.canEditMasterData) {
+    return false;
+  }
+  if (!existingOwnerId && isDelete && !ctx.effectivePermissions.capabilities.canEditMasterData) {
+    return false;
+  }
   const mod = mapEntityTypeToModuleKey(entityType);
   if (mod && !ctx.effectivePermissions.modules[mod]) return false;
   if (
-    (entityType === 'settings' || entityType === 'taal_kit_item') &&
+    (entityType === 'settings' || entityType === 'taal_kit_item' || entityType === 'raag' || entityType === 'prahar' || entityType === 'thaat' || entityType === 'poster_asset') &&
     !ctx.effectivePermissions.capabilities.canEditMasterData
   ) {
     return false;
@@ -401,8 +469,9 @@ export async function handleApiRequest(request: Request, env: WorkerEnv): Promis
       .prepare(
         `INSERT INTO cloud_users (
           id, username, email, display_name, password_hash, role, status,
-          package_id, custom_permissions_json, notes, created_at, updated_at, approved_at, approved_by
-        ) VALUES (?, ?, ?, ?, ?, 'user', ?, ?, NULL, ?, ?, ?, ?, ?)`
+          package_id, plan_duration, plan_starts_at, plan_expires_at, allow_custom_storage,
+          custom_permissions_json, notes, created_at, updated_at, approved_at, approved_by
+        ) VALUES (?, ?, ?, ?, ?, 'user', ?, ?, 'lifetime', ?, NULL, 0, NULL, ?, ?, ?, ?, ?)`
       )
       .bind(
         userId,
@@ -411,7 +480,8 @@ export async function handleApiRequest(request: Request, env: WorkerEnv): Promis
         displayName,
         hash,
         status,
-        globalSettings.defaultPackageId || 'pkg_reader',
+        globalSettings.defaultPackageId || 'pkg_free',
+        now,
         (body.notes || '').trim(),
         now,
         now,
@@ -533,6 +603,13 @@ export async function handleApiRequest(request: Request, env: WorkerEnv): Promis
 
   // Sync routes (shared central database across Web / Android / iOS)
   if (path.startsWith('/api/sync/')) {
+    if (ctx.user.role !== 'admin' && ctx.effectivePermissions.capabilities.canUseCloudSync === false) {
+      return json(
+        { error: 'Cloud Sync requires an active Paid Plan. Your account is currently in Free Local Mode.' },
+        403
+      );
+    }
+
     if (request.method === 'POST' && path === '/api/sync/push') {
       const body = (await request.json().catch(() => ({}))) as {
         records?: {
@@ -555,13 +632,26 @@ export async function handleApiRequest(request: Request, env: WorkerEnv): Promis
         const catId =
           typeof rec.payload?.categoryId === 'string' ? rec.payload.categoryId : null;
         const isDelete = Boolean(rec.deletedAt);
-        if (!canUserWriteEntity(ctx, rec.entityType, catId, isDelete)) {
+        const existingRec = await db
+          .prepare(`SELECT updated_by_user_id, payload_json FROM cloud_records WHERE entity_type = ? AND record_id = ? LIMIT 1`)
+          .bind(rec.entityType, rec.entityId)
+          .first<{ updated_by_user_id: string | null; payload_json: string }>();
+        const existingParsed = existingRec
+          ? parseJsonSafe<{ ownerUserId?: string | null }>(existingRec.payload_json, {})
+          : {};
+        const existingOwnerId = existingParsed.ownerUserId ?? existingRec?.updated_by_user_id ?? null;
+
+        if (!canUserWriteEntity(ctx, rec.entityType, catId, isDelete, existingOwnerId)) {
           rejected.push({
             entityType: rec.entityType,
             entityId: rec.entityId,
-            reason: 'Access package does not permit this write or category.',
+            reason: 'Access package or content ownership does not permit this write or delete.',
           });
           continue;
+        }
+        const safePayload: Record<string, unknown> = { ...(rec.payload || {}) };
+        if (ctx.user.role !== 'admin' && !safePayload.ownerUserId) {
+          safePayload.ownerUserId = existingOwnerId || ctx.user.id;
         }
         await db
           .prepare(
@@ -583,14 +673,14 @@ export async function handleApiRequest(request: Request, env: WorkerEnv): Promis
           .bind(
             rec.entityType,
             rec.entityId,
-            JSON.stringify(rec.payload || {}),
+            JSON.stringify(safePayload),
             catId,
             rec.version ?? 1,
             isDelete ? 1 : 0,
             rec.deletedAt ?? null,
             rec.updatedAt || now,
             rec.checksum ?? null,
-            ctx.user.id
+            existingOwnerId || ctx.user.id
           )
           .run();
         accepted += 1;
@@ -640,7 +730,7 @@ export async function handleApiRequest(request: Request, env: WorkerEnv): Promis
       }
 
       const records = rows
-        .filter((r) => canUserAccessEntityRead(ctx, r.entity_type, r.category_id, r.payload_json))
+        .filter((r) => canUserAccessEntityRead(ctx, r.entity_type, r.category_id, r.payload_json, r.updated_by_user_id))
         .map((r) => ({
           entityType: r.entity_type,
           entityId: r.record_id,
@@ -666,7 +756,7 @@ export async function handleApiRequest(request: Request, env: WorkerEnv): Promis
         .prepare(`SELECT * FROM cloud_records WHERE entity_type = ? AND record_id = ? LIMIT 1`)
         .bind(entityType, entityId)
         .first<RawCloudRecordRow>();
-      if (!r || !canUserAccessEntityRead(ctx, r.entity_type, r.category_id, r.payload_json)) {
+      if (!r || !canUserAccessEntityRead(ctx, r.entity_type, r.category_id, r.payload_json, r.updated_by_user_id)) {
         return json({ ok: true, record: null }, 404);
       }
       return json({
@@ -723,6 +813,10 @@ export async function handleApiRequest(request: Request, env: WorkerEnv): Promis
         role?: CloudUser['role'];
         status?: CloudUser['status'];
         packageId?: string | null;
+        planDuration?: CloudUser['planDuration'];
+        planStartsAt?: string | null;
+        planExpiresAt?: string | null;
+        allowCustomStorage?: boolean;
         notes?: string;
       };
       const username = (body.username || '').trim().toLowerCase();
@@ -744,12 +838,19 @@ export async function handleApiRequest(request: Request, env: WorkerEnv): Promis
       const status = body.status || 'approved';
       const role = body.role || 'user';
       const hash = await hashPassword(password);
+      const startsAt = body.planStartsAt || now;
+      const duration = body.planDuration || (role === 'admin' ? 'lifetime' : '1_year');
+      const expiresAt =
+        body.planExpiresAt !== undefined
+          ? body.planExpiresAt
+          : computePlanExpiryIso(duration, startsAt);
       await db
         .prepare(
           `INSERT INTO cloud_users (
             id, username, email, display_name, password_hash, role, status,
-            package_id, custom_permissions_json, notes, created_at, updated_at, approved_at, approved_by
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?, ?, ?, ?)`
+            package_id, plan_duration, plan_starts_at, plan_expires_at, allow_custom_storage,
+            custom_permissions_json, notes, created_at, updated_at, approved_at, approved_by
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?, ?, ?, ?)`
         )
         .bind(
           id,
@@ -759,7 +860,11 @@ export async function handleApiRequest(request: Request, env: WorkerEnv): Promis
           hash,
           role,
           status,
-          body.packageId ?? (role === 'admin' ? 'pkg_full' : 'pkg_reader'),
+          body.packageId ?? (role === 'admin' ? 'pkg_full' : 'pkg_free'),
+          duration,
+          startsAt,
+          expiresAt,
+          body.allowCustomStorage ? 1 : 0,
           (body.notes || '').trim(),
           now,
           now,
@@ -780,6 +885,10 @@ export async function handleApiRequest(request: Request, env: WorkerEnv): Promis
           status?: CloudUser['status'];
           role?: CloudUser['role'];
           packageId?: string | null;
+          planDuration?: CloudUser['planDuration'];
+          planStartsAt?: string | null;
+          planExpiresAt?: string | null;
+          allowCustomStorage?: boolean;
           displayName?: string;
           notes?: string;
           customPermissionsJson?: string | null;
@@ -796,6 +905,28 @@ export async function handleApiRequest(request: Request, env: WorkerEnv): Promis
         const nextStatus = body.status ?? existing.status;
         const nextRole = body.role ?? existing.role;
         const nextPackage = body.packageId !== undefined ? body.packageId : existing.package_id;
+        const nextDuration =
+          body.planDuration !== undefined
+            ? body.planDuration
+            : (existing.plan_duration as CloudUser['planDuration']) ?? null;
+        const nextStartsAt =
+          body.planStartsAt !== undefined
+            ? body.planStartsAt
+            : body.planDuration !== undefined
+              ? now
+              : existing.plan_starts_at ?? null;
+        const nextExpiresAt =
+          body.planExpiresAt !== undefined
+            ? body.planExpiresAt
+            : body.planDuration !== undefined
+              ? computePlanExpiryIso(nextDuration, nextStartsAt || now)
+              : existing.plan_expires_at ?? null;
+        const nextAllowCustomStorage =
+          body.allowCustomStorage !== undefined
+            ? body.allowCustomStorage
+              ? 1
+              : 0
+            : existing.allow_custom_storage ?? 0;
         const nextHash =
           body.newPassword && body.newPassword.length >= 6
             ? await hashPassword(body.newPassword)
@@ -804,7 +935,8 @@ export async function handleApiRequest(request: Request, env: WorkerEnv): Promis
         await db
           .prepare(
             `UPDATE cloud_users SET
-              status = ?, role = ?, package_id = ?, display_name = ?, notes = ?,
+              status = ?, role = ?, package_id = ?, plan_duration = ?, plan_starts_at = ?,
+              plan_expires_at = ?, allow_custom_storage = ?, display_name = ?, notes = ?,
               custom_permissions_json = ?, password_hash = ?,
               approved_at = CASE WHEN ? = 'approved' AND approved_at IS NULL THEN ? ELSE approved_at END,
               approved_by = CASE WHEN ? = 'approved' AND approved_by IS NULL THEN ? ELSE approved_by END,
@@ -815,6 +947,10 @@ export async function handleApiRequest(request: Request, env: WorkerEnv): Promis
             nextStatus,
             nextRole,
             nextPackage,
+            nextDuration,
+            nextStartsAt,
+            nextExpiresAt,
+            nextAllowCustomStorage,
             body.displayName?.trim() || existing.display_name,
             body.notes !== undefined ? body.notes : existing.notes,
             body.customPermissionsJson !== undefined
@@ -861,6 +997,7 @@ export async function handleApiRequest(request: Request, env: WorkerEnv): Promis
       }
       const now = new Date().toISOString();
       const id = body.id?.trim() || generateId('pkg');
+      const isFree = Boolean(body.isFreePlan || id === 'pkg_free');
       const caps = body.capabilities || {
         canCreateEdit: true,
         canDelete: false,
@@ -869,14 +1006,24 @@ export async function handleApiRequest(request: Request, env: WorkerEnv): Promis
         canViewDrmContent: true,
         canViewMasterData: true,
         canEditMasterData: false,
+        canUseAi: !isFree,
+        canUsePremiumTheme: !isFree,
+        canUseCloudSync: !isFree,
+        canUseCustomStorage: false,
       };
+      const allowAi = caps.canUseAi ?? false;
+      const allowPremiumTheme = caps.canUsePremiumTheme ?? !isFree;
+      const allowCloudSync = caps.canUseCloudSync ?? !isFree;
+      const allowCustomStorage = caps.canUseCustomStorage ?? false;
       await db
         .prepare(
           `INSERT INTO cloud_access_packages (
             id, name, description, modules_json, allowed_category_ids_json,
             can_create_edit, can_delete, can_export, can_download_media, can_view_drm_content,
-            can_view_master_data, can_edit_master_data, is_system, created_at, updated_at
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?)`
+            can_view_master_data, can_edit_master_data, can_use_ai, can_use_premium_theme,
+            can_use_cloud_sync, can_use_custom_storage, is_free_plan, max_local_items,
+            feature_highlights_json, is_system, created_at, updated_at
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?)`
         )
         .bind(
           id,
@@ -891,6 +1038,13 @@ export async function handleApiRequest(request: Request, env: WorkerEnv): Promis
           caps.canViewDrmContent !== false ? 1 : 0,
           caps.canViewMasterData !== false ? 1 : 0,
           caps.canEditMasterData ? 1 : 0,
+          allowAi ? 1 : 0,
+          allowPremiumTheme ? 1 : 0,
+          allowCloudSync ? 1 : 0,
+          allowCustomStorage ? 1 : 0,
+          isFree ? 1 : 0,
+          body.maxLocalItems ?? null,
+          JSON.stringify(Array.isArray(body.featureHighlights) ? body.featureHighlights : []),
           now,
           now
         )
@@ -914,14 +1068,27 @@ export async function handleApiRequest(request: Request, env: WorkerEnv): Promis
 
         const body = (await request.json().catch(() => ({}))) as Partial<AccessPackage>;
         const now = new Date().toISOString();
-        const caps = body.capabilities || mapPackage(existing).capabilities;
+        const existingPkg = mapPackage(existing);
+        const caps = body.capabilities || existingPkg.capabilities;
+        const nextIsFree =
+          body.isFreePlan !== undefined ? Boolean(body.isFreePlan) : Boolean(existingPkg.isFreePlan);
+        const nextAllowAi = caps.canUseAi ?? existingPkg.capabilities.canUseAi ?? false;
+        const nextAllowPremiumTheme =
+          caps.canUsePremiumTheme ?? existingPkg.capabilities.canUsePremiumTheme ?? !nextIsFree;
+        const nextAllowCloudSync =
+          caps.canUseCloudSync ?? existingPkg.capabilities.canUseCloudSync ?? !nextIsFree;
+        const nextAllowCustomStorage =
+          caps.canUseCustomStorage ?? existingPkg.capabilities.canUseCustomStorage ?? false;
         await db
           .prepare(
             `UPDATE cloud_access_packages SET
               name = ?, description = ?, modules_json = ?, allowed_category_ids_json = ?,
               can_create_edit = ?, can_delete = ?, can_export = ?,
               can_download_media = ?, can_view_drm_content = ?,
-              can_view_master_data = ?, can_edit_master_data = ?, updated_at = ?
+              can_view_master_data = ?, can_edit_master_data = ?,
+              can_use_ai = ?, can_use_premium_theme = ?, can_use_cloud_sync = ?,
+              can_use_custom_storage = ?, is_free_plan = ?, max_local_items = ?,
+              feature_highlights_json = ?, updated_at = ?
             WHERE id = ?`
           )
           .bind(
@@ -938,6 +1105,15 @@ export async function handleApiRequest(request: Request, env: WorkerEnv): Promis
             caps.canViewDrmContent !== false ? 1 : 0,
             caps.canViewMasterData ? 1 : 0,
             caps.canEditMasterData ? 1 : 0,
+            nextAllowAi ? 1 : 0,
+            nextAllowPremiumTheme ? 1 : 0,
+            nextAllowCloudSync ? 1 : 0,
+            nextAllowCustomStorage ? 1 : 0,
+            nextIsFree ? 1 : 0,
+            body.maxLocalItems !== undefined ? body.maxLocalItems : (existing.max_local_items ?? null),
+            body.featureHighlights !== undefined
+              ? JSON.stringify(body.featureHighlights)
+              : (existing.feature_highlights_json ?? '[]'),
             now,
             pkgId
           )
@@ -960,7 +1136,7 @@ export async function handleApiRequest(request: Request, env: WorkerEnv): Promis
           return json({ error: 'System default packages cannot be deleted (you may edit them).' }, 400);
         }
         await db
-          .prepare(`UPDATE cloud_users SET package_id = 'pkg_reader' WHERE package_id = ?`)
+          .prepare(`UPDATE cloud_users SET package_id = 'pkg_free' WHERE package_id = ?`)
           .bind(pkgId)
           .run();
         await db.prepare(`DELETE FROM cloud_access_packages WHERE id = ?`).bind(pkgId).run();
@@ -980,7 +1156,9 @@ export async function handleApiRequest(request: Request, env: WorkerEnv): Promis
             allow_self_registration = ?, require_admin_approval = ?,
             default_package_id = ?, default_storage_mode = ?, maintenance_mode = ?,
             allow_admin_self_login = ?, default_keep_screen_awake = ?,
-            default_background_audio = ?, custom_theme_json = ?, developer_config_json = ?,
+            default_background_audio = ?, allow_per_user_custom_storage = ?,
+            paid_plan_feature_highlights_json = ?, free_plan_max_local_items = ?,
+            custom_theme_json = ?, developer_config_json = ?,
             updated_at = ?, updated_by = ?
           WHERE id = 'global'`
         )
@@ -1001,6 +1179,11 @@ export async function handleApiRequest(request: Request, env: WorkerEnv): Promis
           (body.allowAdminSelfLogin ?? current.allowAdminSelfLogin ?? true) ? 1 : 0,
           (body.defaultKeepScreenAwake ?? current.defaultKeepScreenAwake ?? true) ? 1 : 0,
           (body.defaultBackgroundAudio ?? current.defaultBackgroundAudio ?? true) ? 1 : 0,
+          (body.allowPerUserCustomStorage ?? current.allowPerUserCustomStorage ?? false) ? 1 : 0,
+          body.paidPlanFeatureHighlights !== undefined
+            ? JSON.stringify(body.paidPlanFeatureHighlights)
+            : JSON.stringify(current.paidPlanFeatureHighlights ?? []),
+          Number(body.freePlanMaxLocalItems ?? current.freePlanMaxLocalItems ?? 25),
           body.customThemeJson !== undefined ? body.customThemeJson : current.customThemeJson || '{}',
           body.developerConfigJson !== undefined
             ? body.developerConfigJson
@@ -1033,16 +1216,27 @@ export async function handleApiRequest(request: Request, env: WorkerEnv): Promis
 
     if (request.method === 'GET' && path === '/api/admin/records') {
       const entityType = url.searchParams.get('entityType');
-      const { results } = entityType
-        ? await db
-            .prepare(
-              `SELECT * FROM cloud_records WHERE entity_type = ? ORDER BY updated_at DESC LIMIT 200`
-            )
-            .bind(entityType)
-            .all<RawCloudRecordRow>()
-        : await db
-            .prepare(`SELECT * FROM cloud_records ORDER BY updated_at DESC LIMIT 200`)
-            .all<RawCloudRecordRow>();
+      const ownerUserId = url.searchParams.get('ownerUserId');
+      const deletedOnly = url.searchParams.get('deletedOnly') === '1';
+
+      const whereClauses: string[] = [];
+      const bindings: unknown[] = [];
+      if (entityType) {
+        whereClauses.push(`entity_type = ?`);
+        bindings.push(entityType);
+      }
+      if (ownerUserId) {
+        whereClauses.push(`updated_by_user_id = ?`);
+        bindings.push(ownerUserId);
+      }
+      if (deletedOnly) {
+        whereClauses.push(`is_deleted = 1`);
+      }
+      const whereSql = whereClauses.length ? `WHERE ${whereClauses.join(' AND ')}` : '';
+      const stmt = db.prepare(`SELECT * FROM cloud_records ${whereSql} ORDER BY updated_at DESC LIMIT 200`);
+      const { results } = bindings.length
+        ? await stmt.bind(...bindings).all<RawCloudRecordRow>()
+        : await stmt.all<RawCloudRecordRow>();
 
       return json({
         ok: true,
@@ -1050,12 +1244,27 @@ export async function handleApiRequest(request: Request, env: WorkerEnv): Promis
           entityType: r.entity_type,
           entityId: r.record_id,
           categoryId: r.category_id,
+          updatedByUserId: r.updated_by_user_id,
           isDeleted: Boolean(r.is_deleted),
           deletedAt: r.deleted_at,
           updatedAt: r.updated_at,
           payload: parseJsonSafe<Record<string, unknown>>(r.payload_json, {}),
         })),
       });
+    }
+
+    const recordRestoreMatch = path.match(/^\/api\/admin\/records\/([^/]+)\/([^/]+)\/restore$/);
+    if (request.method === 'POST' && recordRestoreMatch) {
+      const entityType = decodeURIComponent(recordRestoreMatch[1]);
+      const recordId = decodeURIComponent(recordRestoreMatch[2]);
+      const now = new Date().toISOString();
+      await db
+        .prepare(
+          `UPDATE cloud_records SET is_deleted = 0, deleted_at = NULL, updated_at = ?, version = version + 1 WHERE entity_type = ? AND record_id = ?`
+        )
+        .bind(now, entityType, recordId)
+        .run();
+      return json({ ok: true });
     }
 
     const recordDelMatch = path.match(/^\/api\/admin\/records\/([^/]+)\/([^/]+)$/);
@@ -1089,7 +1298,7 @@ export async function handleApiRequest(request: Request, env: WorkerEnv): Promis
             default_font_scale = 1.0,
             allow_self_registration = 1,
             require_admin_approval = 1,
-            default_package_id = 'pkg_reader',
+            default_package_id = 'pkg_free',
             default_storage_mode = 'central_cloud_only',
             maintenance_mode = 0,
             updated_at = ?,

@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { Alert, ScrollView, StyleSheet, Switch, Text, TextInput, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
+import { Ionicons } from '@expo/vector-icons';
 import { router } from 'expo-router';
 import { setAppPin } from '@/components/PinLockGate';
 import { AppHeader, Card, Chip, PrimaryButton, SectionTitle } from '@/components/ui';
@@ -12,21 +13,27 @@ import {
   DEFAULT_REMINDER_CONFIG,
   type ReminderConfig,
 } from '@/services/notificationService';
+import { getUserPlanSummary } from '@/services/planEntitlements';
 import { describeStorageMode } from '@/services/storageBackends/backendRegistry';
 import { useAppStore } from '@/stores/useAppStore';
-import { useAuthStore } from '@/stores/useAuthStore';
+import { hasModuleAccess, useAuthStore } from '@/stores/useAuthStore';
 import { ACCENT_PRESETS } from '@/theme/tokens';
 import { useTheme } from '@/theme/ThemeProvider';
 import type { AccentPalette, GujaratiFontFamily, LayoutDensity, ThemeMode, UserProfile } from '@/types/models';
 import { safeJsonParse } from '@/utils/format';
 
 export default function SettingsScreen() {
-  const { colors, allowUserThemeSwitch } = useTheme();
+  const { colors, allowUserThemeSwitch, isPremiumThemeLocked } = useTheme();
   const settings = useAppStore((s) => s.settings);
   const refreshSettings = useAppStore((s) => s.refreshSettings);
   const cloudUser = useAuthStore((s) => s.user);
   const accessPackage = useAuthStore((s) => s.accessPackage);
+  const effectivePerms = useAuthStore((s) => s.effectivePermissions);
+  const globalSettings = useAuthStore((s) => s.globalSettings);
   const isAdmin = cloudUser?.role === 'admin' && cloudUser.status === 'approved';
+  const planSummary = getUserPlanSummary(cloudUser, accessPackage, effectivePerms, globalSettings);
+  const canAccessDrive = hasModuleAccess(cloudUser, effectivePerms, 'drive_sync');
+  const canAccessNotion = hasModuleAccess(cloudUser, effectivePerms, 'notion_workspace');
 
   const [profile, setProfile] = useState<UserProfile | null>(null);
   const [pinInput, setPinInput] = useState('');
@@ -126,61 +133,113 @@ export default function SettingsScreen() {
           </View>
         </Card>
 
-        {/* Quick Navigation Sections — Admin items strictly visible to authenticated Admins */}
+        {/* Quick Navigation Sections — End-user self controls; Admin controls moved to /admin-panel */}
         {isAdmin ? (
           <Card onPress={() => router.push('/admin-panel' as never)} style={{ borderColor: colors.primary, borderWidth: 1.5 }}>
-            <Text style={{ color: colors.primary, fontWeight: '800', fontSize: 11 }}>ADMINISTRATOR</Text>
-            <Text style={{ color: colors.text, fontWeight: '700', marginTop: 2 }}>Open Admin Panel (/admin-panel)</Text>
+            <Text style={{ color: colors.primary, fontWeight: '800', fontSize: 11 }}>ADMINISTRATOR PORTAL</Text>
+            <Text style={{ color: colors.text, fontWeight: '700', marginTop: 2 }}>Open Master Admin Panel (/admin-panel)</Text>
             <Text style={{ color: colors.textSecondary, fontSize: 12 }}>
-              Users, access packages, app theme customization, Prahar config & developer options
+              Users & plans, storage architecture, Notion/Drive integrations, 8-Prahar config, Master Trash & Developer
             </Text>
           </Card>
         ) : null}
+
+        <Card onPress={() => router.push('/settings/plan' as never)}>
+          <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
+            <View style={{ flex: 1 }}>
+              <Text style={{ color: colors.primary, fontWeight: '800', fontSize: 11 }}>SUBSCRIPTION & PLAN</Text>
+              <Text style={{ color: colors.text, fontWeight: '700', marginTop: 2 }}>
+                {planSummary.planName} ({planSummary.durationLabel})
+              </Text>
+              <Text style={{ color: colors.textSecondary, fontSize: 12 }}>
+                View unlocked modules, Paid SaaS benefits & personal local backup
+              </Text>
+            </View>
+            <Ionicons name="chevron-forward" size={18} color={colors.textMuted} />
+          </View>
+        </Card>
+
         <Card onPress={() => router.push('/auth' as never)}>
-          <Text style={{ color: colors.primary, fontWeight: '800', fontSize: 11 }}>CENTRAL CLOUD ACCOUNT</Text>
+          <Text style={{ color: colors.primary, fontWeight: '800', fontSize: 11 }}>MY ACCOUNT SESSION</Text>
           <Text style={{ color: colors.text, fontWeight: '700', marginTop: 2 }}>
-            {cloudUser ? `@${cloudUser.username} (${cloudUser.role})` : 'Sign In / Cloud Profile'}
+            {cloudUser ? `@${cloudUser.username} (${cloudUser.displayName})` : 'Sign In / Cloud Profile'}
           </Text>
           <Text style={{ color: colors.textSecondary, fontSize: 12 }}>
             {cloudUser
-              ? `Package: ${cloudUser.role === 'admin' ? 'Full Access' : accessPackage?.name || 'Default'}`
-              : 'Connect to Central Cloudflare D1 database across Web, Android & iOS'}
+              ? `Your personal uploads and edits are isolated securely to @${cloudUser.username}`
+              : 'Sign in to access your personal workspace & plan features'}
           </Text>
         </Card>
-        {isAdmin ? (
+
+        {planSummary.canUseCustomStorage && !isAdmin ? (
           <Card onPress={() => router.push('/settings/storage')}>
-            <Text style={{ color: colors.primary, fontWeight: '800', fontSize: 11 }}>STORAGE & DATABASE MODE (ADMIN)</Text>
+            <Text style={{ color: colors.primary, fontWeight: '800', fontSize: 11 }}>MY CUSTOM STORAGE ARCHITECTURE</Text>
             <Text style={{ color: colors.text, fontWeight: '700', marginTop: 2 }}>{describeStorageMode(settings)}</Text>
             <Text style={{ color: colors.textSecondary, fontSize: 12 }}>
-              Choose Google Drive, MongoDB, MySQL, PostgreSQL/REST, or Local SQLite only
+              Enabled for your account: configure personal Google Drive, MongoDB, MySQL, PostgreSQL or Local storage
             </Text>
           </Card>
         ) : null}
-        <Card onPress={() => router.push('/drive')}>
-          <Text style={{ color: colors.text, fontWeight: '700' }}>Google Drive & Sync Settings</Text>
-          <Text style={{ color: colors.textSecondary, fontSize: 12 }}>Account, Wi-Fi only, auto-sync & conflicts</Text>
-        </Card>
-        <Card onPress={() => router.push('/settings/integrations/notion' as never)}>
-          <Text style={{ color: colors.primary, fontWeight: '800', fontSize: 11 }}>INTEGRATIONS</Text>
-          <Text style={{ color: colors.text, fontWeight: '700', marginTop: 2 }}>Notion Workspace, Import & Sync</Text>
-          <Text style={{ color: colors.textSecondary, fontSize: 12 }}>OAuth / internal token, Import Center, category mapping & 2-way sync</Text>
-        </Card>
-        <Card onPress={() => router.push('/raag/timetable')}>
-          <Text style={{ color: colors.text, fontWeight: '700' }}>Raag & Prahar Timetable</Text>
-          <Text style={{ color: colors.textSecondary, fontSize: 12 }}>Timezone ({settings?.timezone}) & 8-Prahar windows</Text>
-        </Card>
-        <Card onPress={() => router.push('/settings/backup')}>
-          <Text style={{ color: colors.text, fontWeight: '700' }}>Backup & Migration</Text>
-          <Text style={{ color: colors.textSecondary, fontSize: 12 }}>JSON, CSV, TXT, PDF, ZIP, Notion backup & idempotent seeders</Text>
-        </Card>
-        <Card onPress={() => router.push('/settings/logs')}>
-          <Text style={{ color: colors.text, fontWeight: '700' }}>Access Logs & Analytics</Text>
-          <Text style={{ color: colors.textSecondary, fontSize: 12 }}>Usage insights, retention ({settings?.logRetentionDays}d) & clear</Text>
+
+        {isAdmin || canAccessDrive ? (
+          <Card onPress={() => router.push((isAdmin ? '/admin-panel/integrations' : '/drive') as never)}>
+            <Text style={{ color: colors.text, fontWeight: '700' }}>Google Drive & Sync Center</Text>
+            <Text style={{ color: colors.textSecondary, fontSize: 12 }}>
+              {isAdmin ? 'Manage in Admin Integrations → Drive' : 'View sync progress & queue status'}
+            </Text>
+          </Card>
+        ) : null}
+
+        {isAdmin || canAccessNotion ? (
+          <Card onPress={() => router.push((isAdmin ? '/admin-panel/integrations' : '/notion') as never)}>
+            <Text style={{ color: colors.primary, fontWeight: '800', fontSize: 11 }}>INTEGRATIONS</Text>
+            <Text style={{ color: colors.text, fontWeight: '700', marginTop: 2 }}>Notion Workspace & Sync</Text>
+            <Text style={{ color: colors.textSecondary, fontSize: 12 }}>
+              {isAdmin ? 'Admin OAuth / Import Center / 2-Way Sync' : 'Browse Notion pages & databases'}
+            </Text>
+          </Card>
+        ) : null}
+
+        <Card onPress={() => router.push('/settings/trash')}>
+          <Text style={{ color: colors.text, fontWeight: '700' }}>
+            {isAdmin ? 'Master Trash Bin' : 'My Deleted Items (Trash Bin)'}
+          </Text>
+          <Text style={{ color: colors.textSecondary, fontSize: 12 }}>
+            {isAdmin ? 'Restore or permanently erase records across all modules' : 'Recover or erase your own deleted creations'}
+          </Text>
         </Card>
 
-        {/* Appearance (Respects Admin theme switch control) */}
+        <Card onPress={() => router.push('/settings/backup')}>
+          <Text style={{ color: colors.text, fontWeight: '700' }}>
+            {planSummary.canExportGlobal ? 'Backup & Migration' : 'Personal Local Backup (JSON)'}
+          </Text>
+          <Text style={{ color: colors.textSecondary, fontSize: 12 }}>
+            {planSummary.canExportGlobal
+              ? 'JSON, CSV, TXT, PDF, ZIP, Notion backup & seeders'
+              : 'Export a local JSON backup of your own created Bhajans & data'}
+          </Text>
+        </Card>
+
+        {isAdmin ? (
+          <Card onPress={() => router.push('/settings/logs')}>
+            <Text style={{ color: colors.text, fontWeight: '700' }}>Access Logs & Analytics</Text>
+            <Text style={{ color: colors.textSecondary, fontSize: 12 }}>Usage insights, retention ({settings?.logRetentionDays}d) & clear</Text>
+          </Card>
+        ) : null}
+
+        {/* Appearance (Respects Admin theme switch & SaaS Paid Theme Lock) */}
         <SectionTitle title="Appearance & Gujarati Typography" />
         <Card>
+          {isPremiumThemeLocked ? (
+            <View style={{ padding: 10, borderRadius: 10, backgroundColor: `${colors.warning}15`, marginBottom: 10 }}>
+              <Text style={{ color: colors.text, fontWeight: '800', fontSize: 12 }}>
+                Standard Theme (Free Mode)
+              </Text>
+              <Text style={{ color: colors.textSecondary, fontSize: 11.5, marginTop: 2 }}>
+                Custom Premium App Themes & Studio Presets are unlocked on Paid Plans. Light & Dark toggle remains available.
+              </Text>
+            </View>
+          ) : null}
           {allowUserThemeSwitch || isAdmin ? (
             <>
               <Text style={styles.lbl}>Theme Mode</Text>

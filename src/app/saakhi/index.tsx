@@ -12,6 +12,8 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { router } from 'expo-router';
 import { AppHeader, Card, EmptyState, LoadingView, PrimaryButton } from '@/components/ui';
+import { OwnerBadge } from '@/components/OwnerBadge';
+import { canUserDeleteRecord, canUserModifyRecord } from '@/services/planEntitlements';
 import { bhajanRepo } from '@/db/repositories/bhajanRepo';
 import { saakhiRepo } from '@/db/repositories/saakhiRepo';
 import { trashRepo } from '@/db/repositories/trashRepo';
@@ -243,6 +245,7 @@ export default function MasterSaakhiScreen() {
                         {item.verseType.toUpperCase()}
                       </Text>
                     </View>
+                    <OwnerBadge ownerUserId={item.ownerUserId} compact />
                     <Text numberOfLines={1} style={{ flex: 1, color: colors.textSecondary, fontSize: 11, fontWeight: '600' }}>
                       {item.categoryLabel}
                     </Text>
@@ -313,7 +316,7 @@ export default function MasterSaakhiScreen() {
                       <Ionicons name="copy-outline" size={14} color={colors.text} />
                       <Text style={{ color: colors.text, fontSize: 11, fontWeight: '700' }}>Copy</Text>
                     </Pressable>
-                    {canCreateEdit ? (
+                    {canCreateEdit && canUserModifyRecord(user, item.ownerUserId, perms) ? (
                       <>
                         <Pressable
                           onPress={() => setLinkModalItem(item)}
@@ -331,7 +334,7 @@ export default function MasterSaakhiScreen() {
                         </Pressable>
                       </>
                     ) : null}
-                    {canDelete ? (
+                    {canDelete && canUserDeleteRecord(user, item.ownerUserId, perms) ? (
                       <Pressable
                         onPress={() => handleDelete(item)}
                         style={[styles.smallBtn, { backgroundColor: `${colors.danger}15` }]}

@@ -2,6 +2,7 @@ import { getDatabase } from '@/db/client';
 import type { MusicAlbum, MusicTrack, Playlist, PlaylistItem } from '@/types/models';
 import { safeJsonParse } from '@/utils/format';
 import { generateUUID, nowIso } from '@/utils/id';
+import { getActiveUserId } from '@/utils/activeUserContext';
 import { enqueueSyncOperation } from './syncHelper';
 
 interface RawTrackRow {
@@ -35,6 +36,7 @@ interface RawTrackRow {
   cloud_file_id: string | null;
   cloud_revision: string | null;
   checksum: string | null;
+  owner_user_id?: string | null;
 }
 
 function mapTrack(r: RawTrackRow): MusicTrack {
@@ -69,6 +71,7 @@ function mapTrack(r: RawTrackRow): MusicTrack {
     cloudFileId: r.cloud_file_id,
     cloudRevision: r.cloud_revision,
     checksum: r.checksum,
+    ownerUserId: r.owner_user_id ?? null,
   };
 }
 
@@ -151,6 +154,7 @@ export const musicRepo = {
       cloudFileId: input.cloudFileId ?? null,
       cloudRevision: null,
       checksum: null,
+      ownerUserId: getActiveUserId(),
     };
 
     const folderKey =
@@ -179,8 +183,8 @@ export const musicRepo = {
         raag_id, raag_name, scale_sur, taal, tempo_bpm, duration_seconds,
         mime_type, file_size_bytes, local_path, cover_uri, is_downloaded,
         is_drm_protected, is_favorite, tags_json, notes, created_at, updated_at, version,
-        sync_status, cloud_file_id, checksum
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?)`,
+        sync_status, cloud_file_id, checksum, owner_user_id
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?)`,
       [
         track.id,
         track.title,
@@ -209,6 +213,7 @@ export const musicRepo = {
         track.syncStatus,
         track.cloudFileId,
         checksum,
+        track.ownerUserId ?? null,
       ]
     );
 

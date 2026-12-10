@@ -24,11 +24,15 @@ import { router, useLocalSearchParams } from 'expo-router';
 import { CompactDropdown } from '@/components/CompactDropdown';
 import { InteractivePosterLayer } from '@/components/poster/InteractivePosterLayer';
 import { PosterMotifSvg, PosterQrStickerSvg } from '@/components/poster/PosterMotifSvg';
+import { PremiumUpgradeGate } from '@/components/PremiumUpgradeGate';
 import { Chip, PrimaryButton } from '@/components/ui';
 import { activityRepo } from '@/db/repositories/activityRepo';
 import { posterAssetRepo } from '@/db/repositories/posterAssetRepo';
 import { posterRepo } from '@/db/repositories/posterRepo';
+import { parseAdminDeveloperConfig } from '@/db/repositories/settingsRepo';
 import { syncRepo } from '@/db/repositories/syncRepo';
+import { getUserPlanSummary } from '@/services/planEntitlements';
+import { useAuthStore } from '@/stores/useAuthStore';
 import { googleDriveApi } from '@/services/googleDriveApi';
 import { getGujaratiPanchangForYmd } from '@/services/gujaratiPanchang';
 import {
@@ -234,6 +238,14 @@ export default function PosterEditorScreen() {
   const [inspireIdx, setInspireIdx] = useState(0);
   const [openAiKey, setOpenAiKey] = useState('');
   const [geminiKey, setGeminiKey] = useState('');
+  const settings = useAppStore((s) => s.settings);
+  const authUser = useAuthStore((s) => s.user);
+  const authPkg = useAuthStore((s) => s.accessPackage);
+  const authPerms = useAuthStore((s) => s.effectivePermissions);
+  const authGlobal = useAuthStore((s) => s.globalSettings);
+  const planSummary = getUserPlanSummary(authUser, authPkg, authPerms, authGlobal);
+  const devCfg = parseAdminDeveloperConfig(settings?.developerConfigJson);
+  const canUsePosterAi = planSummary.canUseAi && devCfg.featureFlags.enableAiPosterGenerator !== false;
 
   const commitState = useCallback(
     (updater: (prev: PosterHistoryState['present']) => PosterHistoryState['present']) => {
@@ -1722,6 +1734,22 @@ export default function PosterEditorScreen() {
           <View style={[styles.modalCard, { backgroundColor: colors.surface }]}>
             <ScrollView showsVerticalScrollIndicator={false}>
               <Text style={[styles.modalTitle, { color: colors.text }]}>AI Poster Studio</Text>
+              {!canUsePosterAi ? (
+                <View style={{ gap: 12 }}>
+                  {!devCfg.featureFlags.enableAiPosterGenerator ? (
+                    <Text style={{ color: colors.textSecondary, fontSize: 13 }}>
+                      AI Poster Generator is currently disabled in Admin Developer Controls.
+                    </Text>
+                  ) : (
+                    <PremiumUpgradeGate
+                      featureTitle="AI Poster Studio & Multi-Model Art"
+                      featureDescription="AI Backdrop generation, Gujarati heading & copy auto-writer, and ChatGPT/Gemini/Canva poster prompts require an active Paid SaaS Plan."
+                    />
+                  )}
+                  <PrimaryButton title="Close" variant="outline" onPress={() => setAiModal(false)} />
+                </View>
+              ) : (
+              <>
               <Text style={{ color: colors.textSecondary, fontSize: 12, marginBottom: 10 }}>
                 Enhance your current poster (preserving uploaded artist photos & logos) or generate a brand-new devotional design using your chosen AI model.
               </Text>
@@ -1880,6 +1908,8 @@ export default function PosterEditorScreen() {
                 )}
                 <PrimaryButton title="Close" variant="outline" onPress={() => setAiModal(false)} />
               </View>
+              </>
+              )}
             </ScrollView>
           </View>
         </View>

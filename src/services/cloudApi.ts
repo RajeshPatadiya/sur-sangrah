@@ -35,6 +35,7 @@ export interface AdminCloudRecordItem {
   entityType: RecordEntityType;
   entityId: string;
   categoryId: string | null;
+  updatedByUserId?: string | null;
   isDeleted: boolean;
   deletedAt: string | null;
   updatedAt: string;
@@ -170,6 +171,10 @@ export const cloudApi = {
     role: CloudUser['role'];
     status: CloudUser['status'];
     packageId: string | null;
+    planDuration?: CloudUser['planDuration'];
+    planStartsAt?: string | null;
+    planExpiresAt?: string | null;
+    allowCustomStorage?: boolean;
     notes?: string;
   }): Promise<{ ok: boolean; user: CloudUser }> {
     return requestJson('/api/admin/users', { method: 'POST', body: params });
@@ -181,6 +186,10 @@ export const cloudApi = {
       status?: CloudUser['status'];
       role?: CloudUser['role'];
       packageId?: string | null;
+      planDuration?: CloudUser['planDuration'];
+      planStartsAt?: string | null;
+      planExpiresAt?: string | null;
+      allowCustomStorage?: boolean;
       displayName?: string;
       notes?: string;
       customPermissionsJson?: string | null;
@@ -233,15 +242,27 @@ export const cloudApi = {
     return requestJson('/api/admin/master-stats');
   },
 
-  adminListRecords(entityType?: string): Promise<{ ok: boolean; records: AdminCloudRecordItem[] }> {
-    const qs = entityType ? `?entityType=${encodeURIComponent(entityType)}` : '';
-    return requestJson(`/api/admin/records${qs}`);
+  adminListRecords(options?: string | { entityType?: string; ownerUserId?: string; deletedOnly?: boolean }): Promise<{ ok: boolean; records: AdminCloudRecordItem[] }> {
+    const opts = typeof options === 'string' ? { entityType: options } : options || {};
+    const qs = new URLSearchParams();
+    if (opts.entityType) qs.set('entityType', opts.entityType);
+    if (opts.ownerUserId) qs.set('ownerUserId', opts.ownerUserId);
+    if (opts.deletedOnly) qs.set('deletedOnly', '1');
+    const suffix = qs.toString() ? `?${qs.toString()}` : '';
+    return requestJson(`/api/admin/records${suffix}`);
   },
 
   adminDeleteRecord(entityType: string, recordId: string): Promise<{ ok: boolean }> {
     return requestJson(
       `/api/admin/records/${encodeURIComponent(entityType)}/${encodeURIComponent(recordId)}`,
       { method: 'DELETE' }
+    );
+  },
+
+  adminRestoreRecord(entityType: string, recordId: string): Promise<{ ok: boolean }> {
+    return requestJson(
+      `/api/admin/records/${encodeURIComponent(entityType)}/${encodeURIComponent(recordId)}/restore`,
+      { method: 'POST' }
     );
   },
 

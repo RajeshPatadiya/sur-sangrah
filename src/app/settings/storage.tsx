@@ -15,6 +15,8 @@ import {
 import { secureBackendCredentials } from '@/services/storageBackends/secureBackendCredentials';
 import { syncEngine } from '@/services/syncEngine';
 import { useAppStore } from '@/stores/useAppStore';
+import { useAuthStore } from '@/stores/useAuthStore';
+import { getUserPlanSummary } from '@/services/planEntitlements';
 import { useTheme } from '@/theme/ThemeProvider';
 import type {
   DriveAccount,
@@ -30,6 +32,11 @@ export default function StorageBackendSettingsScreen() {
   const settings = useAppStore((s) => s.settings);
   const refreshSettings = useAppStore((s) => s.refreshSettings);
   const bumpRevision = useAppStore((s) => s.bumpRevision);
+  const authUser = useAuthStore((s) => s.user);
+  const authPkg = useAuthStore((s) => s.accessPackage);
+  const authPerms = useAuthStore((s) => s.effectivePermissions);
+  const authGlobal = useAuthStore((s) => s.globalSettings);
+  const planSummary = getUserPlanSummary(authUser, authPkg, authPerms, authGlobal);
 
   const [mediaBackend, setMediaBackend] = useState<MediaStorageBackend>(
     settings?.mediaStorageBackend ?? 'google_drive'
@@ -149,6 +156,29 @@ export default function StorageBackendSettingsScreen() {
     styles.input,
     { color: colors.text, borderColor: colors.border, backgroundColor: colors.surfaceMuted },
   ];
+
+  if (authUser && !planSummary.canUseCustomStorage) {
+    return (
+      <SafeAreaView style={{ flex: 1, backgroundColor: colors.background }} edges={['top', 'bottom']}>
+        <AppHeader title="Data Storage & Databases" subtitle="Admin Managed Architecture" showBack />
+        <View style={{ padding: 16 }}>
+          <Card>
+            <Text style={{ color: colors.text, fontWeight: '800', fontSize: 15 }}>
+              Active Storage Architecture Managed by Admin
+            </Text>
+            <Text style={{ color: colors.textSecondary, fontSize: 13, marginTop: 6, lineHeight: 19 }}>
+              Global Active Storage Architecture ({describeStorageMode(settings)}) is managed centrally by your Administrator. Your personal creations are stored privately in your isolated account space.
+            </Text>
+            <PrimaryButton
+              title="Back to Settings"
+              onPress={() => router.replace('/settings' as never)}
+              style={{ marginTop: 12 }}
+            />
+          </Card>
+        </View>
+      </SafeAreaView>
+    );
+  }
 
   return (
     <SafeAreaView style={{ flex: 1, backgroundColor: colors.background }} edges={['top', 'bottom']}>

@@ -2,9 +2,10 @@ import React, { useCallback, useEffect, useState } from 'react';
 import { Alert, Modal, Pressable, ScrollView, StyleSheet, Switch, Text, TextInput, View } from 'react-native';
 import { ADMIN_THEME, AdminDashboardShell } from '@/components/admin/AdminDashboardShell';
 import { Chip, PrimaryButton } from '@/components/ui';
+import { computePlanExpiryIso, isUserPlanExpired, PLAN_DURATIONS } from '@/config/accessControl';
 import { cloudApi } from '@/services/cloudApi';
 import { useAuthStore } from '@/stores/useAuthStore';
-import type { AccessPackage, CloudUser } from '@/types/models';
+import type { AccessPackage, CloudUser, PlanDurationId } from '@/types/models';
 import { confirmAction } from '@/utils/confirmDialog';
 
 export default function AdminPanelUsersScreen() {
@@ -16,11 +17,13 @@ export default function AdminPanelUsersScreen() {
   const [banner, setBanner] = useState<string | null>(null);
 
   const [assigningUser, setAssigningUser] = useState<CloudUser | null>(null);
+  const [selectedPlanDuration, setSelectedPlanDuration] = useState<PlanDurationId>('1_year');
   const [overrideUser, setOverrideUser] = useState<CloudUser | null>(null);
   const [overrideDownloadMedia, setOverrideDownloadMedia] = useState(false);
   const [overrideExport, setOverrideExport] = useState(false);
   const [overrideTaalKit, setOverrideTaalKit] = useState(false);
   const [overrideViewDrm, setOverrideViewDrm] = useState(true);
+  const [overrideCustomStorage, setOverrideCustomStorage] = useState(false);
 
   const [newUserModal, setNewUserModal] = useState(false);
   const [newUsername, setNewUsername] = useState('');
@@ -28,7 +31,8 @@ export default function AdminPanelUsersScreen() {
   const [newDisplayName, setNewDisplayName] = useState('');
   const [newPassword, setNewPassword] = useState('');
   const [newUserRole, setNewUserRole] = useState<'user' | 'admin'>('user');
-  const [newUserPkgId, setNewUserPkgId] = useState('pkg_reader');
+  const [newUserPkgId, setNewUserPkgId] = useState('pkg_free');
+  const [newUserDuration, setNewUserDuration] = useState<PlanDurationId>('1_year');
 
   const load = useCallback(async () => {
     try {
@@ -62,6 +66,7 @@ export default function AdminPanelUsersScreen() {
         role: newUserRole,
         status: 'approved',
         packageId: newUserRole === 'admin' ? 'pkg_full' : newUserPkgId,
+        planDuration: newUserRole === 'admin' ? 'lifetime' : newUserDuration,
       });
       setNewUserModal(false);
       setNewUsername('');
@@ -82,8 +87,9 @@ export default function AdminPanelUsersScreen() {
 
   return (
     <AdminDashboardShell
-      title="Users, Approvals & Individual RBAC"
-      subtitle={`${users.length} total accounts • ${pendingCount} awaiting approval`}
+      activeKey="users"
+      title="Users, SaaS Plans & Billing Durations"
+      subtitle={`${users.length} accounts (${pendingCount} pending) • Assign 1 Mo – Lifetime plans`}
       onRefresh={load}
       busyMsg={busyMsg}
       statusBanner={banner}
@@ -109,7 +115,12 @@ export default function AdminPanelUsersScreen() {
               </Text>
               <Text numberOfLines={1} style={styles.userEmail}>{u.email}</Text>
               <Text style={styles.userMeta}>
-                Role: {u.role.toUpperCase()} • Package: {u.packageName || u.packageId || 'None'}
+                Role: {u.role.toUpperCase()} • Plan: {u.packageName || u.packageId || 'Free'}
+                {u.planDuration ? ` • ${PLAN_DURATIONS.find((d) => d.id === u.planDuration)?.shortLabel || u.planDuration}` : ''}
+                {u.planExpiresAt && u.planDuration !== 'lifetime'
+                  ? ` (Exp: ${u.planExpiresAt.slice(0, 10)}${isUserPlanExpired(u) ? ' EXPIRED -> FREE' : ''})`
+                  : ''}
+                {u.allowCustomStorage ? ' • Own Storage OK' : ''}
               </Text>
             </View>
             <View
@@ -174,7 +185,14 @@ export default function AdminPanelUsersScreen() {
                 }}
               />
             ) : null}
-            <Chip label="Assign Package" selected onPress={() => setAssigningUser(u)} />
+            <Chip
+              label="Assign Plan & Duration"
+              selected
+              onPress={() => {
+                setSelectedPlanDuration(u.planDuration || '1_year');
+                setAssigningUser(u);
+              }}
+            />
             <Chip
               label="Overrides"
               color="#7C3AED"
@@ -192,6 +210,7 @@ export default function AdminPanelUsersScreen() {
                 setOverrideExport(Boolean(parsed.capabilities?.canExport));
                 setOverrideTaalKit(Boolean(parsed.modules?.taal_kit));
                 setOverrideViewDrm(parsed.capabilities?.canViewDrmContent !== false);
+                setOverrideCustomStorage(Boolean(u.allowCustomStorage));
                 setOverrideUser(u);
               }}
             />
@@ -221,17 +240,45 @@ export default function AdminPanelUsersScreen() {
       <Modal visible={Boolean(assigningUser)} transparent animationType="fade" onRequestClose={() => setAssigningUser(null)}>
         <View style={styles.modalBackdrop}>
           <View style={styles.modalBox}>
-            <Text style={styles.modalTitle}>Assign Package: @{assigningUser?.username}</Text>
-            <ScrollView style={{ maxHeight: 320, marginVertical: 12 }}>
+            <Text style={styles.modalTitle}>Assign Plan & Duration: @{assigningUser?.username}</Text>
+            <Text style={{ color: ADMIN_THEME.textSecondary, fontSize: 11.5, marginTop: 6, marginBottom: 4 }}>
+              1. Choose Billing Duration ({PLAN_DURATIONS.find((d) => d.id === selectedPlanDuration)?.label}):
+            </Text>
+            <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ maxHeight: 40, marginBottom: 8 }}>
+              <View style={{ flexDirection: 'row', gap: 6 }}>
+                {PLAN_DURATIONS.map((d) => (
+                  <Chip
+                    key={d.id}
+                    label={d.shortLabel}
+                    selected={selectedPlanDuration === d.id}
+                    onPress={() => setSelectedPlanDuration(d.id)}
+                  />
+                ))}
+              </View>
+            </ScrollView>
+            <Text style={{ color: ADMIN_THEME.textSecondary, fontSize: 11.5, marginBottom: 4 }}>
+              2. Tap Package to Assign (Expiry auto-computed: {computePlanExpiryIso(selectedPlanDuration)?.slice(0, 10) || 'Lifetime'}):
+            </Text>
+            <ScrollView style={{ maxHeight: 260, marginBottom: 12 }}>
               {packages.map((p) => (
                 <Pressable
                   key={p.id}
                   onPress={async () => {
                     if (!assigningUser) return;
-                    await cloudApi.adminUpdateUser(assigningUser.id, { packageId: p.id });
+                    const startsAt = new Date().toISOString();
+                    await cloudApi.adminUpdateUser(assigningUser.id, {
+                      packageId: p.id,
+                      planDuration: p.isFreePlan || p.id === 'pkg_free' ? 'lifetime' : selectedPlanDuration,
+                      planStartsAt: startsAt,
+                      planExpiresAt:
+                        p.isFreePlan || p.id === 'pkg_free'
+                          ? null
+                          : computePlanExpiryIso(selectedPlanDuration, startsAt),
+                    });
                     setAssigningUser(null);
                     await load();
                     await refreshSession();
+                    setBanner(`Assigned ${p.name} to @${assigningUser.username}.`);
                   }}
                   style={[
                     styles.pkgOption,
@@ -269,6 +316,10 @@ export default function AdminPanelUsersScreen() {
               <Text style={styles.switchLbl}>Allow View DRM Content</Text>
               <Switch value={overrideViewDrm} onValueChange={setOverrideViewDrm} />
             </View>
+            <View style={styles.switchRow}>
+              <Text style={styles.switchLbl}>Allow Own Storage Architecture Override</Text>
+              <Switch value={overrideCustomStorage} onValueChange={setOverrideCustomStorage} />
+            </View>
             <View style={{ flexDirection: 'row', gap: 10, marginTop: 14 }}>
               <PrimaryButton title="Cancel" variant="outline" style={{ flex: 1 }} onPress={() => setOverrideUser(null)} />
               <PrimaryButton
@@ -277,12 +328,14 @@ export default function AdminPanelUsersScreen() {
                 onPress={async () => {
                   if (!overrideUser) return;
                   await cloudApi.adminUpdateUser(overrideUser.id, {
+                    allowCustomStorage: overrideCustomStorage,
                     customPermissionsJson: JSON.stringify({
                       modules: { taal_kit: overrideTaalKit },
                       capabilities: {
                         canDownloadMedia: overrideDownloadMedia,
                         canExport: overrideExport,
                         canViewDrmContent: overrideViewDrm,
+                        canUseCustomStorage: overrideCustomStorage,
                       },
                     }),
                   });
@@ -310,11 +363,23 @@ export default function AdminPanelUsersScreen() {
               <Chip label="Admin" selected={newUserRole === 'admin'} onPress={() => setNewUserRole('admin')} />
             </View>
             {newUserRole === 'user' ? (
-              <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ marginTop: 8 }}>
-                {packages.map((p) => (
-                  <Chip key={p.id} label={p.name} selected={newUserPkgId === p.id} onPress={() => setNewUserPkgId(p.id)} />
-                ))}
-              </ScrollView>
+              <>
+                <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ marginTop: 8 }}>
+                  {packages.map((p) => (
+                    <Chip key={p.id} label={p.name} selected={newUserPkgId === p.id} onPress={() => setNewUserPkgId(p.id)} />
+                  ))}
+                </ScrollView>
+                <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ marginTop: 8 }}>
+                  {PLAN_DURATIONS.map((d) => (
+                    <Chip
+                      key={d.id}
+                      label={d.shortLabel}
+                      selected={newUserDuration === d.id}
+                      onPress={() => setNewUserDuration(d.id)}
+                    />
+                  ))}
+                </ScrollView>
+              </>
             ) : null}
             <View style={{ flexDirection: 'row', gap: 10, marginTop: 14 }}>
               <PrimaryButton title="Cancel" variant="outline" style={{ flex: 1 }} onPress={() => setNewUserModal(false)} />

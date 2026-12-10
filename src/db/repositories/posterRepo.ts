@@ -2,6 +2,8 @@ import { getDatabase } from '@/db/client';
 import type { Poster, PosterFormatId, PosterTemplate } from '@/types/models';
 import { safeJsonParse } from '@/utils/format';
 import { generateUUID, nowIso } from '@/utils/id';
+import { canUserDeleteRecord } from '@/services/planEntitlements';
+import { getActiveEffectivePermissions, getActiveUser, getActiveUserId } from '@/utils/activeUserContext';
 import { enqueueSyncOperation } from './syncHelper';
 
 export const posterRepo = {
@@ -68,6 +70,7 @@ export const posterRepo = {
       cloud_file_id: string | null;
       cloud_revision: string | null;
       checksum: string | null;
+      owner_user_id?: string | null;
     }>('SELECT * FROM posters WHERE deleted_at IS NULL ORDER BY updated_at DESC');
 
     return rows.map((r) => ({
@@ -90,6 +93,7 @@ export const posterRepo = {
       cloudFileId: r.cloud_file_id,
       cloudRevision: r.cloud_revision,
       checksum: r.checksum,
+      ownerUserId: r.owner_user_id ?? null,
     }));
   },
 
@@ -110,6 +114,7 @@ export const posterRepo = {
     eventFieldsJson: string;
     exportedImagePath?: string | null;
     isDraft?: boolean;
+    ownerUserId?: string | null;
   }): Promise<Poster> {
     const db = await getDatabase();
     const existing = input.id ? await this.getPosterById(input.id) : null;
@@ -135,6 +140,7 @@ export const posterRepo = {
       cloudFileId: existing?.cloudFileId ?? null,
       cloudRevision: existing?.cloudRevision ?? null,
       checksum: null,
+      ownerUserId: existing?.ownerUserId ?? input.ownerUserId ?? getActiveUserId(),
     };
 
     const checksum = await enqueueSyncOperation({
@@ -168,8 +174,8 @@ export const posterRepo = {
       );
     } else {
       await db.runAsync(
-        `INSERT INTO posters (id, title, template_id, category, format_id, background_color, gradient_colors_json, layers_json, event_fields_json, exported_image_path, is_draft, created_at, updated_at, version, sync_status, checksum)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, 'pending', ?)`,
+        `INSERT INTO posters (id, title, template_id, category, format_id, background_color, gradient_colors_json, layers_json, event_fields_json, exported_image_path, is_draft, created_at, updated_at, version, sync_status, checksum, owner_user_id)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, 'pending', ?, ?)`,
         [
           poster.id,
           poster.title,
@@ -185,6 +191,7 @@ export const posterRepo = {
           ts,
           ts,
           checksum,
+          poster.ownerUserId ?? null,
         ]
       );
     }
@@ -209,6 +216,13 @@ export const posterRepo = {
 
   async deletePoster(id: string): Promise<void> {
     const db = await getDatabase();
+    const existing = await this.getPosterById(id);
+    if (
+      existing &&
+      !canUserDeleteRecord(getActiveUser(), existing.ownerUserId, getActiveEffectivePermissions())
+    ) {
+      throw new Error('You can only delete posters that you created.');
+    }
     const ts = nowIso();
     await db.runAsync(
       `UPDATE posters SET deleted_at = ?, updated_at = ?, sync_status = 'pending' WHERE id = ?`,

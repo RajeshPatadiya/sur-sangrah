@@ -4,6 +4,7 @@ import type {
   CloudUser,
   EffectivePermissions,
   PackageCapabilities,
+  PlanDurationId,
   RecordEntityType,
 } from '@/types/models';
 
@@ -150,6 +151,13 @@ export const MODULE_CATALOG: ModuleCatalogItem[] = [
     tab: 'more',
   },
   {
+    key: 'ai_studio',
+    label: 'AI Pitch, Tempo & Song Finder',
+    description: 'Premium AI live listening, pitch/scale detection & Prahar song recommendations',
+    routes: ['/ai-studio'],
+    tab: 'more',
+  },
+  {
     key: 'settings',
     label: 'Settings & Storage Config',
     description: 'Theme, Gujarati font, App Lock & backend preferences',
@@ -157,6 +165,56 @@ export const MODULE_CATALOG: ModuleCatalogItem[] = [
     tab: 'more',
   },
 ];
+
+export const PLAN_DURATIONS: {
+  id: PlanDurationId;
+  label: string;
+  shortLabel: string;
+  months: number | null;
+}[] = [
+  { id: '1_month', label: '1 Month', shortLabel: '1 Mo', months: 1 },
+  { id: '3_months', label: '3 Months', shortLabel: '3 Mos', months: 3 },
+  { id: '6_months', label: '6 Months', shortLabel: '6 Mos', months: 6 },
+  { id: '1_year', label: '1 Year', shortLabel: '1 Yr', months: 12 },
+  { id: '2_years', label: '2 Years', shortLabel: '2 Yrs', months: 24 },
+  { id: '3_years', label: '3 Years', shortLabel: '3 Yrs', months: 36 },
+  { id: '5_years', label: '5 Years', shortLabel: '5 Yrs', months: 60 },
+  { id: '10_years', label: '10 Years', shortLabel: '10 Yrs', months: 120 },
+  { id: 'lifetime', label: 'Lifetime Access', shortLabel: 'Lifetime', months: null },
+];
+
+export const PAID_PLAN_DEFAULT_HIGHLIGHTS: string[] = [
+  'Full Master Bhajan, Santvani, PDF Book & Music Cloud Catalogs',
+  'Cloud Sync across Android, iOS & Web + Google Drive & Notion Sync',
+  'Full Import & Export (JSON, PDF, TXT, Backup Archive & Migration)',
+  'AI Pitch/Scale Finder, Live Song Detection & AI Prahar Suggestions',
+  'AI Poster Generator + Full Poster Studio Assets & Custom Themes',
+  'Events & Panchang Calendar, Stage Performance Lists & Taal Kit Media',
+];
+
+export function computePlanExpiryIso(
+  duration: PlanDurationId | null | undefined,
+  startsAtIso: string = new Date().toISOString()
+): string | null {
+  if (!duration || duration === 'lifetime') return null;
+  const spec = PLAN_DURATIONS.find((d) => d.id === duration);
+  if (!spec || spec.months == null) return null;
+  const dt = new Date(startsAtIso);
+  if (Number.isNaN(dt.getTime())) return null;
+  dt.setUTCMonth(dt.getUTCMonth() + spec.months);
+  return dt.toISOString();
+}
+
+export function isUserPlanExpired(
+  user: Pick<CloudUser, 'role' | 'packageId' | 'planDuration' | 'planExpiresAt'> | null,
+  nowMs: number = Date.now()
+): boolean {
+  if (!user || user.role === 'admin') return false;
+  if (user.planDuration === 'lifetime' || !user.planExpiresAt) return false;
+  const expMs = Date.parse(user.planExpiresAt);
+  if (Number.isNaN(expMs)) return false;
+  return expMs <= nowMs;
+}
 
 export const ALL_MODULE_KEYS: AppModuleKey[] = MODULE_CATALOG.map((m) => m.key);
 
@@ -175,6 +233,10 @@ export const FULL_CAPABILITIES: PackageCapabilities = {
   canViewDrmContent: true,
   canViewMasterData: true,
   canEditMasterData: true,
+  canUseAi: true,
+  canUsePremiumTheme: true,
+  canUseCloudSync: true,
+  canUseCustomStorage: true,
 };
 
 export const FULL_EFFECTIVE_PERMISSIONS: EffectivePermissions = {
@@ -185,9 +247,51 @@ export const FULL_EFFECTIVE_PERMISSIONS: EffectivePermissions = {
 
 export const DEFAULT_ACCESS_PACKAGES: Omit<AccessPackage, 'createdAt' | 'updatedAt'>[] = [
   {
+    id: 'pkg_free',
+    name: 'Free Plan (Student / Basic Local)',
+    description:
+      'Default Free tier: Riyaz Tanpura/Metronome, Harmonium Tuner, limited Raags, add/edit/delete & backup your own local Bhajan lyrics.',
+    modules: {
+      ...buildAllModulesMap(false),
+      bhajan_library: true,
+      categories: true,
+      saakhi_master: true,
+      raags: true,
+      riyaz: true,
+      toolkit: true,
+      favorites: true,
+      search: true,
+      trash_bin: true,
+      settings: true,
+    },
+    allowedCategoryIds: 'all',
+    capabilities: {
+      canCreateEdit: true,
+      canDelete: true,
+      canExport: false,
+      canDownloadMedia: false,
+      canViewDrmContent: false,
+      canViewMasterData: true,
+      canEditMasterData: false,
+      canUseAi: false,
+      canUsePremiumTheme: false,
+      canUseCloudSync: false,
+      canUseCustomStorage: false,
+    },
+    isSystem: true,
+    isFreePlan: true,
+    maxLocalItems: 25,
+    featureHighlights: [
+      'Riyaz Studio (Tanpura, Metronome & Harmonium Tuner)',
+      'Basic Local Bhajan Lyrics (Add, Edit & Delete your own)',
+      'Local Backup of Your Own Created Data',
+      'Standard Light / Dark App Theme',
+    ],
+  },
+  {
     id: 'pkg_full',
     name: 'Full Access (Complete Studio)',
-    description: 'All modules, menus, master data read/write, DRM media downloads, exports & cloud sync.',
+    description: 'All modules, menus, master data read/write, AI Studio, Premium Themes, DRM media downloads, exports & cloud sync.',
     modules: buildAllModulesMap(true),
     allowedCategoryIds: 'all',
     capabilities: {
@@ -198,13 +302,20 @@ export const DEFAULT_ACCESS_PACKAGES: Omit<AccessPackage, 'createdAt' | 'updated
       canViewDrmContent: true,
       canViewMasterData: true,
       canEditMasterData: true,
+      canUseAi: true,
+      canUsePremiumTheme: true,
+      canUseCloudSync: true,
+      canUseCustomStorage: true,
     },
     isSystem: true,
+    isFreePlan: false,
+    maxLocalItems: null,
+    featureHighlights: PAID_PLAN_DEFAULT_HIGHLIGHTS,
   },
   {
     id: 'pkg_reader',
     name: 'Bhajan & Book Reader (Read-Only DRM)',
-    description: 'Read Bhajans, PDF books & Favorites in-app without downloading or exporting raw files.',
+    description: 'Read Bhajans, PDF books & Favorites in-app with Premium Themes & Cloud Sync without raw file exports.',
     modules: {
       ...buildAllModulesMap(false),
       bhajan_library: true,
@@ -224,13 +335,24 @@ export const DEFAULT_ACCESS_PACKAGES: Omit<AccessPackage, 'createdAt' | 'updated
       canViewDrmContent: true,
       canViewMasterData: true,
       canEditMasterData: false,
+      canUseAi: false,
+      canUsePremiumTheme: true,
+      canUseCloudSync: true,
+      canUseCustomStorage: false,
     },
     isSystem: true,
+    isFreePlan: false,
+    maxLocalItems: null,
+    featureHighlights: [
+      'Full Bhajan, Saakhi & PDF Book Cloud Library (DRM Protected)',
+      'Cloud Sync across Devices',
+      'Premium App Themes & Typography',
+    ],
   },
   {
     id: 'pkg_performer',
     name: 'Stage Performer Package',
-    description: 'Bhajans, PDFs, Music, Taal Kit stream, Performance Lists, Events, Raags, Riyaz & Toolkit.',
+    description: 'Bhajans, PDFs, Music, Taal Kit stream, Performance Lists, Events, Posters, AI Studio, Raags, Riyaz & Toolkit.',
     modules: {
       ...buildAllModulesMap(false),
       bhajan_library: true,
@@ -243,27 +365,38 @@ export const DEFAULT_ACCESS_PACKAGES: Omit<AccessPackage, 'createdAt' | 'updated
       saakhi_master: true,
       raags: true,
       riyaz: true,
+      posters: true,
       toolkit: true,
       favorites: true,
       search: true,
+      ai_studio: true,
+      backup_export: true,
+      trash_bin: true,
       settings: true,
     },
     allowedCategoryIds: 'all',
     capabilities: {
       canCreateEdit: true,
-      canDelete: false,
-      canExport: false,
+      canDelete: true,
+      canExport: true,
       canDownloadMedia: false,
       canViewDrmContent: true,
       canViewMasterData: true,
       canEditMasterData: false,
+      canUseAi: true,
+      canUsePremiumTheme: true,
+      canUseCloudSync: true,
+      canUseCustomStorage: false,
     },
     isSystem: true,
+    isFreePlan: false,
+    maxLocalItems: null,
+    featureHighlights: PAID_PLAN_DEFAULT_HIGHLIGHTS,
   },
   {
     id: 'pkg_riyaz',
-    name: 'Student / Riyaz Practice',
-    description: 'Riyaz Studio, Tanpura, Metronome, Taal Kit stream, and Raag Database only.',
+    name: 'Student / Riyaz Pro Practice',
+    description: 'Riyaz Studio, Tanpura, Metronome, AI Pitch Finder, Taal Kit stream, Cloud Sync & Raag Database.',
     modules: {
       ...buildAllModulesMap(false),
       taal_kit: true,
@@ -271,25 +404,42 @@ export const DEFAULT_ACCESS_PACKAGES: Omit<AccessPackage, 'createdAt' | 'updated
       riyaz: true,
       toolkit: true,
       favorites: true,
+      ai_studio: true,
       settings: true,
     },
     allowedCategoryIds: 'all',
     capabilities: {
       canCreateEdit: true,
-      canDelete: false,
-      canExport: false,
+      canDelete: true,
+      canExport: true,
       canDownloadMedia: false,
       canViewDrmContent: true,
       canViewMasterData: true,
       canEditMasterData: false,
+      canUseAi: true,
+      canUsePremiumTheme: true,
+      canUseCloudSync: true,
+      canUseCustomStorage: false,
     },
     isSystem: true,
+    isFreePlan: false,
+    maxLocalItems: null,
+    featureHighlights: [
+      'Full Classical Raag & 8-Prahar Database',
+      'AI Pitch & Tempo Detection Studio',
+      'Taal Kit Rhythm Streams & Cloud Sync',
+      'Premium App Themes',
+    ],
   },
 ];
 
 export function resolveEffectivePermissions(
-  user: Pick<CloudUser, 'role' | 'status' | 'customPermissionsJson'> | null,
-  pkg: AccessPackage | null
+  user: Pick<
+    CloudUser,
+    'role' | 'status' | 'customPermissionsJson' | 'packageId' | 'planDuration' | 'planExpiresAt' | 'allowCustomStorage'
+  > | null,
+  pkg: AccessPackage | null,
+  fallbackFreePkg?: AccessPackage | null
 ): EffectivePermissions {
   if (!user) {
     return FULL_EFFECTIVE_PERMISSIONS;
@@ -298,33 +448,47 @@ export function resolveEffectivePermissions(
     return FULL_EFFECTIVE_PERMISSIONS;
   }
 
+  const expired = isUserPlanExpired(user);
+  const freeSeed = DEFAULT_ACCESS_PACKAGES.find((p) => p.id === 'pkg_free');
+  const activePkg: AccessPackage | Omit<AccessPackage, 'createdAt' | 'updatedAt'> | null = expired
+    ? (fallbackFreePkg ?? freeSeed ?? null)
+    : (pkg ?? freeSeed ?? null);
+
   const baseModules = buildAllModulesMap(false);
-  if (pkg?.modules) {
+  if (activePkg?.modules) {
     for (const key of ALL_MODULE_KEYS) {
-      if (pkg.modules[key] === true) {
+      if (activePkg.modules[key] === true) {
         baseModules[key] = true;
       }
     }
   } else {
-    // Minimal safe fallback if no package assigned yet
     baseModules.settings = true;
   }
 
-  let allowedCategoryIds: string[] | 'all' = pkg?.allowedCategoryIds ?? 'all';
-  const capabilities: PackageCapabilities = pkg?.capabilities
+  let allowedCategoryIds: string[] | 'all' = activePkg?.allowedCategoryIds ?? 'all';
+  const capabilities: PackageCapabilities = activePkg?.capabilities
     ? {
-        ...pkg.capabilities,
-        canDownloadMedia: pkg.capabilities.canDownloadMedia ?? false,
-        canViewDrmContent: pkg.capabilities.canViewDrmContent ?? true,
+        ...activePkg.capabilities,
+        canDownloadMedia: activePkg.capabilities.canDownloadMedia ?? false,
+        canViewDrmContent: activePkg.capabilities.canViewDrmContent ?? !activePkg.isFreePlan,
+        canUseAi: activePkg.capabilities.canUseAi ?? !activePkg.isFreePlan,
+        canUsePremiumTheme: activePkg.capabilities.canUsePremiumTheme ?? !activePkg.isFreePlan,
+        canUseCloudSync: activePkg.capabilities.canUseCloudSync ?? !activePkg.isFreePlan,
+        canUseCustomStorage:
+          Boolean(user.allowCustomStorage) || Boolean(activePkg.capabilities.canUseCustomStorage),
       }
     : {
-        canCreateEdit: false,
-        canDelete: false,
+        canCreateEdit: true,
+        canDelete: true,
         canExport: false,
         canDownloadMedia: false,
-        canViewDrmContent: true,
+        canViewDrmContent: false,
         canViewMasterData: true,
         canEditMasterData: false,
+        canUseAi: false,
+        canUsePremiumTheme: false,
+        canUseCloudSync: false,
+        canUseCustomStorage: Boolean(user.allowCustomStorage),
       };
 
   if (user.customPermissionsJson) {
@@ -350,6 +514,10 @@ export function resolveEffectivePermissions(
     } catch {
       // Ignore invalid override JSON
     }
+  }
+
+  if (user.allowCustomStorage) {
+    capabilities.canUseCustomStorage = true;
   }
 
   return {

@@ -2,7 +2,7 @@ import React, { useCallback, useEffect, useState } from 'react';
 import { Alert, Modal, ScrollView, StyleSheet, Switch, Text, TextInput, View } from 'react-native';
 import { ADMIN_THEME, AdminDashboardShell } from '@/components/admin/AdminDashboardShell';
 import { Chip, PrimaryButton } from '@/components/ui';
-import { buildAllModulesMap, MODULE_CATALOG } from '@/config/accessControl';
+import { buildAllModulesMap, MODULE_CATALOG, PAID_PLAN_DEFAULT_HIGHLIGHTS } from '@/config/accessControl';
 import { categoryRepo } from '@/db/repositories/categoryRepo';
 import { cloudApi } from '@/services/cloudApi';
 import { useAuthStore } from '@/stores/useAuthStore';
@@ -23,6 +23,9 @@ export default function AdminPanelPackagesScreen() {
   const [pkgModules, setPkgModules] = useState<Record<AppModuleKey, boolean>>(buildAllModulesMap(true));
   const [pkgAllCategories, setPkgAllCategories] = useState(true);
   const [pkgCategoryIds, setPkgCategoryIds] = useState<string[]>([]);
+  const [pkgIsFreePlan, setPkgIsFreePlan] = useState(false);
+  const [pkgMaxLocalItems, setPkgMaxLocalItems] = useState('');
+  const [pkgHighlightsText, setPkgHighlightsText] = useState('');
   const [pkgCaps, setPkgCaps] = useState({
     canCreateEdit: true,
     canDelete: false,
@@ -31,6 +34,10 @@ export default function AdminPanelPackagesScreen() {
     canViewDrmContent: true,
     canViewMasterData: true,
     canEditMasterData: false,
+    canUseAi: true,
+    canUsePremiumTheme: true,
+    canUseCloudSync: true,
+    canUseCustomStorage: false,
   });
 
   const load = useCallback(async () => {
@@ -62,7 +69,16 @@ export default function AdminPanelPackagesScreen() {
       setPkgModules(merged);
       setPkgAllCategories(pkg.allowedCategoryIds === 'all');
       setPkgCategoryIds(Array.isArray(pkg.allowedCategoryIds) ? pkg.allowedCategoryIds : []);
-      setPkgCaps({ ...pkg.capabilities });
+      setPkgIsFreePlan(Boolean(pkg.isFreePlan || pkg.id === 'pkg_free'));
+      setPkgMaxLocalItems(pkg.maxLocalItems != null ? String(pkg.maxLocalItems) : '');
+      setPkgHighlightsText((pkg.featureHighlights || []).join('\n'));
+      setPkgCaps({
+        ...pkg.capabilities,
+        canUseAi: Boolean(pkg.capabilities.canUseAi),
+        canUsePremiumTheme: pkg.capabilities.canUsePremiumTheme !== false,
+        canUseCloudSync: pkg.capabilities.canUseCloudSync !== false,
+        canUseCustomStorage: Boolean(pkg.capabilities.canUseCustomStorage),
+      });
     } else {
       setEditingPkgId(null);
       setPkgName('');
@@ -70,6 +86,9 @@ export default function AdminPanelPackagesScreen() {
       setPkgModules(buildAllModulesMap(false));
       setPkgAllCategories(true);
       setPkgCategoryIds([]);
+      setPkgIsFreePlan(false);
+      setPkgMaxLocalItems('');
+      setPkgHighlightsText(PAID_PLAN_DEFAULT_HIGHLIGHTS.join('\n'));
       setPkgCaps({
         canCreateEdit: true,
         canDelete: false,
@@ -78,6 +97,10 @@ export default function AdminPanelPackagesScreen() {
         canViewDrmContent: true,
         canViewMasterData: true,
         canEditMasterData: false,
+        canUseAi: true,
+        canUsePremiumTheme: true,
+        canUseCloudSync: true,
+        canUseCustomStorage: false,
       });
     }
     setPkgModal(true);
@@ -90,12 +113,19 @@ export default function AdminPanelPackagesScreen() {
     }
     setBusyMsg('Saving access package...');
     try {
+      const parsedLimit = pkgMaxLocalItems.trim() ? Number(pkgMaxLocalItems.trim()) : null;
       const payload: Partial<AccessPackage> = {
         name: pkgName.trim(),
         description: pkgDesc.trim(),
         modules: pkgModules,
         allowedCategoryIds: pkgAllCategories ? 'all' : pkgCategoryIds,
         capabilities: pkgCaps,
+        isFreePlan: pkgIsFreePlan,
+        maxLocalItems: Number.isFinite(parsedLimit as number) ? parsedLimit : null,
+        featureHighlights: pkgHighlightsText
+          .split('\n')
+          .map((s) => s.trim())
+          .filter(Boolean),
       };
       if (editingPkgId) await cloudApi.adminUpdatePackage(editingPkgId, payload);
       else await cloudApi.adminCreatePackage(payload);
@@ -112,8 +142,9 @@ export default function AdminPanelPackagesScreen() {
 
   return (
     <AdminDashboardShell
-      title="Master Access Packages (RBAC)"
-      subtitle="Control exactly which modules, categories & DRM features each package unlocks"
+      activeKey="packages"
+      title="SaaS Access Packages & Plans (RBAC)"
+      subtitle="Manage Free Mode limits, Paid Plans, AI/Theme/Cloud Sync locks & module permissions"
       onRefresh={load}
       busyMsg={busyMsg}
       statusBanner={banner}
@@ -206,23 +237,47 @@ export default function AdminPanelPackagesScreen() {
                 </View>
               ) : null}
 
-              <Text style={styles.secLbl}>Action & DRM Capabilities</Text>
+              <Text style={styles.secLbl}>SaaS Tier, AI, Theme & Storage Capabilities</Text>
+              <View style={styles.switchRow}>
+                <Text style={styles.switchLbl}>Mark as Free Plan Tier (Student / Basic Local)</Text>
+                <Switch value={pkgIsFreePlan} onValueChange={setPkgIsFreePlan} />
+              </View>
+              <TextInput
+                value={pkgMaxLocalItems}
+                onChangeText={setPkgMaxLocalItems}
+                keyboardType="number-pad"
+                placeholder="Max Free Local Items (blank = unlimited)"
+                style={styles.input}
+              />
               {(
                 [
-                  ['canCreateEdit', 'Allow Create / Edit'],
-                  ['canDelete', 'Allow Delete / Trash'],
-                  ['canExport', 'Allow Export / Share'],
+                  ['canCreateEdit', 'Allow Create / Edit Own Content'],
+                  ['canDelete', 'Allow Delete / Trash Own Content'],
+                  ['canExport', 'Allow Global Export / Cloud Share'],
                   ['canDownloadMedia', 'Allow Offline Download (Audio/PDF/Taal Kit)'],
                   ['canViewDrmContent', 'Allow Stream DRM Protected Content'],
                   ['canViewMasterData', 'Allow View Master Data'],
                   ['canEditMasterData', 'Allow Edit Master Data'],
+                  ['canUseAi', 'Unlock AI Studio, Pitch & AI Poster (Paid)'],
+                  ['canUsePremiumTheme', 'Unlock Premium App Themes (Paid)'],
+                  ['canUseCloudSync', 'Unlock Cloud D1 / Drive / Notion Sync (Paid)'],
+                  ['canUseCustomStorage', 'Allow Personal Custom Storage Settings'],
                 ] as [keyof typeof pkgCaps, string][]
               ).map(([k, label]) => (
                 <View key={k} style={styles.switchRow}>
                   <Text style={styles.switchLbl}>{label}</Text>
-                  <Switch value={pkgCaps[k]} onValueChange={(v) => setPkgCaps((p) => ({ ...p, [k]: v }))} />
+                  <Switch value={Boolean(pkgCaps[k])} onValueChange={(v) => setPkgCaps((p) => ({ ...p, [k]: v }))} />
                 </View>
               ))}
+
+              <Text style={styles.secLbl}>Feature Bullet Points (One Per Line)</Text>
+              <TextInput
+                value={pkgHighlightsText}
+                onChangeText={setPkgHighlightsText}
+                multiline
+                placeholder="One feature highlight per line..."
+                style={[styles.input, { minHeight: 90, textAlignVertical: 'top' }]}
+              />
             </ScrollView>
             <View style={{ flexDirection: 'row', gap: 10, marginTop: 12 }}>
               <PrimaryButton title="Cancel" variant="outline" style={{ flex: 1 }} onPress={() => setPkgModal(false)} />

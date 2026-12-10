@@ -3,6 +3,8 @@ import { enqueueSyncOperation } from '@/db/repositories/syncHelper';
 import { cancelEventReminder, scheduleEventReminder } from '@/services/notificationService';
 import type { EventBooking, EventBookingStatus } from '@/types/models';
 import { generateUUID, nowIso } from '@/utils/id';
+import { canUserDeleteRecord } from '@/services/planEntitlements';
+import { getActiveEffectivePermissions, getActiveUser, getActiveUserId } from '@/utils/activeUserContext';
 
 interface EventRow {
   id: string;
@@ -32,6 +34,7 @@ interface EventRow {
   cloud_file_id: string | null;
   cloud_revision: string | null;
   checksum: string | null;
+  owner_user_id?: string | null;
 }
 
 function mapEvent(r: EventRow): EventBooking {
@@ -63,6 +66,7 @@ function mapEvent(r: EventRow): EventBooking {
     cloudFileId: r.cloud_file_id,
     cloudRevision: r.cloud_revision,
     checksum: r.checksum,
+    ownerUserId: r.owner_user_id ?? null,
   };
 }
 
@@ -263,14 +267,15 @@ export const eventRepo = {
         ]
       );
     } else {
+      const ownerUserId = getActiveUserId();
       await db.runAsync(
         `INSERT INTO event_bookings (
           id, title, category, event_date, event_time, end_time,
           venue, address, organizer_name, organizer_phone, scale_sur,
           linked_performance_list_id, honorarium_amount, advance_amount,
           status, reminder_enabled, reminder_minutes_before, notification_id,
-          notes, created_at, updated_at, deleted_at, version, sync_status
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, 1, 'pending')`,
+          notes, created_at, updated_at, deleted_at, version, sync_status, owner_user_id
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, 1, 'pending', ?)`,
         [
           id,
           input.title.trim(),
@@ -293,6 +298,7 @@ export const eventRepo = {
           input.notes ?? '',
           ts,
           ts,
+          ownerUserId,
         ]
       );
     }
@@ -312,6 +318,12 @@ export const eventRepo = {
   async softDelete(id: string): Promise<void> {
     const db = await getDatabase();
     const existing = await this.getById(id);
+    if (
+      existing &&
+      !canUserDeleteRecord(getActiveUser(), existing.ownerUserId, getActiveEffectivePermissions())
+    ) {
+      throw new Error('You can only delete event bookings that you created.');
+    }
     if (existing?.notificationId) {
       await cancelEventReminder(existing.notificationId);
     }

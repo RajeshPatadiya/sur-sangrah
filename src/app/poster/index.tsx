@@ -5,6 +5,9 @@ import { Ionicons } from '@expo/vector-icons';
 import { LinearGradient } from 'expo-linear-gradient';
 import { router } from 'expo-router';
 import { AppHeader, Card, EmptyState, SectionTitle } from '@/components/ui';
+import { OwnerBadge } from '@/components/OwnerBadge';
+import { canUserDeleteRecord } from '@/services/planEntitlements';
+import { useAuthStore } from '@/stores/useAuthStore';
 import { posterRepo } from '@/db/repositories/posterRepo';
 import { useAppStore } from '@/stores/useAppStore';
 import { useTheme } from '@/theme/ThemeProvider';
@@ -16,6 +19,8 @@ export default function PosterStudioGalleryScreen() {
   const { colors, gujaratiFontBold } = useTheme();
   const dataRevision = useAppStore((s) => s.dataRevision);
   const bumpRevision = useAppStore((s) => s.bumpRevision);
+  const user = useAuthStore((s) => s.user);
+  const perms = useAuthStore((s) => s.effectivePermissions);
 
   const [templates, setTemplates] = useState<PosterTemplate[]>([]);
   const [posters, setPosters] = useState<Poster[]>([]);
@@ -87,13 +92,16 @@ export default function PosterStudioGalleryScreen() {
                 <LinearGradient colors={grad} style={styles.thumbPreview}>
                   <Ionicons name="image" size={20} color="#FDE68A" />
                 </LinearGradient>
-                <View style={{ flex: 1 }}>
+                <View style={{ flex: 1, gap: 4 }}>
                   <Text style={{ color: colors.text, fontWeight: '700', fontSize: 15, fontFamily: gujaratiFontBold }}>
                     {item.title}
                   </Text>
-                  <Text style={{ color: colors.textSecondary, fontSize: 12 }}>
-                    {item.formatId} • {item.isDraft ? 'Draft' : 'Exported'}
-                  </Text>
+                  <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                    <Text style={{ color: colors.textSecondary, fontSize: 12 }}>
+                      {item.formatId} • {item.isDraft ? 'Draft' : 'Exported'}
+                    </Text>
+                    <OwnerBadge ownerUserId={item.ownerUserId} compact />
+                  </View>
                 </View>
                 <Pressable
                   onPress={async () => {
@@ -104,17 +112,19 @@ export default function PosterStudioGalleryScreen() {
                 >
                   <Ionicons name="copy-outline" size={18} color={colors.textMuted} />
                 </Pressable>
-                <Pressable
-                  onPress={async () => {
-                    const ok = await confirmMoveToTrash(item.title);
-                    if (!ok) return;
-                    await posterRepo.deletePoster(item.id);
-                    bumpRevision();
-                  }}
-                  style={{ padding: 6 }}
-                >
-                  <Ionicons name="trash-outline" size={18} color={colors.danger} />
-                </Pressable>
+                {canUserDeleteRecord(user, item.ownerUserId, perms) ? (
+                  <Pressable
+                    onPress={async () => {
+                      const ok = await confirmMoveToTrash(item.title);
+                      if (!ok) return;
+                      await posterRepo.deletePoster(item.id);
+                      bumpRevision();
+                    }}
+                    style={{ padding: 6 }}
+                  >
+                    <Ionicons name="trash-outline" size={18} color={colors.danger} />
+                  </Pressable>
+                ) : null}
               </View>
             </Card>
           );

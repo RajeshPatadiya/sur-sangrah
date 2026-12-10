@@ -4,6 +4,8 @@ import { googleDriveApi } from '@/services/googleDriveApi';
 import type { RecordEntityType } from '@/types/models';
 import { nowIso } from '@/utils/id';
 import { deleteLocalFileIfExists } from '@/utils/platformFile';
+import { canUserDeleteRecord } from '@/services/planEntitlements';
+import { getActiveEffectivePermissions, getActiveUser } from '@/utils/activeUserContext';
 
 export type TrashEntityType =
   | 'bhajan'
@@ -36,7 +38,20 @@ export interface TrashItem {
   deletedAt: string;
   localFilePath: string | null;
   cloudFileId: string | null;
+  ownerUserId?: string | null;
 }
+
+const TABLES_WITH_OWNER = new Set<string>([
+  'bhajans',
+  'saakhi_items',
+  'pdf_books',
+  'music_tracks',
+  'playlists',
+  'performance_lists',
+  'posters',
+  'event_bookings',
+  'favorites',
+]);
 
 interface TrashTableSpec {
   entityType: TrashEntityType;
@@ -82,6 +97,22 @@ export const trashRepo = {
   async moveToTrash(entityType: TrashEntityType, id: string): Promise<void> {
     const spec = getSpec(entityType);
     const db = await getDatabase();
+    if (TABLES_WITH_OWNER.has(spec.table)) {
+      const ownerRow = await db
+        .getFirstAsync<{ owner_user_id: string | null }>(
+          `SELECT owner_user_id FROM ${spec.table} WHERE id = ?`,
+          [id]
+        )
+        .catch(() => null);
+      if (!canUserDeleteRecord(getActiveUser(), ownerRow?.owner_user_id ?? null, getActiveEffectivePermissions())) {
+        throw new Error('You can only delete items that you uploaded or created.');
+      }
+    } else {
+      const actor = getActiveUser();
+      if (actor && actor.role !== 'admin' && !getActiveEffectivePermissions().capabilities.canEditMasterData) {
+        throw new Error('Master records can only be deleted by Admin.');
+      }
+    }
     const ts = nowIso();
     await db.runAsync(
       `UPDATE ${spec.table} SET deleted_at = ?, updated_at = ?, version = version + 1, sync_status = 'pending' WHERE id = ?`,
@@ -96,15 +127,28 @@ export const trashRepo = {
     });
   },
 
-  /** Lists all soft-deleted items across all modules, newest deleted first. */
-  async listAll(filter: TrashEntityType | 'all' = 'all'): Promise<TrashItem[]> {
+  /** Lists all soft-deleted items across modules. End users only see their own trashed content; Admin sees all. */
+  async listAll(
+    filter: TrashEntityType | 'all' = 'all',
+    options?: { includeAllUsers?: boolean; ownerUserId?: string | null }
+  ): Promise<TrashItem[]> {
     const db = await getDatabase();
     const specs = filter === 'all' ? TRASH_SPECS : TRASH_SPECS.filter((s) => s.entityType === filter);
     const results: TrashItem[] = [];
+    const activeUser = getActiveUser();
+    const includeAll = options?.includeAllUsers ?? (!activeUser || activeUser.role === 'admin');
+    const scopedOwnerId = options?.ownerUserId !== undefined ? options.ownerUserId : activeUser?.id ?? null;
 
     for (const spec of specs) {
+      const hasOwnerCol = TABLES_WITH_OWNER.has(spec.table);
+      if (!includeAll && !hasOwnerCol) {
+        continue;
+      }
       const subExpr = spec.subtitleCol ? `COALESCE(${spec.subtitleCol}, '')` : `''`;
       const fileExpr = spec.fileCol ? spec.fileCol : `NULL`;
+      const ownerExpr = hasOwnerCol ? `owner_user_id` : `NULL`;
+      const ownerWhere = !includeAll && scopedOwnerId ? ` AND owner_user_id = ?` : '';
+      const params = !includeAll && scopedOwnerId ? [scopedOwnerId] : [];
       const rows = await db.getAllAsync<{
         id: string;
         title: string | null;
@@ -112,10 +156,12 @@ export const trashRepo = {
         deleted_at: string;
         local_file_path: string | null;
         cloud_file_id: string | null;
+        owner_user_id: string | null;
       }>(
-        `SELECT id, ${spec.titleCol} AS title, ${subExpr} AS subtitle, deleted_at, ${fileExpr} AS local_file_path, cloud_file_id
+        `SELECT id, ${spec.titleCol} AS title, ${subExpr} AS subtitle, deleted_at, ${fileExpr} AS local_file_path, cloud_file_id, ${ownerExpr} AS owner_user_id
          FROM ${spec.table}
-         WHERE deleted_at IS NOT NULL`
+         WHERE deleted_at IS NOT NULL${ownerWhere}`,
+        params
       );
       for (const r of rows) {
         results.push({
@@ -127,6 +173,7 @@ export const trashRepo = {
           deletedAt: r.deleted_at,
           localFilePath: r.local_file_path,
           cloudFileId: r.cloud_file_id,
+          ownerUserId: r.owner_user_id ?? null,
         });
       }
     }
@@ -134,22 +181,31 @@ export const trashRepo = {
     return results.sort((a, b) => b.deletedAt.localeCompare(a.deletedAt));
   },
 
-  async getCount(): Promise<number> {
-    const db = await getDatabase();
-    let total = 0;
-    for (const spec of TRASH_SPECS) {
-      const row = await db.getFirstAsync<{ c: number }>(
-        `SELECT COUNT(*) AS c FROM ${spec.table} WHERE deleted_at IS NOT NULL`
-      );
-      total += row?.c ?? 0;
-    }
-    return total;
+  async getCount(options?: { includeAllUsers?: boolean; ownerUserId?: string | null }): Promise<number> {
+    const list = await this.listAll('all', options);
+    return list.length;
   },
 
   /** Restores an item from Master Trash Bin back to its active collection. */
   async restoreItem(entityType: TrashEntityType, id: string): Promise<void> {
     const spec = getSpec(entityType);
     const db = await getDatabase();
+    if (TABLES_WITH_OWNER.has(spec.table)) {
+      const ownerRow = await db
+        .getFirstAsync<{ owner_user_id: string | null }>(
+          `SELECT owner_user_id FROM ${spec.table} WHERE id = ?`,
+          [id]
+        )
+        .catch(() => null);
+      if (!canUserDeleteRecord(getActiveUser(), ownerRow?.owner_user_id ?? null, getActiveEffectivePermissions())) {
+        throw new Error('You can only restore content that you created.');
+      }
+    } else {
+      const actor = getActiveUser();
+      if (actor && actor.role !== 'admin' && !getActiveEffectivePermissions().capabilities.canEditMasterData) {
+        throw new Error('Master records can only be restored by Admin.');
+      }
+    }
     const ts = nowIso();
     await db.runAsync(
       `UPDATE ${spec.table} SET deleted_at = NULL, updated_at = ?, version = version + 1, sync_status = 'pending' WHERE id = ?`,
@@ -177,6 +233,22 @@ export const trashRepo = {
   async permanentlyDeleteItem(entityType: TrashEntityType, id: string): Promise<void> {
     const spec = getSpec(entityType);
     const db = await getDatabase();
+    if (TABLES_WITH_OWNER.has(spec.table)) {
+      const ownerRow = await db
+        .getFirstAsync<{ owner_user_id: string | null }>(
+          `SELECT owner_user_id FROM ${spec.table} WHERE id = ?`,
+          [id]
+        )
+        .catch(() => null);
+      if (!canUserDeleteRecord(getActiveUser(), ownerRow?.owner_user_id ?? null, getActiveEffectivePermissions())) {
+        throw new Error('You can only permanently delete items that you created.');
+      }
+    } else {
+      const actor = getActiveUser();
+      if (actor && actor.role !== 'admin' && !getActiveEffectivePermissions().capabilities.canEditMasterData) {
+        throw new Error('Master records can only be permanently deleted by Admin.');
+      }
+    }
     const fileExpr = spec.fileCol ? spec.fileCol : `NULL`;
     const meta = await db.getFirstAsync<{
       local_file_path: string | null;

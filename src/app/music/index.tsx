@@ -20,7 +20,9 @@ import {
   localFileExists,
 } from '@/utils/platformFile';
 import { AiSuggestionsStrip } from '@/components/AiSuggestionsStrip';
+import { OwnerBadge } from '@/components/OwnerBadge';
 import { AppHeader, Card, Chip, EmptyState, PrimaryButton, SearchInput } from '@/components/ui';
+import { canUserDeleteRecord } from '@/services/planEntitlements';
 import { confirmMoveToTrash, showNotice } from '@/utils/confirmDialog';
 import { favoriteRepo } from '@/db/repositories/favoriteRepo';
 import { musicRepo } from '@/db/repositories/musicRepo';
@@ -282,6 +284,7 @@ export default function MasterMusicLibraryScreen() {
                     {item.scaleSur ? ` • ${item.scaleSur}` : ''}
                   </Text>
                   <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, marginTop: 4, flexWrap: 'wrap' }}>
+                    <OwnerBadge ownerUserId={item.ownerUserId} compact />
                     <Text style={{ color: colors.textMuted, fontSize: 11 }}>
                       {item.durationSeconds ? formatDuration(item.durationSeconds) : formatBytes(item.fileSizeBytes)}
                     </Text>
@@ -433,7 +436,7 @@ export default function MasterMusicLibraryScreen() {
                 />
               )
             ) : null}
-            {canDelete && menuTrack ? (
+            {canDelete && menuTrack && canUserDeleteRecord(cloudUser, menuTrack.ownerUserId, effectivePerms) ? (
               <PrimaryButton
                 title="Move to Master Trash Bin"
                 icon="trash-outline"

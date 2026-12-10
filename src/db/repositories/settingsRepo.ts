@@ -28,6 +28,7 @@ export const DEFAULT_ADMIN_DEVELOPER_CONFIG: AdminDeveloperConfig = {
   featureFlags: {
     enableLiveMicTuner: true,
     enableAiPitchFinder: true,
+    enableAiPosterGenerator: true,
     enablePosterStudio: true,
     enableBackgroundAudio: true,
     enableKeepScreenAwake: true,

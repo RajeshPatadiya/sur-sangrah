@@ -1,29 +1,15 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { Alert, Modal, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
-import * as DocumentPicker from 'expo-document-picker';
 import { ADMIN_THEME, AdminDashboardShell } from '@/components/admin/AdminDashboardShell';
 import { Chip, PrimaryButton } from '@/components/ui';
-import { posterAssetRepo } from '@/db/repositories/posterAssetRepo';
 import { raagRepo } from '@/db/repositories/raagRepo';
-import { syncRepo } from '@/db/repositories/syncRepo';
-import { syncEngine } from '@/services/syncEngine';
 import { useAppStore } from '@/stores/useAppStore';
-import type { PosterAsset, PosterAssetCategory, Prahar, Raag } from '@/types/models';
-import { confirmMoveToTrash } from '@/utils/confirmDialog';
-import { formatBytes } from '@/utils/format';
-import { copyPickedFileToAppStorage } from '@/utils/platformFile';
+import type { Prahar, Raag } from '@/types/models';
 
-export default function AdminPanelRaagsAndAssetsScreen() {
+export default function AdminPanelRaagsScreen() {
   const bumpRevision = useAppStore((s) => s.bumpRevision);
-  const [section, setSection] = useState<'assets' | 'raags'>('assets');
-  const [busyMsg, setBusyMsg] = useState<string | null>(null);
+  const [busyMsg] = useState<string | null>(null);
   const [banner, setBanner] = useState<string | null>(null);
-
-  // Poster Assets state
-  const [posterAssets, setPosterAssets] = useState<PosterAsset[]>([]);
-  const [assetFilter, setAssetFilter] = useState<'all' | PosterAssetCategory>('all');
-  const [newAssetName, setNewAssetName] = useState('');
-  const [newAssetCategory, setNewAssetCategory] = useState<PosterAssetCategory>('clipart');
 
   // Raags state
   const [raags, setRaags] = useState<Raag[]>([]);
@@ -34,12 +20,10 @@ export default function AdminPanelRaagsAndAssetsScreen() {
 
   const load = useCallback(async () => {
     try {
-      const [assets, rList, prList] = await Promise.all([
-        posterAssetRepo.listAssets(),
+      const [rList, prList] = await Promise.all([
         raagRepo.listRaags(),
         raagRepo.listPrahars(),
       ]);
-      setPosterAssets(assets);
       setRaags(rList);
       setPrahars(prList);
     } catch (err) {
@@ -53,162 +37,18 @@ export default function AdminPanelRaagsAndAssetsScreen() {
 
   return (
     <AdminDashboardShell
-      title="Master Raags & Drive Poster Assets"
-      subtitle={`${posterAssets.length} Poster Studio Assets • ${raags.length} Classical Raags`}
+      activeKey="raags"
+      title="Classical Raags Master Catalog"
+      subtitle={`${raags.length} Classical Raags mapped across 8 Prahars`}
       onRefresh={load}
       busyMsg={busyMsg}
       statusBanner={banner}
     >
-      <View style={{ flexDirection: 'row', gap: 8 }}>
-        <Chip label={`Poster Drive Assets (${posterAssets.length})`} selected={section === 'assets'} onPress={() => setSection('assets')} />
-        <Chip label={`Classical Raags (${raags.length})`} selected={section === 'raags'} onPress={() => setSection('raags')} />
-      </View>
-
-      {section === 'assets' ? (
-        <>
-          <View style={styles.card}>
-            <Text style={styles.cardTitle}>Upload Poster Studio Assets (`Sur Sangrah/Posters/Poster Assets`)</Text>
-            <Text style={styles.cardSub}>
-              Upload PNG, JPG, WebP or SVG Clip Art, Social badges, Gujarati Calligraphy titles, Backgrounds & Frames directly into Google Drive.
-            </Text>
-            <TextInput
-              value={newAssetName}
-              onChangeText={setNewAssetName}
-              placeholder="Display name (optional — defaults to filename)"
-              placeholderTextColor="#94A3B8"
-              style={styles.input}
-            />
-            <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ marginTop: 10 }}>
-              <View style={{ flexDirection: 'row', gap: 6 }}>
-                {(
-                  [
-                    ['clipart', 'Clip Art'],
-                    ['social', 'Social & Icons'],
-                    ['calligraphy', 'Calligraphy'],
-                    ['background', 'Backgrounds'],
-                    ['frame', 'Frames'],
-                  ] as [PosterAssetCategory, string][]
-                ).map(([catKey, label]) => (
-                  <Chip key={catKey} label={label} selected={newAssetCategory === catKey} onPress={() => setNewAssetCategory(catKey)} />
-                ))}
-              </View>
-            </ScrollView>
-            <View style={{ flexDirection: 'row', gap: 8, marginTop: 12, flexWrap: 'wrap' }}>
-              <PrimaryButton
-                title="Upload Asset to Drive"
-                icon="cloud-upload-outline"
-                style={{ flex: 1, minWidth: 160 }}
-                onPress={async () => {
-                  const picked = await DocumentPicker.getDocumentAsync({
-                    type: ['image/*', 'image/svg+xml'],
-                    copyToCacheDirectory: true,
-                  });
-                  if (picked.canceled || !picked.assets[0]) return;
-                  const file = picked.assets[0];
-                  setBusyMsg(`Uploading "${file.name}"...`);
-                  try {
-                    const mime = file.mimeType || (file.name.endsWith('.svg') ? 'image/svg+xml' : 'image/png');
-                    const stored = await copyPickedFileToAppStorage('poster_assets', file.name, file.uri, file.size || undefined, mime);
-                    await posterAssetRepo.createAsset({
-                      name: newAssetName.trim() || file.name.replace(/\.[^/.]+$/, ''),
-                      assetCategory: newAssetCategory,
-                      mimeType: mime,
-                      fileName: file.name,
-                      fileSizeBytes: stored.size || file.size || 0,
-                      localPath: stored.uri,
-                      tags: [newAssetCategory, 'admin-upload'],
-                    });
-                    setNewAssetName('');
-                    if (await syncRepo.getDriveAccount()) {
-                      await syncEngine.runSyncNow({ bypassNetworkCheck: true }).catch(() => undefined);
-                    }
-                    await load();
-                    bumpRevision();
-                    setBanner(`Added "${file.name}" to Poster Assets (${newAssetCategory}).`);
-                  } catch (err) {
-                    Alert.alert('Upload Failed', err instanceof Error ? err.message : 'Unable to upload asset');
-                  } finally {
-                    setBusyMsg(null);
-                  }
-                }}
-              />
-              <PrimaryButton
-                title="Sync Drive Folder"
-                icon="sync-outline"
-                variant="outline"
-                style={{ flex: 1, minWidth: 140 }}
-                onPress={async () => {
-                  if (!(await syncRepo.getDriveAccount())) {
-                    Alert.alert('Connect Google Drive', 'Connect Google Drive in Cloud Storage & Sync first.');
-                    return;
-                  }
-                  setBusyMsg('Syncing Posters/Poster Assets...');
-                  try {
-                    const res = await syncEngine.runSyncNow({ bypassNetworkCheck: true });
-                    await load();
-                    bumpRevision();
-                    setBanner(`Drive sync complete (${res.downloadedCount} pulled, ${res.uploadedCount} uploaded).`);
-                  } finally {
-                    setBusyMsg(null);
-                  }
-                }}
-              />
-            </View>
-          </View>
-
-          <ScrollView horizontal showsHorizontalScrollIndicator={false}>
-            <View style={{ flexDirection: 'row', gap: 6 }}>
-              {(
-                [
-                  ['all', 'All'],
-                  ['clipart', 'Clip Art'],
-                  ['social', 'Social'],
-                  ['calligraphy', 'Calligraphy'],
-                  ['background', 'Backgrounds'],
-                  ['frame', 'Frames'],
-                ] as ['all' | PosterAssetCategory, string][]
-              ).map(([k, lbl]) => (
-                <Chip key={k} label={lbl} selected={assetFilter === k} onPress={() => setAssetFilter(k)} />
-              ))}
-            </View>
-          </ScrollView>
-
-          {posterAssets
-            .filter((a) => assetFilter === 'all' || a.assetCategory === assetFilter)
-            .map((asset) => (
-              <View key={asset.id} style={styles.card}>
-                <View style={styles.rowBetween}>
-                  <View style={{ flex: 1, minWidth: 0 }}>
-                    <Text numberOfLines={1} style={styles.itemTitle}>{asset.name}</Text>
-                    <Text style={styles.itemSub}>
-                      {asset.assetCategory.toUpperCase()} • {asset.fileName} • {formatBytes(asset.fileSizeBytes)}
-                    </Text>
-                    <Text style={{ color: asset.cloudFileId ? ADMIN_THEME.emerald : ADMIN_THEME.textMuted, fontSize: 11, marginTop: 2 }}>
-                      {asset.cloudFileId ? 'Synced in Google Drive' : asset.svgMarkup ? 'Built-in Offline Vector' : `Status: ${asset.syncStatus}`}
-                    </Text>
-                  </View>
-                  <Chip
-                    label="Trash"
-                    color="#DC2626"
-                    onPress={async () => {
-                      const ok = await confirmMoveToTrash(asset.name);
-                      if (!ok) return;
-                      await posterAssetRepo.softDelete(asset.id);
-                      bumpRevision();
-                      await load();
-                    }}
-                  />
-                </View>
-              </View>
-            ))}
-        </>
-      ) : (
-        <>
-          <View style={styles.card}>
-            <View style={styles.rowBetween}>
-              <Text style={styles.cardTitle}>Master Raags Catalog</Text>
-              <Chip
-                label="+ Add Raag"
+      <View style={styles.card}>
+        <View style={styles.rowBetween}>
+          <Text style={styles.cardTitle}>Master Raags Catalog</Text>
+          <Chip
+            label="+ Add Raag"
                 selected
                 onPress={() =>
                   setEditingRaag({
@@ -280,8 +120,6 @@ export default function AdminPanelRaagsAndAssetsScreen() {
                 </View>
               </View>
             ))}
-        </>
-      )}
 
       {/* Raag Create/Edit Modal */}
       <Modal visible={Boolean(editingRaag)} transparent animationType="slide" onRequestClose={() => setEditingRaag(null)}>

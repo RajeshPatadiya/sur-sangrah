@@ -16,6 +16,10 @@ import * as DocumentPicker from 'expo-document-picker';
 import { LinearGradient } from 'expo-linear-gradient';
 import { router } from 'expo-router';
 import { AppHeader, Card, Chip, PrimaryButton, SectionTitle } from '@/components/ui';
+import { PremiumUpgradeGate } from '@/components/PremiumUpgradeGate';
+import { parseAdminDeveloperConfig } from '@/db/repositories/settingsRepo';
+import { getUserPlanSummary } from '@/services/planEntitlements';
+import { useAuthStore } from '@/stores/useAuthStore';
 import {
   analyzeUploadedAudioFile,
   detectPitchFromPcm,
@@ -40,6 +44,14 @@ export default function AiMusicStudioScreen() {
   const { width } = useWindowDimensions();
   const isCompactPhone = width < 430;
   const settings = useAppStore((s) => s.settings);
+  const authUser = useAuthStore((s) => s.user);
+  const authPkg = useAuthStore((s) => s.accessPackage);
+  const authPerms = useAuthStore((s) => s.effectivePermissions);
+  const authGlobal = useAuthStore((s) => s.globalSettings);
+  const planSummary = getUserPlanSummary(authUser, authPkg, authPerms, authGlobal);
+  const devCfg = parseAdminDeveloperConfig(settings?.developerConfigJson);
+  const aiAllowedByPlan = planSummary.canUseAi;
+  const aiEnabledGlobally = devCfg.featureFlags.enableAiPitchFinder !== false;
 
   const [rootSa, setRootSa] = useState(settings?.defaultSaNote || 'C');
   const [liveListening, setLiveListening] = useState(false);
@@ -245,6 +257,22 @@ export default function AiMusicStudioScreen() {
       />
 
       <ScrollView contentContainerStyle={{ padding: 14, paddingBottom: 56 }}>
+        {!aiEnabledGlobally ? (
+          <Card>
+            <Text style={{ color: colors.text, fontWeight: '800', fontSize: 15 }}>
+              AI Music & Pitch Studio Disabled by Admin
+            </Text>
+            <Text style={{ color: colors.textSecondary, fontSize: 13, marginTop: 4 }}>
+              Master Admin Developer Controls currently have AI Pitch & Song Finder disabled.
+            </Text>
+          </Card>
+        ) : !aiAllowedByPlan ? (
+          <PremiumUpgradeGate
+            featureTitle="AI Music, Pitch & Song Finder"
+            featureDescription="Live harmonium scale/pitch detection, real-time BPM tempo tracking, AI Prahar Bhajan curation, and audio song recognition require a Paid SaaS Plan."
+          />
+        ) : (
+        <>
         {showKeyBox ? (
           <Card>
             <Text style={{ color: colors.text, fontWeight: '800', fontSize: 14 }}>
@@ -483,6 +511,8 @@ export default function AiMusicStudioScreen() {
             ))}
           </>
         ) : null}
+        </>
+        )}
       </ScrollView>
     </SafeAreaView>
   );

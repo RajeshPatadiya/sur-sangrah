@@ -1,37 +1,45 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { Alert, ScrollView, StyleSheet, Switch, Text, TextInput, View } from 'react-native';
+import { Alert, Pressable, ScrollView, StyleSheet, Switch, Text, TextInput, View } from 'react-native';
+import { router } from 'expo-router';
 import { ADMIN_THEME, AdminDashboardShell } from '@/components/admin/AdminDashboardShell';
 import { Chip, PrimaryButton } from '@/components/ui';
-import { raagRepo } from '@/db/repositories/raagRepo';
+import { PAID_PLAN_DEFAULT_HIGHLIGHTS } from '@/config/accessControl';
 import { settingsRepo } from '@/db/repositories/settingsRepo';
 import { cloudApi } from '@/services/cloudApi';
 import { useAppStore } from '@/stores/useAppStore';
 import { applyCentralGlobalSettings, useAuthStore } from '@/stores/useAuthStore';
-import type { AccessPackage, CloudGlobalSettings, Prahar, StorageArchitecturePreset } from '@/types/models';
+import type { AccessPackage, CloudGlobalSettings, StorageArchitecturePreset } from '@/types/models';
 
 export default function AdminPanelSettingsScreen() {
-  const bumpRevision = useAppStore((s) => s.bumpRevision);
   const refreshSession = useAuthStore((s) => s.refreshSession);
   const settings = useAppStore((s) => s.settings);
 
   const [globalForm, setGlobalForm] = useState<CloudGlobalSettings | null>(null);
   const [packages, setPackages] = useState<AccessPackage[]>([]);
-  const [prahars, setPrahars] = useState<Prahar[]>([]);
+  const [paidHighlightsText, setPaidHighlightsText] = useState(
+    PAID_PLAN_DEFAULT_HIGHLIGHTS.join('\n')
+  );
   const [timeFormat, setTimeFormat] = useState<'12h' | '24h'>(settings?.timeFormat === '24h' ? '24h' : '12h');
   const [busyMsg, setBusyMsg] = useState<string | null>(null);
   const [banner, setBanner] = useState<string | null>(null);
 
   const load = useCallback(async () => {
     try {
-      const [boot, pRes, prList, localSettings] = await Promise.all([
+      const [boot, pRes, localSettings] = await Promise.all([
         cloudApi.bootstrap(),
         cloudApi.adminListPackages(),
-        raagRepo.listPrahars(),
         settingsRepo.getSettings(),
       ]);
-      if (boot.globalSettings) setGlobalForm(boot.globalSettings);
+      if (boot.globalSettings) {
+        setGlobalForm(boot.globalSettings);
+        const list =
+          boot.globalSettings.paidPlanFeatureHighlights &&
+          boot.globalSettings.paidPlanFeatureHighlights.length > 0
+            ? boot.globalSettings.paidPlanFeatureHighlights
+            : PAID_PLAN_DEFAULT_HIGHLIGHTS;
+        setPaidHighlightsText(list.join('\n'));
+      }
       setPackages(pRes.packages);
-      setPrahars(prList);
       setTimeFormat(localSettings.timeFormat === '24h' ? '24h' : '12h');
     } catch (err) {
       setBanner(err instanceof Error ? err.message : 'Unable to load settings');
@@ -44,18 +52,25 @@ export default function AdminPanelSettingsScreen() {
 
   const handleSaveGlobal = async () => {
     if (!globalForm) return;
-    setBusyMsg('Publishing common configuration to Central Cloud...');
+    setBusyMsg('Publishing global config & SaaS plan highlights...');
     try {
+      const highlights = paidHighlightsText
+        .split('\n')
+        .map((s) => s.trim())
+        .filter(Boolean);
       await settingsRepo.updateSettings({
         timeFormat,
         keepScreenAwake: globalForm.defaultKeepScreenAwake !== false,
         backgroundAudioEnabled: globalForm.defaultBackgroundAudio !== false,
       });
-      const res = await cloudApi.adminUpdateGlobalSettings(globalForm);
+      const res = await cloudApi.adminUpdateGlobalSettings({
+        ...globalForm,
+        paidPlanFeatureHighlights: highlights,
+      });
       setGlobalForm(res.globalSettings);
       await applyCentralGlobalSettings(res.globalSettings);
       await refreshSession();
-      setBanner('Common settings published globally to Android, iOS & Web.');
+      setBanner('Global configuration & Paid Plan showcase list published.');
     } catch (err) {
       Alert.alert('Error', err instanceof Error ? err.message : 'Save failed');
     } finally {
@@ -65,8 +80,9 @@ export default function AdminPanelSettingsScreen() {
 
   return (
     <AdminDashboardShell
-      title="Common Config & Prahar Timetable"
-      subtitle="Control central branding, access policies, awake/background defaults & 8-Prahar windows"
+      activeKey="settings"
+      title="Global App Config & SaaS Feature Highlights"
+      subtitle="Branding, Free Mode limits, Paid Plan benefits checklist & audio/display defaults"
       onRefresh={load}
       busyMsg={busyMsg}
       statusBanner={banner}
@@ -178,7 +194,7 @@ export default function AdminPanelSettingsScreen() {
           </View>
 
           <PrimaryButton
-            title="Publish Common Settings Globally"
+            title="Publish Common Settings & Plan Highlights"
             icon="cloud-upload-outline"
             onPress={handleSaveGlobal}
             style={{ marginTop: 12 }}
@@ -186,57 +202,58 @@ export default function AdminPanelSettingsScreen() {
         </View>
       ) : null}
 
-      {/* Prahar Timetable Editor */}
-      <View style={styles.card}>
-        <Text style={styles.cardTitle}>8-Prahar Master Timetable Windows</Text>
-        <Text style={styles.cardSub}>Configure singing windows shown across Home, Raag Explorer & AI Recommendations.</Text>
-        {prahars.map((p, idx) => (
-          <View key={p.id} style={styles.praharRow}>
-            <View style={{ flex: 1, minWidth: 0 }}>
-              <Text numberOfLines={1} style={{ color: ADMIN_THEME.textPrimary, fontWeight: '700', fontSize: 13 }}>
-                {p.gujaratiName}
-              </Text>
-              <Text numberOfLines={1} style={{ color: ADMIN_THEME.textMuted, fontSize: 11 }}>{p.name}</Text>
-            </View>
-            <TextInput
-              value={p.startTime24}
-              onChangeText={(v) =>
-                setPrahars((prev) => prev.map((x, i) => (i === idx ? { ...x, startTime24: v } : x)))
-              }
-              style={styles.timeInput}
-            />
-            <Text style={{ color: ADMIN_THEME.textMuted }}>–</Text>
-            <TextInput
-              value={p.endTime24}
-              onChangeText={(v) =>
-                setPrahars((prev) => prev.map((x, i) => (i === idx ? { ...x, endTime24: v } : x)))
-              }
-              style={styles.timeInput}
-            />
-          </View>
-        ))}
-
-        <PrimaryButton
-          title="Save Prahar Timetable & Queue Sync"
-          icon="time-outline"
-          onPress={async () => {
-            setBusyMsg('Saving Prahar windows...');
-            try {
-              for (const p of prahars) {
-                await raagRepo.updatePraharSchedule(p.id, {
-                  startTime24: p.startTime24,
-                  endTime24: p.endTime24,
-                  name: p.name,
-                });
-              }
-              bumpRevision();
-              setBanner('Prahar schedule saved locally and queued for sync.');
-            } finally {
-              setBusyMsg(null);
+      {/* Paid Plan Feature Showcase & Free Plan Caps */}
+      {globalForm ? (
+        <View style={styles.card}>
+          <Text style={styles.cardTitle}>SaaS Paid Plan Feature Showcase & Free Mode Limit</Text>
+          <Text style={styles.cardSub}>
+            Edit the exact bullet points displayed to Free Mode users in the &ldquo;Plan Benefits &amp; Upgrade&rdquo; screen across Mobile &amp; Web.
+          </Text>
+          <Text style={styles.lbl}>Free Mode Max Local Items Limit</Text>
+          <TextInput
+            value={String(globalForm.freePlanMaxLocalItems ?? 25)}
+            onChangeText={(v) =>
+              setGlobalForm({ ...globalForm, freePlanMaxLocalItems: Number(v) || 25 })
             }
-          }}
-          style={{ marginTop: 12 }}
-        />
+            keyboardType="number-pad"
+            style={styles.input}
+          />
+          <Text style={styles.lbl}>Paid Plan Feature Bullet Points (One Per Line)</Text>
+          <TextInput
+            value={paidHighlightsText}
+            onChangeText={setPaidHighlightsText}
+            multiline
+            placeholder="One feature highlight per line..."
+            style={[styles.input, { minHeight: 120, textAlignVertical: 'top' }]}
+          />
+          <PrimaryButton
+            title="Save Plan Showcase List"
+            icon="ribbon-outline"
+            onPress={handleSaveGlobal}
+            style={{ marginTop: 12 }}
+          />
+        </View>
+      ) : null}
+
+      <View style={styles.card}>
+        <Text style={styles.cardTitle}>Dedicated Admin Submodules</Text>
+        <Text style={styles.cardSub}>
+          Each subsystem now has its own dedicated control screen in the sidebar:
+        </Text>
+        <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
+          <Pressable onPress={() => router.push('/admin-panel/prahar' as never)} style={styles.quickBtn}>
+            <Text style={styles.quickBtnText}>8-Prahar Timetable →</Text>
+          </Pressable>
+          <Pressable onPress={() => router.push('/admin-panel/storage' as never)} style={styles.quickBtn}>
+            <Text style={styles.quickBtnText}>Storage & Databases →</Text>
+          </Pressable>
+          <Pressable onPress={() => router.push('/admin-panel/integrations' as never)} style={styles.quickBtn}>
+            <Text style={styles.quickBtnText}>Integrations & Cloud Access →</Text>
+          </Pressable>
+          <Pressable onPress={() => router.push('/admin-panel/trash' as never)} style={styles.quickBtn}>
+            <Text style={styles.quickBtnText}>Admin Master Trash →</Text>
+          </Pressable>
+        </View>
       </View>
     </AdminDashboardShell>
   );
@@ -253,6 +270,15 @@ const styles = StyleSheet.create({
   cardTitle: { color: ADMIN_THEME.textPrimary, fontSize: 15, fontWeight: '800' },
   cardSub: { color: ADMIN_THEME.textSecondary, fontSize: 12, marginTop: 2, marginBottom: 8 },
   lbl: { color: ADMIN_THEME.textSecondary, fontSize: 11.5, fontWeight: '700', marginTop: 12, marginBottom: 6 },
+  quickBtn: {
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    borderRadius: 9,
+    backgroundColor: ADMIN_THEME.accentSoft,
+    borderWidth: 1,
+    borderColor: ADMIN_THEME.accent,
+  },
+  quickBtnText: { color: ADMIN_THEME.accent, fontWeight: '700', fontSize: 12 },
   input: {
     borderWidth: 1,
     borderColor: ADMIN_THEME.cardBorder,

@@ -2,6 +2,7 @@ import { getDatabase } from '@/db/client';
 import type { PDFBook, PDFBookmark, PDFPageReference } from '@/types/models';
 import { safeJsonParse } from '@/utils/format';
 import { generateUUID, nowIso } from '@/utils/id';
+import { getActiveUserId } from '@/utils/activeUserContext';
 import { enqueueSyncOperation } from './syncHelper';
 
 interface RawPdfRow {
@@ -29,6 +30,7 @@ interface RawPdfRow {
   cloud_file_id: string | null;
   cloud_revision: string | null;
   checksum: string | null;
+  owner_user_id?: string | null;
 }
 
 function mapPdf(row: RawPdfRow): PDFBook {
@@ -57,6 +59,7 @@ function mapPdf(row: RawPdfRow): PDFBook {
     cloudFileId: row.cloud_file_id,
     cloudRevision: row.cloud_revision,
     checksum: row.checksum,
+    ownerUserId: row.owner_user_id ?? null,
   };
 }
 
@@ -133,6 +136,7 @@ export const pdfRepo = {
       cloudFileId: input.cloudFileId ?? null,
       cloudRevision: null,
       checksum: null,
+      ownerUserId: getActiveUserId(),
     };
 
     const folderKey =
@@ -160,8 +164,8 @@ export const pdfRepo = {
         id, title, category_id, book_category, description, author, tags_json,
         file_name, file_size_bytes, page_count, last_opened_page, local_path,
         is_downloaded, is_drm_protected, is_favorite, last_opened_at, created_at, updated_at,
-        version, sync_status, cloud_file_id, checksum
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?)`,
+        version, sync_status, cloud_file_id, checksum, owner_user_id
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?)`,
       [
         book.id,
         book.title,
@@ -184,6 +188,7 @@ export const pdfRepo = {
         book.syncStatus,
         book.cloudFileId,
         checksum,
+        book.ownerUserId ?? null,
       ]
     );
     return book;

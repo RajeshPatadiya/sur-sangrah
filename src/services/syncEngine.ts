@@ -5,7 +5,7 @@ import { mapEntityTypeToModuleKey } from '@/config/accessControl';
 import { DEFAULT_DRIVE_STRUCTURE, type DriveFolderConfig } from '@/config/appConfig';
 import { getDatabase } from '@/db/client';
 import { activityRepo } from '@/db/repositories/activityRepo';
-import { settingsRepo } from '@/db/repositories/settingsRepo';
+import { parseAdminDeveloperConfig, settingsRepo } from '@/db/repositories/settingsRepo';
 import { syncRepo } from '@/db/repositories/syncRepo';
 import { enqueueSyncOperation } from '@/db/repositories/syncHelper';
 import {
@@ -254,11 +254,42 @@ class SyncEngine {
       };
     }
 
+    const { user: authUser, effectivePermissions: authPerms } = useAuthStore.getState();
+    if (
+      authUser &&
+      authUser.role !== 'admin' &&
+      authPerms.capabilities.canUseCloudSync === false
+    ) {
+      return {
+        executed: false,
+        reason: 'Free Local Mode active: Cloud Sync requires an active Paid Plan.',
+        uploadedCount: 0,
+        downloadedCount: 0,
+        conflictCount: 0,
+        failedCount: 0,
+      };
+    }
+
     const settings = await settingsRepo.getSettings();
-    const useDriveMedia = settings.mediaStorageBackend === 'google_drive';
+    const devCfg = parseAdminDeveloperConfig(settings.developerConfigJson);
+    const driveEnabledByDev = devCfg.enabledIntegrations.googleDrive !== false;
+    const cloudEnabledByDev = devCfg.enabledIntegrations.centralCloud !== false;
+
+    const useDriveMedia = settings.mediaStorageBackend === 'google_drive' && driveEnabledByDev;
     const dbBackend = settings.structuredDatabaseBackend || 'google_drive_json';
-    const useDriveJson = dbBackend === 'google_drive_json';
+    const useDriveJson = dbBackend === 'google_drive_json' && driveEnabledByDev;
     const needsDrive = useDriveMedia || useDriveJson;
+
+    if (dbBackend === 'central_cloud' && !cloudEnabledByDev) {
+      return {
+        executed: false,
+        reason: 'Central Cloudflare D1 Sync is currently disabled in Admin Developer Controls.',
+        uploadedCount: 0,
+        downloadedCount: 0,
+        conflictCount: 0,
+        failedCount: 0,
+      };
+    }
 
     if (!useDriveMedia && dbBackend === 'local_sqlite_only') {
       return {

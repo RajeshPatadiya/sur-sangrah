@@ -41,15 +41,21 @@ const NAV_ITEMS: {
   icon: keyof typeof Ionicons.glyphMap;
 }[] = [
   { key: 'overview', label: 'Overview', route: '/admin-panel', icon: 'grid-outline' },
-  { key: 'users', label: 'Users & RBAC', route: '/admin-panel/users', icon: 'people-outline' },
-  { key: 'packages', label: 'Packages', route: '/admin-panel/packages', icon: 'layers-outline' },
-  { key: 'theme', label: 'App Theme', route: '/admin-panel/theme', icon: 'color-palette-outline' },
-  { key: 'settings', label: 'Config & Prahar', route: '/admin-panel/settings', icon: 'settings-outline' },
-  { key: 'raags', label: 'Raags & Assets', route: '/admin-panel/raags', icon: 'musical-notes-outline' },
+  { key: 'users', label: 'Users & Plans', route: '/admin-panel/users', icon: 'people-outline' },
+  { key: 'packages', label: 'SaaS Packages', route: '/admin-panel/packages', icon: 'layers-outline' },
+  { key: 'theme', label: 'Premium Theme', route: '/admin-panel/theme', icon: 'color-palette-outline' },
+  { key: 'storage', label: 'Storage & DB', route: '/admin-panel/storage', icon: 'server-outline' },
+  { key: 'integrations', label: 'Integrations', route: '/admin-panel/integrations', icon: 'git-network-outline' },
+  { key: 'prahar', label: 'Prahar Time', route: '/admin-panel/prahar', icon: 'time-outline' },
+  { key: 'raags', label: 'Raags Catalog', route: '/admin-panel/raags', icon: 'musical-notes-outline' },
+  { key: 'poster-assets', label: 'Poster Assets', route: '/admin-panel/poster-assets', icon: 'images-outline' },
+  { key: 'trash', label: 'Master Trash', route: '/admin-panel/trash', icon: 'trash-outline' },
+  { key: 'settings', label: 'App Config', route: '/admin-panel/settings', icon: 'settings-outline' },
   { key: 'developer', label: 'Developer', route: '/admin-panel/developer', icon: 'code-slash-outline' },
 ];
 
 interface AdminDashboardShellProps {
+  activeKey?: string;
   title: string;
   subtitle?: string;
   onRefresh?: () => void;
@@ -59,6 +65,7 @@ interface AdminDashboardShellProps {
 }
 
 export function AdminDashboardShell({
+  activeKey: _activeKey,
   title,
   subtitle,
   onRefresh,

@@ -25,7 +25,7 @@ const MORE_ITEMS: {
   { moduleKey: 'pdf_books', title: 'PDF Books & Reader', subtitle: 'Bhajan & Santvani books, bookmarks, add pages to Performance Lists', icon: 'document-text', color: '#B45309', route: '/pdf' },
   { moduleKey: 'raags', title: 'Raag & Prahar Database', subtitle: 'Classical Raag details, Thaat, Vadi/Samvadi & configurable timetable', icon: 'sparkles', color: '#7C3AED', route: '/raag' },
   { moduleKey: 'riyaz', title: 'Harmonium Digital Tuner', subtitle: 'Live pitch & cents meter calibrated to selectable base Hz (432/440/444 Hz)', icon: 'options', color: '#059669', route: '/riyaz/tuner' },
-  { moduleKey: 'riyaz', title: 'AI Pitch, Tempo & Song Finder', subtitle: 'Detect live vocal pitch, BPM tempo, song identification & AI Prahar picks', icon: 'analytics', color: '#2563EB', route: '/ai-studio' },
+  { moduleKey: 'ai_studio', title: 'AI Pitch, Tempo & Song Finder', subtitle: 'Detect live vocal pitch, BPM tempo, song identification & AI Prahar picks', icon: 'analytics', color: '#2563EB', route: '/ai-studio' },
   { moduleKey: 'posters', title: 'Master Poster Studio', subtitle: 'Create Santvani, Bhajan Sandhya & event posters with Gujarati fonts', icon: 'image', color: '#9333EA', route: '/poster' },
   { moduleKey: 'toolkit', title: 'Artist Toolkit', subtitle: 'Live stage mode shortcuts, teleprompter, scale & Prahar reference', icon: 'mic', color: '#EA580C', route: '/toolkit' },
   { moduleKey: 'favorites', title: 'Favorites & Collections', subtitle: 'Custom groups for Bhajans, Raags, PDF pages & Performance Lists', icon: 'heart', color: '#E11D48', route: '/favorites' },
@@ -35,7 +35,8 @@ const MORE_ITEMS: {
   { moduleKey: 'backup_export', title: 'Backup & Migration', subtitle: 'JSON, CSV, TXT, PDF, ZIP backups, Notion restore & seeders', icon: 'archive', color: '#D97706', route: '/settings/backup' },
   { moduleKey: 'trash_bin', title: 'Master Trash Bin', subtitle: 'Recover deleted items or permanently delete data', icon: 'trash-bin', color: '#DC2626', route: '/settings/trash' },
   { moduleKey: 'activity_logs', title: 'Access Logs & Analytics', subtitle: 'Most opened Bhajans, PDFs, music, Riyaz stats & log retention', icon: 'bar-chart', color: '#475569', route: '/settings/logs' },
-  { moduleKey: 'settings', title: 'Settings & Security', subtitle: 'Theme, accents, Gujarati font, App Lock PIN/Biometrics, Reminders', icon: 'settings', color: '#1E1B4B', route: '/settings' },
+  { moduleKey: 'settings', title: 'My Plan & Upgrade Features', subtitle: 'Subscription duration, Free vs Pro features & personal backup', icon: 'ribbon', color: '#D97706', route: '/settings/plan' },
+  { moduleKey: 'settings', title: 'Settings & Security', subtitle: 'Theme, Gujarati font, App Lock PIN/Biometrics, Reminders', icon: 'settings', color: '#1E1B4B', route: '/settings' },
 ];
 
 export default function MoreTabScreen() {

@@ -41,6 +41,7 @@ export interface BaseEntity {
   cloudFileId: string | null;
   cloudRevision: string | null;
   checksum: string | null;
+  ownerUserId?: string | null;
 }
 
 export interface UserProfile {
@@ -98,6 +99,7 @@ export interface AdminDeveloperConfig {
   featureFlags: {
     enableLiveMicTuner: boolean;
     enableAiPitchFinder: boolean;
+    enableAiPosterGenerator?: boolean;
     enablePosterStudio: boolean;
     enableBackgroundAudio: boolean;
     enableKeepScreenAwake: boolean;
@@ -819,7 +821,19 @@ export type AppModuleKey =
   | 'trash_bin'
   | 'activity_logs'
   | 'notion_workspace'
+  | 'ai_studio'
   | 'settings';
+
+export type PlanDurationId =
+  | '1_month'
+  | '3_months'
+  | '6_months'
+  | '1_year'
+  | '2_years'
+  | '3_years'
+  | '5_years'
+  | '10_years'
+  | 'lifetime';
 
 export interface PackageCapabilities {
   canCreateEdit: boolean;
@@ -829,6 +843,10 @@ export interface PackageCapabilities {
   canViewDrmContent: boolean;
   canViewMasterData: boolean;
   canEditMasterData: boolean;
+  canUseAi?: boolean;
+  canUsePremiumTheme?: boolean;
+  canUseCloudSync?: boolean;
+  canUseCustomStorage?: boolean;
 }
 
 export type TaalKitMediaType = 'audio' | 'video';
@@ -861,6 +879,9 @@ export interface AccessPackage {
   allowedCategoryIds: string[] | 'all';
   capabilities: PackageCapabilities;
   isSystem: boolean;
+  isFreePlan?: boolean;
+  maxLocalItems?: number | null;
+  featureHighlights?: string[];
   createdAt: string;
   updatedAt: string;
 }
@@ -880,6 +901,10 @@ export interface CloudUser {
   status: CloudUserStatus;
   packageId: string | null;
   packageName?: string | null;
+  planDuration?: PlanDurationId | null;
+  planStartsAt?: string | null;
+  planExpiresAt?: string | null;
+  allowCustomStorage?: boolean;
   customPermissionsJson: string | null;
   notes: string;
   createdAt: string;
@@ -905,6 +930,9 @@ export interface CloudGlobalSettings {
   allowAdminSelfLogin?: boolean;
   defaultKeepScreenAwake?: boolean;
   defaultBackgroundAudio?: boolean;
+  allowPerUserCustomStorage?: boolean;
+  paidPlanFeatureHighlights?: string[];
+  freePlanMaxLocalItems?: number;
   customThemeJson?: string;
   developerConfigJson?: string;
   updatedAt: string;

@@ -169,6 +169,58 @@ export async function ensureCloudSchema(db: D1DatabaseLike): Promise<void> {
       .prepare("ALTER TABLE cloud_global_settings ADD COLUMN developer_config_json TEXT NOT NULL DEFAULT '{}'")
       .run();
   }
+  if (!gsColSet.has('allow_per_user_custom_storage')) {
+    await db
+      .prepare('ALTER TABLE cloud_global_settings ADD COLUMN allow_per_user_custom_storage INTEGER NOT NULL DEFAULT 0')
+      .run();
+  }
+  if (!gsColSet.has('paid_plan_feature_highlights_json')) {
+    await db
+      .prepare("ALTER TABLE cloud_global_settings ADD COLUMN paid_plan_feature_highlights_json TEXT NOT NULL DEFAULT '[]'")
+      .run();
+  }
+  if (!gsColSet.has('free_plan_max_local_items')) {
+    await db
+      .prepare('ALTER TABLE cloud_global_settings ADD COLUMN free_plan_max_local_items INTEGER NOT NULL DEFAULT 25')
+      .run();
+  }
+
+  if (!colSet.has('can_use_ai')) {
+    await db.prepare('ALTER TABLE cloud_access_packages ADD COLUMN can_use_ai INTEGER NOT NULL DEFAULT 0').run();
+  }
+  if (!colSet.has('can_use_premium_theme')) {
+    await db.prepare('ALTER TABLE cloud_access_packages ADD COLUMN can_use_premium_theme INTEGER NOT NULL DEFAULT 0').run();
+  }
+  if (!colSet.has('can_use_cloud_sync')) {
+    await db.prepare('ALTER TABLE cloud_access_packages ADD COLUMN can_use_cloud_sync INTEGER NOT NULL DEFAULT 0').run();
+  }
+  if (!colSet.has('can_use_custom_storage')) {
+    await db.prepare('ALTER TABLE cloud_access_packages ADD COLUMN can_use_custom_storage INTEGER NOT NULL DEFAULT 0').run();
+  }
+  if (!colSet.has('is_free_plan')) {
+    await db.prepare('ALTER TABLE cloud_access_packages ADD COLUMN is_free_plan INTEGER NOT NULL DEFAULT 0').run();
+  }
+  if (!colSet.has('max_local_items')) {
+    await db.prepare('ALTER TABLE cloud_access_packages ADD COLUMN max_local_items INTEGER').run();
+  }
+  if (!colSet.has('feature_highlights_json')) {
+    await db.prepare("ALTER TABLE cloud_access_packages ADD COLUMN feature_highlights_json TEXT NOT NULL DEFAULT '[]'").run();
+  }
+
+  const usrCols = await db.prepare('PRAGMA table_info(cloud_users)').all<{ name: string }>();
+  const usrColSet = new Set(usrCols.results.map((c) => c.name));
+  if (!usrColSet.has('plan_duration')) {
+    await db.prepare('ALTER TABLE cloud_users ADD COLUMN plan_duration TEXT').run();
+  }
+  if (!usrColSet.has('plan_starts_at')) {
+    await db.prepare('ALTER TABLE cloud_users ADD COLUMN plan_starts_at TEXT').run();
+  }
+  if (!usrColSet.has('plan_expires_at')) {
+    await db.prepare('ALTER TABLE cloud_users ADD COLUMN plan_expires_at TEXT').run();
+  }
+  if (!usrColSet.has('allow_custom_storage')) {
+    await db.prepare('ALTER TABLE cloud_users ADD COLUMN allow_custom_storage INTEGER NOT NULL DEFAULT 0').run();
+  }
 
   const now = new Date().toISOString();
   for (const pkg of DEFAULT_ACCESS_PACKAGES) {
@@ -177,8 +229,10 @@ export async function ensureCloudSchema(db: D1DatabaseLike): Promise<void> {
         `INSERT OR IGNORE INTO cloud_access_packages (
           id, name, description, modules_json, allowed_category_ids_json,
           can_create_edit, can_delete, can_export, can_download_media, can_view_drm_content,
-          can_view_master_data, can_edit_master_data, is_system, created_at, updated_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+          can_view_master_data, can_edit_master_data, can_use_ai, can_use_premium_theme,
+          can_use_cloud_sync, can_use_custom_storage, is_free_plan, max_local_items,
+          feature_highlights_json, is_system, created_at, updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
       )
       .bind(
         pkg.id,
@@ -193,11 +247,39 @@ export async function ensureCloudSchema(db: D1DatabaseLike): Promise<void> {
         pkg.capabilities.canViewDrmContent ? 1 : 0,
         pkg.capabilities.canViewMasterData ? 1 : 0,
         pkg.capabilities.canEditMasterData ? 1 : 0,
+        pkg.capabilities.canUseAi ? 1 : 0,
+        pkg.capabilities.canUsePremiumTheme ? 1 : 0,
+        pkg.capabilities.canUseCloudSync ? 1 : 0,
+        pkg.capabilities.canUseCustomStorage ? 1 : 0,
+        pkg.isFreePlan ? 1 : 0,
+        pkg.maxLocalItems ?? null,
+        JSON.stringify(pkg.featureHighlights ?? []),
         pkg.isSystem ? 1 : 0,
         now,
         now
       )
       .run();
+    if (pkg.id !== 'pkg_free') {
+      await db
+        .prepare(
+          `UPDATE cloud_access_packages SET
+            can_use_ai = CASE WHEN can_use_ai = 0 AND ? = 1 THEN 1 ELSE can_use_ai END,
+            can_use_premium_theme = CASE WHEN can_use_premium_theme = 0 AND ? = 1 THEN 1 ELSE can_use_premium_theme END,
+            can_use_cloud_sync = CASE WHEN can_use_cloud_sync = 0 AND ? = 1 THEN 1 ELSE can_use_cloud_sync END,
+            can_use_custom_storage = CASE WHEN can_use_custom_storage = 0 AND ? = 1 THEN 1 ELSE can_use_custom_storage END,
+            feature_highlights_json = CASE WHEN feature_highlights_json = '[]' THEN ? ELSE feature_highlights_json END
+          WHERE id = ?`
+        )
+        .bind(
+          pkg.capabilities.canUseAi ? 1 : 0,
+          pkg.capabilities.canUsePremiumTheme ? 1 : 0,
+          pkg.capabilities.canUseCloudSync ? 1 : 0,
+          pkg.capabilities.canUseCustomStorage ? 1 : 0,
+          JSON.stringify(pkg.featureHighlights ?? []),
+          pkg.id
+        )
+        .run();
+    }
   }
 
   await db
@@ -207,7 +289,7 @@ export async function ensureCloudSchema(db: D1DatabaseLike): Promise<void> {
         default_gujarati_font, default_font_scale, allow_self_registration,
         require_admin_approval, default_package_id, default_storage_mode,
         maintenance_mode, allow_admin_self_login, updated_at, updated_by
-      ) VALUES ('global', 'Sur Sangrah', '', 'system', 'saffron', 'noto_sans', 1.0, 1, 1, 'pkg_reader', 'central_cloud_only', 0, 1, ?, 'system')`
+      ) VALUES ('global', 'Sur Sangrah', '', 'system', 'saffron', 'noto_sans', 1.0, 1, 1, 'pkg_free', 'central_cloud_only', 0, 1, ?, 'system')`
     )
     .bind(now)
     .run();

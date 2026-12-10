@@ -2,6 +2,8 @@ import { getDatabase } from '@/db/client';
 import type { SaakhiItem, SaakhiVerseType } from '@/types/models';
 import { safeJsonParse } from '@/utils/format';
 import { generateUUID, nowIso } from '@/utils/id';
+import { canUserDeleteRecord } from '@/services/planEntitlements';
+import { getActiveEffectivePermissions, getActiveUser, getActiveUserId } from '@/utils/activeUserContext';
 import { enqueueSyncOperation } from './syncHelper';
 
 interface RawSaakhiRow {
@@ -26,6 +28,7 @@ interface RawSaakhiRow {
   cloud_file_id: string | null;
   cloud_revision: string | null;
   checksum: string | null;
+  owner_user_id?: string | null;
 }
 
 function mapSaakhi(row: RawSaakhiRow): SaakhiItem {
@@ -51,6 +54,7 @@ function mapSaakhi(row: RawSaakhiRow): SaakhiItem {
     cloudFileId: row.cloud_file_id,
     cloudRevision: row.cloud_revision,
     checksum: row.checksum,
+    ownerUserId: row.owner_user_id ?? null,
   };
 }
 
@@ -127,6 +131,7 @@ export const saakhiRepo = {
       cloudFileId: null,
       cloudRevision: null,
       checksum: null,
+      ownerUserId: input.ownerUserId ?? getActiveUserId(),
     };
 
     const checksum = await enqueueSyncOperation({
@@ -142,8 +147,8 @@ export const saakhiRepo = {
       `INSERT INTO saakhi_items (
         id, verse_type, title, content_gujarati, content_hindi, content_other,
         meaning_notes, poet_writer, raag_name, category_label, linked_bhajan_id,
-        tags_json, is_favorite, created_at, updated_at, version, sync_status, checksum
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, 'pending', ?)`,
+        tags_json, is_favorite, created_at, updated_at, version, sync_status, checksum, owner_user_id
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, 'pending', ?, ?)`,
       [
         entity.id,
         entity.verseType,
@@ -161,6 +166,7 @@ export const saakhiRepo = {
         ts,
         ts,
         checksum,
+        entity.ownerUserId ?? null,
       ]
     );
 
@@ -229,6 +235,13 @@ export const saakhiRepo = {
 
   async softDelete(id: string): Promise<void> {
     const db = await getDatabase();
+    const existing = await this.getById(id);
+    if (
+      existing &&
+      !canUserDeleteRecord(getActiveUser(), existing.ownerUserId, getActiveEffectivePermissions())
+    ) {
+      throw new Error('You can only delete content that you uploaded or created.');
+    }
     const ts = nowIso();
     await db.runAsync(
       `UPDATE saakhi_items SET deleted_at = ?, updated_at = ?, version = version + 1, sync_status = 'pending' WHERE id = ?`,

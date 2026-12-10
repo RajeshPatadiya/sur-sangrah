@@ -363,6 +363,30 @@ const MIGRATIONS: Migration[] = [
       }
     },
   },
+  {
+    version: 11,
+    name: 'owner_user_isolation_and_saas_plan_metadata',
+    up: async (db) => {
+      const userOwnedTables = [
+        'bhajans',
+        'saakhi_items',
+        'pdf_books',
+        'music_tracks',
+        'playlists',
+        'performance_lists',
+        'posters',
+        'event_bookings',
+        'favorites',
+      ];
+      for (const table of userOwnedTables) {
+        const cols = await db.getAllAsync<{ name: string }>(`PRAGMA table_info(${table})`);
+        const names = new Set(cols.map((c) => c.name));
+        if (!names.has('owner_user_id')) {
+          await db.execAsync(`ALTER TABLE ${table} ADD COLUMN owner_user_id TEXT;`);
+        }
+      }
+    },
+  },
 ];
 
 export const LATEST_SCHEMA_VERSION = MIGRATIONS[MIGRATIONS.length - 1]?.version ?? 10;

@@ -4,7 +4,9 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import * as DocumentPicker from 'expo-document-picker';
 import * as Sharing from 'expo-sharing';
 import JSZip from 'jszip';
-import { readFileBytesCrossPlatform, readFileTextCrossPlatform } from '@/utils/platformFile';
+import { buildOwnLocalBackupPayload } from '@/services/planEntitlements';
+import { copyTextToClipboardOrShare, readFileBytesCrossPlatform, readFileTextCrossPlatform, saveDocumentFile } from '@/utils/platformFile';
+import { PremiumUpgradeGate } from '@/components/PremiumUpgradeGate';
 import { AppHeader, Card, Chip, PrimaryButton, SectionTitle } from '@/components/ui';
 import { activityRepo } from '@/db/repositories/activityRepo';
 import { categoryRepo } from '@/db/repositories/categoryRepo';
@@ -210,8 +212,45 @@ export default function BackupAndExportScreen() {
 
   return (
     <SafeAreaView style={{ flex: 1, backgroundColor: colors.background }} edges={['top', 'bottom']}>
-      <AppHeader title="Backup & Migration" subtitle="Unified JSON/ZIP, Notion & Seeders" showBack />
+      <AppHeader title="Backup & Migration" subtitle={canExport ? 'Unified JSON/ZIP, Notion & Seeders' : 'Personal Local Backup (Free Mode)'} showBack />
       <ScrollView contentContainerStyle={{ padding: 16, paddingBottom: 48 }}>
+        {!canExport ? (
+          <>
+            <Card>
+              <Text style={{ color: colors.text, fontWeight: '800', fontSize: 15 }}>
+                Personal Local Backup (Your Created Data Only)
+              </Text>
+              <Text style={{ color: colors.textSecondary, fontSize: 12.5, marginTop: 4, lineHeight: 18 }}>
+                In Free Mode, you can export & backup all Bhajan lyrics, Saakhi verses, Events, and Setlists that you created yourself on this device. Full Master Cloud Exports require a Paid Plan.
+              </Text>
+              <PrimaryButton
+                title="Download My Personal Local Backup (JSON)"
+                icon="download-outline"
+                onPress={async () => {
+                  const payload = await buildOwnLocalBackupPayload(cloudUser?.id || 'local');
+                  const jsonStr = JSON.stringify(payload, null, 2);
+                  await saveDocumentFile(
+                    'backups',
+                    `sur_sangrah_own_${new Date().toISOString().slice(0, 10)}.json`,
+                    jsonStr,
+                    'application/json'
+                  );
+                  await copyTextToClipboardOrShare(jsonStr, 'My Sur Sangrah Local Backup');
+                  showNotice(
+                    'Personal Backup Created',
+                    `Backed up ${payload.totalRecords} records owned by your account.`
+                  );
+                }}
+                style={{ marginTop: 10 }}
+              />
+            </Card>
+            <PremiumUpgradeGate
+              featureTitle="Cloud Sync, Full Archive & Import/Export"
+              featureDescription="Upgrade to a Paid Plan for multi-device Cloud Sync, Notion 2-way migration, PDF/ZIP full library exports, and automated backups."
+            />
+          </>
+        ) : (
+        <>
         <SectionTitle title="Notion & Full Ecosystem Backup" />
         <Card>
           <Text style={{ color: colors.text, fontWeight: '700', marginBottom: 6 }}>Backup Scope</Text>
@@ -338,6 +377,8 @@ export default function BackupAndExportScreen() {
             </Text>
           </Card>
         ))}
+        </>
+        )}
       </ScrollView>
 
       {/* Notion + Ecosystem Bundle Restore Modal */}

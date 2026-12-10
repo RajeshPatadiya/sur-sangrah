@@ -16,6 +16,8 @@ import { router, useLocalSearchParams } from 'expo-router';
 import { saveDocumentFile } from '@/utils/platformFile';
 import { AddToPerformanceModal } from '@/components/AddToPerformanceModal';
 import { MusicLinkButton } from '@/components/MusicLinkButton';
+import { OwnerBadge } from '@/components/OwnerBadge';
+import { canUserDeleteRecord, canUserModifyRecord } from '@/services/planEntitlements';
 import { AppHeader, Card, Chip, LoadingView } from '@/components/ui';
 import { activityRepo } from '@/db/repositories/activityRepo';
 import { bhajanRepo } from '@/db/repositories/bhajanRepo';
@@ -182,6 +184,9 @@ export default function BhajanReaderScreen() {
     router.back();
   };
 
+  const canModifyThis = bhajan ? canUserModifyRecord(cloudUser, bhajan.ownerUserId, effectivePerms) : canCreateEdit;
+  const canDeleteThis = bhajan ? canUserDeleteRecord(cloudUser, bhajan.ownerUserId, effectivePerms) : canDelete;
+
   return (
     <SafeAreaView style={{ flex: 1, backgroundColor: themeBg }} edges={['top', 'bottom']}>
       {!fullscreen && !liveMode ? (
@@ -191,6 +196,7 @@ export default function BhajanReaderScreen() {
           showBack
           rightAction={
             <View style={{ flexDirection: 'row', gap: 8, alignItems: 'center' }}>
+              <OwnerBadge ownerUserId={bhajan.ownerUserId} compact />
               <MusicLinkButton bhajanId={bhajan.id} musicTrackId={bhajan.musicTrackId} onAssigned={load} />
               <Pressable onPress={handleToggleFavorite} style={{ padding: 6 }}>
                 <Ionicons
@@ -199,12 +205,21 @@ export default function BhajanReaderScreen() {
                   color={bhajan.isFavorite ? '#E11D48' : colors.text}
                 />
               </Pressable>
-              {canCreateEdit ? (
+              {canModifyThis ? (
                 <Pressable
                   onPress={() => router.push(`/bhajan/edit?id=${bhajan.id}` as never)}
                   style={{ padding: 6 }}
                 >
                   <Ionicons name="create-outline" size={21} color={colors.text} />
+                </Pressable>
+              ) : null}
+              {canDeleteThis ? (
+                <Pressable
+                  onPress={handleDelete}
+                  style={{ padding: 6 }}
+                  accessibilityLabel="Move Bhajan to Trash"
+                >
+                  <Ionicons name="trash-outline" size={20} color={colors.danger} />
                 </Pressable>
               ) : null}
             </View>
