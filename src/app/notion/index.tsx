@@ -31,11 +31,12 @@ import { openExternalUrl } from '@/utils/externalLinks';
 export default function NotionWorkspaceScreen() {
   const { colors, gujaratiFontBold } = useTheme();
   const { width } = useWindowDimensions();
-  const isWide = width >= 840;
+  const isDockedSidebar = width >= 700;
+  const sidebarWidth = width >= 1024 ? 300 : 250;
 
   const [connections, setConnections] = useState<NotionConnection[]>([]);
   const [activeConnId, setActiveConnId] = useState<string>('');
-  const [sidebarOpen, setSidebarOpen] = useState(isWide);
+  const [sidebarOverride, setSidebarOverride] = useState<boolean | null>(null);
   const [loading, setLoading] = useState(true);
   const [discovering, setDiscovering] = useState(false);
 
@@ -98,6 +99,15 @@ export default function NotionWorkspaceScreen() {
     void Promise.resolve().then(loadWorkspace);
   }, [loadWorkspace]);
 
+  const sidebarOpen =
+    sidebarOverride !== null ? sidebarOverride : isDockedSidebar || !selectedKind;
+  const setSidebarOpen = (next: boolean | ((curr: boolean) => boolean)) => {
+    setSidebarOverride((prev) => {
+      const resolvedCurrent = prev !== null ? prev : isDockedSidebar || !selectedKind;
+      return typeof next === 'function' ? next(resolvedCurrent) : next;
+    });
+  };
+
   const handleRefreshDiscovery = async (connId = activeConnId) => {
     if (!connId) return;
     setDiscovering(true);
@@ -116,7 +126,7 @@ export default function NotionWorkspaceScreen() {
     if (!activeConnId) return;
     setLoadingContent(true);
     setSelectedKind('page');
-    if (!isWide) setSidebarOpen(false);
+    if (!isDockedSidebar) setSidebarOpen(false);
     try {
       const res = await notionApiClient.getPageWithBlocks(activeConnId, pageId);
       setActivePage(res.page);
@@ -138,7 +148,7 @@ export default function NotionWorkspaceScreen() {
     if (!activeConnId) return;
     setLoadingContent(true);
     setSelectedKind('data_source');
-    if (!isWide) setSidebarOpen(false);
+    if (!isDockedSidebar) setSidebarOpen(false);
     try {
       const res = await notionApiClient.queryDataSource({
         connectionId: activeConnId,
@@ -274,10 +284,25 @@ export default function NotionWorkspaceScreen() {
   const renderSidebar = () => (
     <View
       style={[
-        isWide ? styles.sidebarDesktop : styles.sidebarMobile,
+        isDockedSidebar
+          ? [styles.sidebarDesktop, { width: sidebarWidth }]
+          : styles.sidebarDrawer,
         { backgroundColor: colors.surface, borderColor: colors.border },
       ]}
     >
+      <View style={styles.sidebarTopRow}>
+        <Text style={[styles.sideLabel, { color: colors.primary, marginBottom: 0 }]}>
+          WORKSPACE NAVIGATION
+        </Text>
+        <Pressable
+          onPress={() => setSidebarOpen(false)}
+          style={[styles.closeSideBtn, { backgroundColor: colors.surfaceMuted }]}
+          accessibilityLabel="Close Workspace Sidebar"
+        >
+          <Ionicons name="close" size={16} color={colors.text} />
+        </Pressable>
+      </View>
+
       {/* Workspace Selector */}
       <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ maxHeight: 40, marginBottom: 8 }}>
         {connections.map((c) => (
@@ -448,32 +473,50 @@ export default function NotionWorkspaceScreen() {
           />
         </ScrollView>
       ) : (
-        <View style={{ flex: 1, flexDirection: isWide ? 'row' : 'column' }}>
-          {sidebarOpen ? renderSidebar() : null}
+        <View style={{ flex: 1, flexDirection: 'row' }}>
+          {isDockedSidebar && sidebarOpen ? renderSidebar() : null}
 
           <ScrollView style={{ flex: 1 }} contentContainerStyle={{ padding: 14, paddingBottom: 48, gap: 12 }}>
             {/* Breadcrumb & Toolbar */}
             <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 8 }}>
-              <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ flex: 1 }}>
-                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-                  {breadcrumbs.map((b, i) => (
-                    <React.Fragment key={b.id}>
-                      {i > 0 ? <Ionicons name="chevron-forward" size={13} color={colors.textMuted} /> : null}
-                      <Pressable
-                        onPress={() =>
-                          b.kind === 'page'
-                            ? void openPage(b.id, b)
-                            : void openDataSource(b.id, b.title)
-                        }
-                      >
-                        <Text style={{ color: colors.primary, fontSize: 12, fontWeight: '700' }}>
-                          {b.title}
-                        </Text>
-                      </Pressable>
-                    </React.Fragment>
-                  ))}
-                </View>
-              </ScrollView>
+              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, flex: 1, minWidth: 180 }}>
+                <Pressable
+                  onPress={() => setSidebarOpen((v) => !v)}
+                  style={[
+                    styles.sidebarTogglePill,
+                    {
+                      backgroundColor: sidebarOpen ? `${colors.primary}20` : colors.surface,
+                      borderColor: colors.primary,
+                    },
+                  ]}
+                  accessibilityLabel="Browse Workspace Sidebar"
+                >
+                  <Ionicons name="albums-outline" size={15} color={colors.primary} />
+                  <Text style={{ color: colors.primary, fontSize: 12, fontWeight: '800' }}>
+                    Pages ({pages.length + dataSources.length})
+                  </Text>
+                </Pressable>
+                <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ flex: 1 }}>
+                  <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                    {breadcrumbs.map((b, i) => (
+                      <React.Fragment key={b.id}>
+                        {i > 0 ? <Ionicons name="chevron-forward" size={13} color={colors.textMuted} /> : null}
+                        <Pressable
+                          onPress={() =>
+                            b.kind === 'page'
+                              ? void openPage(b.id, b)
+                              : void openDataSource(b.id, b.title)
+                          }
+                        >
+                          <Text style={{ color: colors.primary, fontSize: 12, fontWeight: '700' }}>
+                            {b.title}
+                          </Text>
+                        </Pressable>
+                      </React.Fragment>
+                    ))}
+                  </View>
+                </ScrollView>
+              </View>
 
               <View style={{ flexDirection: 'row', gap: 6 }}>
                 <PrimaryButton title="New Page" icon="add" onPress={() => setCreatePageModal(true)} />
@@ -611,6 +654,28 @@ export default function NotionWorkspaceScreen() {
         </View>
       </Modal>
 
+      {/* Mobile Slide-Over Workspace Drawer */}
+      <Modal
+        visible={!isDockedSidebar && sidebarOpen && connections.length > 0}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setSidebarOpen(false)}
+      >
+        <View style={styles.drawerOverlay}>
+          <SafeAreaView
+            edges={['top', 'bottom']}
+            style={[styles.drawerPanel, { backgroundColor: colors.surface, borderRightColor: colors.border }]}
+          >
+            {renderSidebar()}
+          </SafeAreaView>
+          <Pressable
+            style={styles.drawerBackdrop}
+            onPress={() => setSidebarOpen(false)}
+            accessibilityLabel="Dismiss sidebar"
+          />
+        </View>
+      </Modal>
+
       {/* Edit Block Modal */}
       <Modal visible={Boolean(editBlock)} transparent animationType="fade" onRequestClose={() => setEditBlock(null)}>
         <View style={styles.modalBackdrop}>
@@ -670,7 +735,13 @@ export default function NotionWorkspaceScreen() {
 const styles = StyleSheet.create({
   hdrBtn: { width: 38, height: 38, borderRadius: 12, alignItems: 'center', justifyContent: 'center' },
   sidebarDesktop: { width: 300, borderRightWidth: 1, padding: 12 },
-  sidebarMobile: { maxHeight: 340, borderBottomWidth: 1, padding: 12 },
+  sidebarDrawer: { flex: 1, padding: 12 },
+  sidebarTopRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 10 },
+  closeSideBtn: { width: 28, height: 28, borderRadius: 8, alignItems: 'center', justifyContent: 'center' },
+  sidebarTogglePill: { flexDirection: 'row', alignItems: 'center', gap: 5, paddingHorizontal: 10, paddingVertical: 6, borderRadius: 10, borderWidth: 1 },
+  drawerOverlay: { flex: 1, flexDirection: 'row', backgroundColor: 'rgba(0,0,0,0.52)' },
+  drawerPanel: { width: '82%', maxWidth: 330, height: '100%', borderRightWidth: 1 },
+  drawerBackdrop: { flex: 1 },
   sideLabel: { fontSize: 11, fontWeight: '800', letterSpacing: 0.7, marginBottom: 4 },
   treeItem: { flexDirection: 'row', alignItems: 'center', gap: 8, paddingVertical: 7, paddingHorizontal: 8, borderRadius: 8 },
   modalBackdrop: { flex: 1, backgroundColor: 'rgba(0,0,0,0.55)', alignItems: 'center', justifyContent: 'center', padding: 20 },

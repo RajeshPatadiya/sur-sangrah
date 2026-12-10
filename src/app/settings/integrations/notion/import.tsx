@@ -199,6 +199,60 @@ export default function NotionImportCenterScreen() {
     [selectedPageIds, selectedDbIds]
   );
 
+  const totalDiscovered = pages.length + dataSources.length;
+  const allDbsSelected = dataSources.length > 0 && dataSources.every((d) => Boolean(selectedDbIds[d.id]));
+  const allPagesSelected = pages.length > 0 && pages.every((p) => Boolean(selectedPageIds[p.id]));
+  const allDiscoveredSelected =
+    totalDiscovered > 0 &&
+    (dataSources.length === 0 || allDbsSelected) &&
+    (pages.length === 0 || allPagesSelected);
+  const allCategoriesSelected =
+    categories.length > 0 && categories.every((c) => Boolean(selectedSurCatIds[c.id]));
+
+  const toggleSelectAllDiscovered = () => {
+    if (allDiscoveredSelected) {
+      setSelectedPageIds({});
+      setSelectedDbIds({});
+      return;
+    }
+    const nextPages: Record<string, boolean> = {};
+    for (const p of pages) nextPages[p.id] = true;
+    const nextDbs: Record<string, boolean> = {};
+    for (const d of dataSources) nextDbs[d.id] = true;
+    setSelectedPageIds(nextPages);
+    setSelectedDbIds(nextDbs);
+  };
+
+  const toggleSelectAllDbs = () => {
+    if (allDbsSelected) {
+      setSelectedDbIds({});
+      return;
+    }
+    const next: Record<string, boolean> = {};
+    for (const d of dataSources) next[d.id] = true;
+    setSelectedDbIds(next);
+  };
+
+  const toggleSelectAllPages = () => {
+    if (allPagesSelected) {
+      setSelectedPageIds({});
+      return;
+    }
+    const next: Record<string, boolean> = {};
+    for (const p of pages) next[p.id] = true;
+    setSelectedPageIds(next);
+  };
+
+  const toggleSelectAllCategories = () => {
+    if (allCategoriesSelected) {
+      setSelectedSurCatIds({});
+      return;
+    }
+    const next: Record<string, boolean> = {};
+    for (const c of categories) next[c.id] = true;
+    setSelectedSurCatIds(next);
+  };
+
   const pct =
     progress.total > 0 ? Math.min(100, Math.round((progress.processed / progress.total) * 100)) : 0;
 
@@ -239,9 +293,35 @@ export default function NotionImportCenterScreen() {
                 onPress={() => void handleDiscover()}
               />
               {pages.length + dataSources.length > 0 ? (
-                <Text style={{ color: colors.primary, fontSize: 12, fontWeight: '700', marginTop: 8 }}>
-                  Total Discovered: {pages.length + dataSources.length} ({dataSources.length} Databases • {pages.length} Pages)
-                </Text>
+                <View style={{ marginTop: 10, gap: 8 }}>
+                  <Text style={{ color: colors.primary, fontSize: 12, fontWeight: '700' }}>
+                    Total Discovered: {totalDiscovered} ({dataSources.length} Databases • {pages.length} Pages)
+                  </Text>
+                  <View style={{ flexDirection: 'row', gap: 8, flexWrap: 'wrap' }}>
+                    <PrimaryButton
+                      title={
+                        allDiscoveredSelected
+                          ? `Deselect All (${totalDiscovered})`
+                          : `Select All (${totalDiscovered})`
+                      }
+                      icon={allDiscoveredSelected ? 'checkbox' : 'square-outline'}
+                      variant={allDiscoveredSelected ? 'secondary' : 'outline'}
+                      onPress={toggleSelectAllDiscovered}
+                      style={{ flex: 1 }}
+                    />
+                    {selectedCount > 0 && !allDiscoveredSelected ? (
+                      <PrimaryButton
+                        title="Clear"
+                        icon="close-circle-outline"
+                        variant="outline"
+                        onPress={() => {
+                          setSelectedPageIds({});
+                          setSelectedDbIds({});
+                        }}
+                      />
+                    ) : null}
+                  </View>
+                </View>
               ) : null}
             </Card>
 
@@ -288,7 +368,16 @@ export default function NotionImportCenterScreen() {
             ) : null}
 
             {/* Sur Sangrah Real Categories Filter */}
-            <SectionTitle title={`Target Sur Sangrah Categories (${categories.length})`} />
+            <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
+              <SectionTitle title={`Target Sur Sangrah Categories (${categories.length})`} />
+              {categories.length > 0 ? (
+                <Pressable onPress={toggleSelectAllCategories} style={{ paddingVertical: 4, paddingHorizontal: 8 }}>
+                  <Text style={{ color: colors.primary, fontWeight: '700', fontSize: 12 }}>
+                    {allCategoriesSelected ? 'Clear All' : 'Select All'}
+                  </Text>
+                </Pressable>
+              ) : null}
+            </View>
             <Card>
               <ScrollView horizontal showsHorizontalScrollIndicator={false}>
                 {categories.map((c) => (
@@ -307,7 +396,14 @@ export default function NotionImportCenterScreen() {
             {/* Select Databases & Map Categories */}
             {dataSources.length > 0 ? (
               <>
-                <SectionTitle title={`Notion Databases / Data Sources (${dataSources.length})`} />
+                <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
+                  <SectionTitle title={`Notion Databases / Data Sources (${dataSources.length})`} />
+                  <Pressable onPress={toggleSelectAllDbs} style={{ paddingVertical: 4, paddingHorizontal: 8 }}>
+                    <Text style={{ color: colors.primary, fontWeight: '700', fontSize: 12 }}>
+                      {allDbsSelected ? 'Deselect All DBs' : `Select All DBs (${dataSources.length})`}
+                    </Text>
+                  </Pressable>
+                </View>
                 {dataSources.map((ds) => {
                   const checked = Boolean(selectedDbIds[ds.id]);
                   const existingMap = catMappings.find((m) => m.notionSourceId === ds.id);
@@ -376,7 +472,14 @@ export default function NotionImportCenterScreen() {
             {/* Select Individual Pages */}
             {pages.length > 0 ? (
               <>
-                <SectionTitle title={`Notion Pages (${pages.length})`} />
+                <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
+                  <SectionTitle title={`Notion Pages (${pages.length})`} />
+                  <Pressable onPress={toggleSelectAllPages} style={{ paddingVertical: 4, paddingHorizontal: 8 }}>
+                    <Text style={{ color: colors.primary, fontWeight: '700', fontSize: 12 }}>
+                      {allPagesSelected ? 'Deselect All Pages' : `Select All Pages (${pages.length})`}
+                    </Text>
+                  </Pressable>
+                </View>
                 {pages.map((p) => {
                   const checked = Boolean(selectedPageIds[p.id]);
                   const existingMap = catMappings.find((m) => m.notionSourceId === p.id);

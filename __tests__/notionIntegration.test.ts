@@ -30,13 +30,18 @@ import { initializeDatabase, resetDatabaseInitFlag } from '@/db/migrations';
 import { notionRepo } from '@/db/repositories/notionRepo';
 import { SCHEMA_V1_SQL } from '@/db/schema';
 import { notionApiClient, setNotionTransportForTesting } from '@/services/notion/notionApiClient';
-import { blocksToPlainLyrics, extractAttachmentsFromPageAndBlocks } from '@/services/notion/notionMapper';
+import {
+  blocksToPlainLyrics,
+  extractAttachmentsFromPageAndBlocks,
+  notionPageToBhajanInput,
+} from '@/services/notion/notionMapper';
 import { SECURE_KEY_CLOUD_AUTH_TOKEN } from '@/services/storageBackends/centralCloudAdapter';
 import { setSecureItem } from '@/utils/secureStorage';
 import { decryptSecret, encryptSecret, signAuthToken } from '../worker/crypto';
 import { setNotionClientFactoryForTesting } from '../worker/notion';
 import { handleApiRequest } from '../worker/router';
 import { resetWorkerSchemaFlag } from '../worker/schema';
+import type { NotionBlockNode, NotionPageSummary } from '@/types/notion';
 import type { D1DatabaseLike, D1PreparedStatementLike, WorkerEnv } from '../worker/types';
 import { createSqlJsTestAdapter } from './helpers/sqlJsAdapter';
 
@@ -442,5 +447,92 @@ describe('Notion Official Backend SDK, OAuth, Encryption, Pagination & Recursive
       env
     );
     expect(invalidRes.status).toBe(401);
+  });
+
+  test('maps Notion page blocks and properties into Sur Sangrah Bhajan format (Gujarati, Hindi, Saakhi & metadata)', () => {
+    const samplePage: NotionPageSummary = {
+      id: 'pg_bhajan_fmt_1',
+      title: 'મારો હેલો સાંભળો રામાપીર',
+      url: 'https://www.notion.so/pg_bhajan_fmt_1',
+      parentType: 'workspace' as const,
+      parentId: null,
+      icon: null,
+      coverUrl: null,
+      archived: false,
+      createdTime: '2026-12-10T09:00:00.000Z',
+      lastEditedTime: '2026-12-10T10:00:00.000Z',
+      properties: {
+        Tags: { type: 'multi_select', multi_select: [{ name: 'Ramapir' }, { name: 'Santvani' }] },
+      },
+    };
+    const sampleBlocks: NotionBlockNode[] = [
+      {
+        id: 'b1',
+        type: 'callout',
+        hasChildren: false,
+        iconEmoji: '🎵',
+        richText: [
+          {
+            type: 'text',
+            plain_text: 'Raag: Bhairavi • Poet: Paramparagat Santvani • Scale: D# / કાળી 2 • Taal: Bhajani',
+          },
+        ],
+      },
+      {
+        id: 'b2',
+        type: 'heading_2',
+        hasChildren: false,
+        richText: [{ type: 'text', plain_text: 'Saakhi / Doha' }],
+      },
+      {
+        id: 'b3',
+        type: 'paragraph',
+        hasChildren: false,
+        richText: [{ type: 'text', plain_text: 'સમરણ કરું શ્રી રામદેવનું, રણુજાના રાય;' }],
+      },
+      {
+        id: 'b4',
+        type: 'heading_2',
+        hasChildren: false,
+        richText: [{ type: 'text', plain_text: 'Gujarati Lyrics' }],
+      },
+      {
+        id: 'b5',
+        type: 'paragraph',
+        hasChildren: false,
+        richText: [{ type: 'text', plain_text: 'મારો હેલો સાંભળો રામાપીર,' }],
+      },
+      {
+        id: 'b6',
+        type: 'paragraph',
+        hasChildren: false,
+        richText: [{ type: 'text', plain_text: 'હે જી મેં તો અરજ કરી છે અપાર.' }],
+      },
+      {
+        id: 'b7',
+        type: 'heading_2',
+        hasChildren: false,
+        richText: [{ type: 'text', plain_text: 'Hindi Lyrics' }],
+      },
+      {
+        id: 'b8',
+        type: 'paragraph',
+        hasChildren: false,
+        richText: [{ type: 'text', plain_text: 'म्हारो हेलो सांभलो रामापीर।' }],
+      },
+    ];
+
+    const mapped = notionPageToBhajanInput(samplePage, sampleBlocks, 'cat-santvani');
+    expect(mapped.categoryId).toBe('cat-santvani');
+    expect(mapped.saakhiDoha).toBe('સમરણ કરું શ્રી રામદેવનું, રણુજાના રાય;');
+    expect(mapped.gujaratiLyrics).toBe('મારો હેલો સાંભળો રામાપીર,\nહે જી મેં તો અરજ કરી છે અપાર.');
+    expect(mapped.hindiLyrics).toBe('म्हारो हेलो सांभलो रामापीर।');
+    expect(mapped.gujaratiLyrics).not.toContain('#');
+    expect(mapped.gujaratiLyrics).not.toContain('🎵');
+    expect(mapped.raagName).toBe('Bhairavi');
+    expect(mapped.poetWriter).toBe('Paramparagat Santvani');
+    expect(mapped.scaleSur).toBe('D# / કાળી 2');
+    expect(mapped.taal).toBe('Bhajani');
+    expect(mapped.tags).toEqual(['Ramapir', 'Santvani']);
   });
 });
