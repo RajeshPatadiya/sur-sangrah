@@ -2,23 +2,16 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
-  Platform,
   Pressable,
   ScrollView,
   StyleSheet,
   Text,
   TextInput,
+  useWindowDimensions,
   View,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
-import {
-  RecordingPresets,
-  requestRecordingPermissionsAsync,
-  setAudioModeAsync,
-  useAudioRecorder,
-  useAudioRecorderState,
-} from 'expo-audio';
 import * as DocumentPicker from 'expo-document-picker';
 import { LinearGradient } from 'expo-linear-gradient';
 import { router } from 'expo-router';
@@ -27,6 +20,7 @@ import {
   analyzeUploadedAudioFile,
   detectPitchFromPcm,
   estimateBpmFromOnsets,
+  estimateBpmFromPcm,
   getHarmoniumLabel,
   matchAudioSignatureToLibrary,
   type PitchAnalysisResult,
@@ -34,6 +28,7 @@ import {
 } from '@/services/audioAiAnalyzer';
 import { getContextualAiSuggestions, type AiModuleSuggestionReport } from '@/services/aiSuggestionService';
 import { audioPlayerService } from '@/services/audioPlayerService';
+import { startLiveMicCapture, type LiveMicSession } from '@/services/liveMicCapture';
 import { secureBackendCredentials } from '@/services/storageBackends/secureBackendCredentials';
 import { useAppStore } from '@/stores/useAppStore';
 import { useTheme } from '@/theme/ThemeProvider';
@@ -42,6 +37,8 @@ const SA_ROOTS = ['C', 'C#', 'D', 'D#', 'E', 'F', 'F#', 'G', 'G#', 'A', 'A#', 'B
 
 export default function AiMusicStudioScreen() {
   const { colors, gujaratiFontBold } = useTheme();
+  const { width } = useWindowDimensions();
+  const isCompactPhone = width < 430;
   const settings = useAppStore((s) => s.settings);
 
   const [rootSa, setRootSa] = useState(settings?.defaultSaNote || 'C');
@@ -57,128 +54,106 @@ export default function AiMusicStudioScreen() {
   const [openAiKey, setOpenAiKey] = useState('');
   const [showKeyBox, setShowKeyBox] = useState(false);
 
-  // Refs for Web live mic loop
-  const webCtxRef = useRef<AudioContext | null>(null);
-  const webStreamRef = useRef<MediaStream | null>(null);
-  const webIntervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const micSessionRef = useRef<LiveMicSession | null>(null);
   const swaraHistRef = useRef<Record<string, number>>({});
   const sumHzRef = useRef(0);
   const pitchCountRef = useRef(0);
   const onsetTimesRef = useRef<number[]>([]);
   const prevRmsRef = useRef(0);
+  const capturedPcmChunksRef = useRef<Float32Array[]>([]);
+  const capturedSampleRateRef = useRef(44100);
+  const rootSaRef = useRef(rootSa);
 
-  // Native fallback recorder
-  const recorder = useAudioRecorder({
-    ...RecordingPresets.HIGH_QUALITY,
-    isMeteringEnabled: true,
-  });
-  const recState = useAudioRecorderState(recorder, 180);
+  useEffect(() => {
+    rootSaRef.current = rootSa;
+  }, [rootSa]);
 
   useEffect(() => {
     secureBackendCredentials.getOpenAiApiKey().then(setOpenAiKey).catch(() => undefined);
     getContextualAiSuggestions({ module: 'home' }).then(setPraharReport).catch(() => undefined);
   }, []);
 
-  // Track native onset peaks when recording on iOS/Android
-  useEffect(() => {
-    if (Platform.OS === 'web' || !liveListening || !recState.isRecording) return;
-    const db = recState.metering ?? -60;
-    const norm = Math.max(0, Math.min(1, (db + 55) / 55));
-    const now = Date.now();
-    if (norm - prevRmsRef.current > 0.16 && norm > 0.35) {
-      const last = onsetTimesRef.current[onsetTimesRef.current.length - 1] ?? 0;
-      if (now - last > 240) {
-        onsetTimesRef.current.push(now);
-        const est = estimateBpmFromOnsets(onsetTimesRef.current);
-        if (est) setLiveBpm(est);
-      }
-    }
-    prevRmsRef.current = norm;
-  }, [liveListening, recState.isRecording, recState.metering]);
-
-  const stopWebMic = useCallback(() => {
-    if (webIntervalRef.current) {
-      clearInterval(webIntervalRef.current);
-      webIntervalRef.current = null;
-    }
-    if (webStreamRef.current) {
-      webStreamRef.current.getTracks().forEach((t) => t.stop());
-      webStreamRef.current = null;
-    }
-    if (webCtxRef.current) {
-      webCtxRef.current.close().catch(() => undefined);
-      webCtxRef.current = null;
+  const stopMicSession = useCallback(async () => {
+    const s = micSessionRef.current;
+    micSessionRef.current = null;
+    if (s) {
+      await s.stop().catch(() => undefined);
     }
   }, []);
 
-  useEffect(() => stopWebMic, [stopWebMic]);
+  useEffect(() => {
+    return () => {
+      void stopMicSession();
+    };
+  }, [stopMicSession]);
 
   const handleToggleLiveListen = async () => {
     if (liveListening) {
       setLiveListening(false);
-      if (Platform.OS === 'web') {
-        stopWebMic();
-      } else if (recState.isRecording) {
-        await recorder.stop().catch(() => undefined);
-      }
-      // Run match automatically from collected live mic signature!
+      await stopMicSession();
       setAnalyzing(true);
       try {
         const hist = { ...swaraHistRef.current };
-        const avgHz = pitchCountRef.current > 0 ? sumHzRef.current / pitchCountRef.current : livePitch?.frequencyHz || 261.63;
+        const avgHz =
+          pitchCountRef.current > 0 ? sumHzRef.current / pitchCountRef.current : livePitch?.frequencyHz || 261.63;
         const dom = Object.entries(hist).sort((a, b) => b[1] - a[1])[0]?.[0] || livePitch?.pitchClass || rootSa;
-        const bpm = liveBpm || estimateBpmFromOnsets(onsetTimesRef.current) || 92;
 
-        if (Platform.OS !== 'web' && recorder.uri) {
-          const nativeRes = await analyzeUploadedAudioFile(recorder.uri, lyricHintInput || undefined);
-          setFingerprint(nativeRes);
-        } else {
-          const matchRes = await matchAudioSignatureToLibrary({
-            dominantPitchClass: dom,
-            averageHz: avgHz,
-            estimatedBpm: bpm,
-            bpmConfidence: 0.72,
-            durationSeconds: Math.max(4, Math.round(pitchCountRef.current * 0.07)),
-            swaraHistogram: hist,
-            transcriptHint: lyricHintInput.trim() || undefined,
-          });
-          setFingerprint(matchRes);
+        // If native/web PCM chunks were buffered, compute high-accuracy autocorrelation BPM too!
+        let bpm = liveBpm || estimateBpmFromOnsets(onsetTimesRef.current) || 92;
+        let bpmConf = 0.72;
+        const chunks = capturedPcmChunksRef.current;
+        if (chunks.length > 0 && (!liveBpm || liveBpm < 45)) {
+          const totalLen = chunks.reduce((acc, c) => acc + c.length, 0);
+          const merged = new Float32Array(totalLen);
+          let off = 0;
+          for (const c of chunks) {
+            merged.set(c, off);
+            off += c.length;
+          }
+          const bpmEst = estimateBpmFromPcm(merged, capturedSampleRateRef.current);
+          bpm = bpmEst.bpm;
+          bpmConf = bpmEst.confidence;
         }
+
+        const matchRes = await matchAudioSignatureToLibrary({
+          dominantPitchClass: dom,
+          averageHz: avgHz,
+          estimatedBpm: bpm,
+          bpmConfidence: bpmConf,
+          durationSeconds: Math.max(4, Math.round(pitchCountRef.current * 0.07)),
+          swaraHistogram: Object.keys(hist).length > 0 ? hist : { [dom]: 1 },
+          transcriptHint: lyricHintInput.trim() || undefined,
+        });
+        setFingerprint(matchRes);
+      } catch (err) {
+        Alert.alert('Analysis Error', err instanceof Error ? err.message : 'Unable to identify live singing.');
       } finally {
         setAnalyzing(false);
       }
       return;
     }
 
-    // Start Live Mic Listening
+    // Start Live Mic Listening (Android, iOS & Web real-time PCM!)
     swaraHistRef.current = {};
     sumHzRef.current = 0;
     pitchCountRef.current = 0;
     onsetTimesRef.current = [];
+    capturedPcmChunksRef.current = [];
     prevRmsRef.current = 0;
     setLiveBpm(0);
     setLivePitch(null);
 
-    if (Platform.OS === 'web' && typeof navigator !== 'undefined' && navigator.mediaDevices?.getUserMedia) {
-      try {
-        const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-        const AudioCtx =
-          window.AudioContext ||
-          (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
-        const ctx = new AudioCtx();
-        const source = ctx.createMediaStreamSource(stream);
-        const analyser = ctx.createAnalyser();
-        analyser.fftSize = 2048;
-        source.connect(analyser);
-
-        const buf = new Float32Array(analyser.fftSize);
-        webCtxRef.current = ctx;
-        webStreamRef.current = stream;
-        setLiveListening(true);
-
-        webIntervalRef.current = setInterval(() => {
-          analyser.getFloatTimeDomainData(buf);
-          const p = detectPitchFromPcm(buf, ctx.sampleRate, rootSa);
+    try {
+      const baseRefHz = settings?.tunerReferenceHz || 440;
+      const session = await startLiveMicCapture({
+        bufferSize: 2048,
+        intervalMs: 70,
+        onPcmFrame: (samples, sampleRate, rms) => {
+          capturedSampleRateRef.current = sampleRate;
+          if (capturedPcmChunksRef.current.length < 90) {
+            capturedPcmChunksRef.current.push(new Float32Array(samples));
+          }
+          const p = detectPitchFromPcm(samples, sampleRate, rootSaRef.current, baseRefHz);
           if (p) {
             setLivePitch(p);
             if (p.confidence >= 0.45) {
@@ -186,34 +161,24 @@ export default function AiMusicStudioScreen() {
               sumHzRef.current += p.frequencyHz;
               pitchCountRef.current += 1;
             }
-            const now = Date.now();
-            if (p.rms - prevRmsRef.current > 0.028) {
-              const last = onsetTimesRef.current[onsetTimesRef.current.length - 1] ?? 0;
-              if (now - last > 240) {
-                onsetTimesRef.current.push(now);
-                const bpm = estimateBpmFromOnsets(onsetTimesRef.current);
-                if (bpm) setLiveBpm(bpm);
-              }
-            }
-            prevRmsRef.current = p.rms;
           }
-        }, 70);
-      } catch (err) {
-        Alert.alert('Microphone Error', err instanceof Error ? err.message : 'Allow microphone permission.');
-      }
-      return;
+          const now = Date.now();
+          if (rms - prevRmsRef.current > 0.025) {
+            const last = onsetTimesRef.current[onsetTimesRef.current.length - 1] ?? 0;
+            if (now - last > 240) {
+              onsetTimesRef.current.push(now);
+              const bpm = estimateBpmFromOnsets(onsetTimesRef.current);
+              if (bpm) setLiveBpm(bpm);
+            }
+          }
+          prevRmsRef.current = rms;
+        },
+      });
+      micSessionRef.current = session;
+      setLiveListening(true);
+    } catch (err) {
+      Alert.alert('Microphone Error', err instanceof Error ? err.message : 'Allow microphone permission.');
     }
-
-    // Native Microphone Live Capture
-    const perm = await requestRecordingPermissionsAsync();
-    if (!perm.granted) {
-      Alert.alert('Permission Required', 'Allow microphone permission for live pitch and song listening.');
-      return;
-    }
-    await setAudioModeAsync({ allowsRecording: true, playsInSilentMode: true });
-    await recorder.prepareToRecordAsync();
-    recorder.record();
-    setLiveListening(true);
   };
 
   const handleUploadAnalyze = async () => {
@@ -312,16 +277,16 @@ export default function AiMusicStudioScreen() {
         {/* Live Singing / Pitch / Scale / Tempo Meter */}
         <LinearGradient colors={['#1E1B4B', '#312E81', '#7C2D12']} style={styles.heroCard}>
           <View style={styles.heroTop}>
-            <View>
+            <View style={{ flex: 1, minWidth: 0 }}>
               <Text style={styles.heroTag}>LIVE VOCAL & SONG LISTENER</Text>
-              <Text style={styles.heroNote}>
+              <Text numberOfLines={2} style={[styles.heroNote, isCompactPhone && { fontSize: 18 }]}>
                 {livePitch
                   ? `${livePitch.noteName} • ${livePitch.swaraRelativeToSa}`
                   : liveListening
                     ? 'Listening to audio...'
                     : 'Tap Start Listening or Upload Track'}
               </Text>
-              <Text style={styles.heroSub}>
+              <Text numberOfLines={2} style={styles.heroSub}>
                 {livePitch
                   ? `${livePitch.frequencyHz} Hz • ${livePitch.harmoniumLabel} (${livePitch.centsOff >= 0 ? `+${livePitch.centsOff}` : livePitch.centsOff} cents)`
                   : `Tonic Sa Reference: ${getHarmoniumLabel(rootSa)}`}
@@ -348,13 +313,13 @@ export default function AiMusicStudioScreen() {
             ))}
           </ScrollView>
 
-          <View style={{ flexDirection: 'row', gap: 8, marginTop: 12 }}>
+          <View style={{ flexDirection: 'row', gap: 8, marginTop: 12, flexWrap: 'wrap' }}>
             <PrimaryButton
               title={liveListening ? 'Stop & Identify Song' : 'Start Live Listen'}
               icon={liveListening ? 'stop-circle' : 'mic'}
               variant={liveListening ? 'danger' : 'primary'}
               onPress={handleToggleLiveListen}
-              style={{ flex: 1 }}
+              style={{ flex: 1, minWidth: 160 }}
             />
             <PrimaryButton
               title="Tap Beat"
@@ -380,12 +345,12 @@ export default function AiMusicStudioScreen() {
             placeholderTextColor={colors.textMuted}
             style={[styles.input, { color: colors.text, borderColor: colors.border, backgroundColor: colors.surfaceMuted, marginTop: 8 }]}
           />
-          <View style={{ flexDirection: 'row', gap: 8, marginTop: 10 }}>
+          <View style={{ flexDirection: 'row', gap: 8, marginTop: 10, flexWrap: 'wrap' }}>
             <PrimaryButton
               title="Upload Audio to Analyze"
               icon="musical-notes"
               onPress={handleUploadAnalyze}
-              style={{ flex: 1 }}
+              style={{ flex: 1, minWidth: 170 }}
             />
             <PrimaryButton
               title="Find Song"

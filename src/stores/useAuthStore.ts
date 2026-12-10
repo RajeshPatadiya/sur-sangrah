@@ -57,6 +57,18 @@ export async function applyCentralGlobalSettings(globalSettings: CloudGlobalSett
       accentPalette: globalSettings.defaultAccentColor,
       gujaratiFont: globalSettings.defaultGujaratiFont,
       fontSizeScale: globalSettings.defaultFontSizeScale,
+      ...(globalSettings.defaultKeepScreenAwake !== undefined
+        ? { keepScreenAwake: globalSettings.defaultKeepScreenAwake }
+        : {}),
+      ...(globalSettings.defaultBackgroundAudio !== undefined
+        ? { backgroundAudioEnabled: globalSettings.defaultBackgroundAudio }
+        : {}),
+      ...(globalSettings.customThemeJson
+        ? { customThemeJson: globalSettings.customThemeJson }
+        : {}),
+      ...(globalSettings.developerConfigJson && globalSettings.developerConfigJson !== '{}'
+        ? { developerConfigJson: globalSettings.developerConfigJson }
+        : {}),
     };
 
     const currentPreset = resolvePresetFromBackends(

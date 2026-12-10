@@ -21,6 +21,7 @@ export interface PlayerSnapshot {
   playbackRate: number;
   loopMode: AudioLoopMode;
   shuffle: boolean;
+  backgroundAudioEnabled: boolean;
   error: string | null;
 }
 
@@ -43,6 +44,7 @@ class AudioPlayerService {
     playbackRate: 1.0,
     loopMode: 'off',
     shuffle: false,
+    backgroundAudioEnabled: true,
     error: null,
   };
 
@@ -72,13 +74,15 @@ class AudioPlayerService {
           ? this.state.queue
           : [track];
     const idx = Math.max(0, queue.findIndex((q) => q.id === track.id));
-    this.emit({ queue, currentIndex: idx });
+    const settingsBg = useAppStore.getState().settings?.backgroundAudioEnabled;
+    const allowBg = settingsBg !== undefined ? settingsBg : this.state.backgroundAudioEnabled;
+    this.emit({ queue, currentIndex: idx, backgroundAudioEnabled: allowBg });
     try {
       if (Platform.OS !== 'web') {
         await setAudioModeAsync({
           playsInSilentMode: true,
-          shouldPlayInBackground: true,
-          interruptionMode: 'doNotMix',
+          shouldPlayInBackground: allowBg,
+          interruptionMode: allowBg ? 'doNotMix' : 'mixWithOthers',
         }).catch(() => undefined);
       }
 
@@ -163,11 +167,15 @@ class AudioPlayerService {
           // Playback rate optional on older targets
         }
         try {
-          this.player.setActiveForLockScreen(true, {
-            title: track.title,
-            artist: track.singer || track.albumName || 'Sur Sangrah',
-            albumTitle: track.albumName || track.category,
-          });
+          if (this.state.backgroundAudioEnabled) {
+            this.player.setActiveForLockScreen(true, {
+              title: track.title,
+              artist: track.singer || track.albumName || 'Sur Sangrah',
+              albumTitle: track.albumName || track.category,
+            });
+          } else {
+            this.player.clearLockScreenControls();
+          }
         } catch {
           // Safe guard when lock-screen controls are unsupported
         }
@@ -198,6 +206,44 @@ class AudioPlayerService {
         isBuffering: false,
         error: err instanceof Error ? err.message : 'Unable to play audio track.',
       });
+    }
+  }
+
+  pause(): void {
+    if (Platform.OS === 'web' && this.webAudio) {
+      this.webAudio.pause();
+      this.emit({ isPlaying: false });
+      return;
+    }
+    if (this.player && this.state.isPlaying) {
+      this.player.pause();
+      this.emit({ isPlaying: false });
+    }
+  }
+
+  async setBackgroundAudioEnabled(enabled: boolean): Promise<void> {
+    this.emit({ backgroundAudioEnabled: enabled });
+    if (Platform.OS !== 'web') {
+      await setAudioModeAsync({
+        playsInSilentMode: true,
+        shouldPlayInBackground: enabled,
+        interruptionMode: enabled ? 'doNotMix' : 'mixWithOthers',
+      }).catch(() => undefined);
+      if (this.player && this.state.currentTrack) {
+        try {
+          if (enabled) {
+            this.player.setActiveForLockScreen(true, {
+              title: this.state.currentTrack.title,
+              artist: this.state.currentTrack.singer || this.state.currentTrack.albumName || 'Sur Sangrah',
+              albumTitle: this.state.currentTrack.albumName || this.state.currentTrack.category,
+            });
+          } else {
+            this.player.clearLockScreenControls();
+          }
+        } catch {
+          // Ignore on unsupported targets
+        }
+      }
     }
   }
 

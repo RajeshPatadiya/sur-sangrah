@@ -51,6 +51,10 @@ const SCHEMA_STATEMENTS = [
     default_storage_mode TEXT NOT NULL DEFAULT 'central_cloud_only',
     maintenance_mode INTEGER NOT NULL DEFAULT 0,
     allow_admin_self_login INTEGER NOT NULL DEFAULT 1,
+    default_keep_screen_awake INTEGER NOT NULL DEFAULT 1,
+    default_background_audio INTEGER NOT NULL DEFAULT 1,
+    custom_theme_json TEXT NOT NULL DEFAULT '{}',
+    developer_config_json TEXT NOT NULL DEFAULT '{}',
     updated_at TEXT NOT NULL,
     updated_by TEXT
   )`,
@@ -139,9 +143,30 @@ export async function ensureCloudSchema(db: D1DatabaseLike): Promise<void> {
   }
 
   const gsCols = (await db.prepare('PRAGMA table_info(cloud_global_settings)').all<{ name: string }>()).results;
-  if (!new Set(gsCols.map((c) => c.name)).has('allow_admin_self_login')) {
+  const gsColSet = new Set(gsCols.map((c) => c.name));
+  if (!gsColSet.has('allow_admin_self_login')) {
     await db
       .prepare('ALTER TABLE cloud_global_settings ADD COLUMN allow_admin_self_login INTEGER NOT NULL DEFAULT 1')
+      .run();
+  }
+  if (!gsColSet.has('default_keep_screen_awake')) {
+    await db
+      .prepare('ALTER TABLE cloud_global_settings ADD COLUMN default_keep_screen_awake INTEGER NOT NULL DEFAULT 1')
+      .run();
+  }
+  if (!gsColSet.has('default_background_audio')) {
+    await db
+      .prepare('ALTER TABLE cloud_global_settings ADD COLUMN default_background_audio INTEGER NOT NULL DEFAULT 1')
+      .run();
+  }
+  if (!gsColSet.has('custom_theme_json')) {
+    await db
+      .prepare("ALTER TABLE cloud_global_settings ADD COLUMN custom_theme_json TEXT NOT NULL DEFAULT '{}'")
+      .run();
+  }
+  if (!gsColSet.has('developer_config_json')) {
+    await db
+      .prepare("ALTER TABLE cloud_global_settings ADD COLUMN developer_config_json TEXT NOT NULL DEFAULT '{}'")
       .run();
   }
 

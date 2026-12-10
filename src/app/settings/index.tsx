@@ -6,6 +6,7 @@ import { setAppPin } from '@/components/PinLockGate';
 import { AppHeader, Card, Chip, PrimaryButton, SectionTitle } from '@/components/ui';
 import { APP_CONFIG } from '@/config/appConfig';
 import { settingsRepo } from '@/db/repositories/settingsRepo';
+import { audioPlayerService } from '@/services/audioPlayerService';
 import {
   applyReminderSchedules,
   DEFAULT_REMINDER_CONFIG,
@@ -20,14 +21,14 @@ import type { AccentPalette, GujaratiFontFamily, LayoutDensity, ThemeMode, UserP
 import { safeJsonParse } from '@/utils/format';
 
 export default function SettingsScreen() {
-  const { colors } = useTheme();
+  const { colors, allowUserThemeSwitch } = useTheme();
   const settings = useAppStore((s) => s.settings);
   const refreshSettings = useAppStore((s) => s.refreshSettings);
   const cloudUser = useAuthStore((s) => s.user);
   const accessPackage = useAuthStore((s) => s.accessPackage);
+  const isAdmin = cloudUser?.role === 'admin' && cloudUser.status === 'approved';
 
   const [profile, setProfile] = useState<UserProfile | null>(null);
-  const [appName, setAppName] = useState(settings?.appName || APP_CONFIG.defaultAppName);
   const [pinInput, setPinInput] = useState('');
   const [reminders, setReminders] = useState<ReminderConfig>(
     safeJsonParse<ReminderConfig>(settings?.reminderConfigJson, DEFAULT_REMINDER_CONFIG)
@@ -64,43 +65,74 @@ export default function SettingsScreen() {
     <SafeAreaView style={{ flex: 1, backgroundColor: colors.background }} edges={['top', 'bottom']}>
       <AppHeader title="Settings & Security" subtitle="Appearance • Audio • Drive • Privacy" showBack />
       <ScrollView contentContainerStyle={{ padding: 16, paddingBottom: 40 }}>
-        {/* Account & Configurable App Name */}
-        <SectionTitle title="Account & Branding" />
+        {/* Personal Artist Profile (Self-Control Only; Global App Config is in /admin-panel) */}
+        <SectionTitle title="My Artist Profile" />
         <Card>
-          <Text style={styles.lbl}>Application Name (Configurable)</Text>
-          <TextInput
-            value={appName}
-            onChangeText={setAppName}
-            style={[styles.input, { color: colors.text, borderColor: colors.border, backgroundColor: colors.surfaceMuted }]}
-          />
           {profile ? (
             <>
-              <Text style={[styles.lbl, { marginTop: 10 }]}>Artist / Singer Name</Text>
+              <Text style={styles.lbl}>Artist / Singer Name</Text>
               <TextInput
                 value={profile.stageName}
                 onChangeText={(v) => setProfile({ ...profile, stageName: v })}
                 style={[styles.input, { color: colors.text, borderColor: colors.border, backgroundColor: colors.surfaceMuted }]}
               />
+              <Text style={[styles.lbl, { marginTop: 10 }]}>Default Tradition / Style</Text>
+              <TextInput
+                value={profile.defaultTradition}
+                onChangeText={(v) => setProfile({ ...profile, defaultTradition: v })}
+                style={[styles.input, { color: colors.text, borderColor: colors.border, backgroundColor: colors.surfaceMuted }]}
+              />
             </>
           ) : null}
           <PrimaryButton
-            title="Save Profile & App Name"
+            title="Save My Profile"
             style={{ marginTop: 10 }}
             onPress={async () => {
-              await updateSettings({ appName: appName.trim() || APP_CONFIG.defaultAppName });
               if (profile) await settingsRepo.updateProfile(profile);
-              Alert.alert('Saved', 'Profile and app name updated.');
+              Alert.alert('Saved', 'Your artist profile was updated.');
             }}
           />
         </Card>
 
-        {/* Quick Navigation Sections */}
-        {cloudUser?.role === 'admin' ? (
-          <Card onPress={() => router.push('/admin' as never)} style={{ borderColor: colors.primary, borderWidth: 1.5 }}>
+        {/* Playback & Screen Awake Preferences */}
+        <SectionTitle title="Playback & Screen Preferences" />
+        <Card>
+          <View style={styles.switchRow}>
+            <View style={{ flex: 1, paddingRight: 8 }}>
+              <Text style={{ color: colors.text, fontWeight: '600' }}>Keep Screen Awake (App Open)</Text>
+              <Text style={{ color: colors.textSecondary, fontSize: 11 }}>
+                Prevents screen timeout while reading lyrics, PDFs or tuning
+              </Text>
+            </View>
+            <Switch
+              value={settings?.keepScreenAwake !== false}
+              onValueChange={(v) => updateSettings({ keepScreenAwake: v })}
+            />
+          </View>
+          <View style={styles.switchRow}>
+            <View style={{ flex: 1, paddingRight: 8 }}>
+              <Text style={{ color: colors.text, fontWeight: '600' }}>Background Music Playback</Text>
+              <Text style={{ color: colors.textSecondary, fontSize: 11 }}>
+                Keep songs & audio tracks playing when switching apps or locking screen
+              </Text>
+            </View>
+            <Switch
+              value={settings?.backgroundAudioEnabled !== false}
+              onValueChange={async (v) => {
+                await audioPlayerService.setBackgroundAudioEnabled(v);
+                await updateSettings({ backgroundAudioEnabled: v });
+              }}
+            />
+          </View>
+        </Card>
+
+        {/* Quick Navigation Sections — Admin items strictly visible to authenticated Admins */}
+        {isAdmin ? (
+          <Card onPress={() => router.push('/admin-panel' as never)} style={{ borderColor: colors.primary, borderWidth: 1.5 }}>
             <Text style={{ color: colors.primary, fontWeight: '800', fontSize: 11 }}>ADMINISTRATOR</Text>
-            <Text style={{ color: colors.text, fontWeight: '700', marginTop: 2 }}>Admin Control Panel</Text>
+            <Text style={{ color: colors.text, fontWeight: '700', marginTop: 2 }}>Open Admin Panel (/admin-panel)</Text>
             <Text style={{ color: colors.textSecondary, fontSize: 12 }}>
-              Approve users, manage access packages, common app config & central master data
+              Users, access packages, app theme customization, Prahar config & developer options
             </Text>
           </Card>
         ) : null}
@@ -115,13 +147,15 @@ export default function SettingsScreen() {
               : 'Connect to Central Cloudflare D1 database across Web, Android & iOS'}
           </Text>
         </Card>
-        <Card onPress={() => router.push('/settings/storage')}>
-          <Text style={{ color: colors.primary, fontWeight: '800', fontSize: 11 }}>STORAGE & DATABASE MODE</Text>
-          <Text style={{ color: colors.text, fontWeight: '700', marginTop: 2 }}>{describeStorageMode(settings)}</Text>
-          <Text style={{ color: colors.textSecondary, fontSize: 12 }}>
-            Choose Google Drive, MongoDB, MySQL, PostgreSQL/REST, or Local SQLite only
-          </Text>
-        </Card>
+        {isAdmin ? (
+          <Card onPress={() => router.push('/settings/storage')}>
+            <Text style={{ color: colors.primary, fontWeight: '800', fontSize: 11 }}>STORAGE & DATABASE MODE (ADMIN)</Text>
+            <Text style={{ color: colors.text, fontWeight: '700', marginTop: 2 }}>{describeStorageMode(settings)}</Text>
+            <Text style={{ color: colors.textSecondary, fontSize: 12 }}>
+              Choose Google Drive, MongoDB, MySQL, PostgreSQL/REST, or Local SQLite only
+            </Text>
+          </Card>
+        ) : null}
         <Card onPress={() => router.push('/drive')}>
           <Text style={{ color: colors.text, fontWeight: '700' }}>Google Drive & Sync Settings</Text>
           <Text style={{ color: colors.textSecondary, fontSize: 12 }}>Account, Wi-Fi only, auto-sync & conflicts</Text>
@@ -144,28 +178,36 @@ export default function SettingsScreen() {
           <Text style={{ color: colors.textSecondary, fontSize: 12 }}>Usage insights, retention ({settings?.logRetentionDays}d) & clear</Text>
         </Card>
 
-        {/* Appearance */}
+        {/* Appearance (Respects Admin theme switch control) */}
         <SectionTitle title="Appearance & Gujarati Typography" />
         <Card>
-          <Text style={styles.lbl}>Theme Mode</Text>
-          <View style={styles.chipRow}>
-            {(['system', 'light', 'dark'] as ThemeMode[]).map((m) => (
-              <Chip key={m} label={m.toUpperCase()} selected={settings?.themeMode === m} onPress={() => updateSettings({ themeMode: m })} />
-            ))}
-          </View>
+          {allowUserThemeSwitch || isAdmin ? (
+            <>
+              <Text style={styles.lbl}>Theme Mode</Text>
+              <View style={styles.chipRow}>
+                {(['system', 'light', 'dark'] as ThemeMode[]).map((m) => (
+                  <Chip key={m} label={m.toUpperCase()} selected={settings?.themeMode === m} onPress={() => updateSettings({ themeMode: m })} />
+                ))}
+              </View>
 
-          <Text style={[styles.lbl, { marginTop: 12 }]}>Accent Color Palette</Text>
-          <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ marginTop: 6 }}>
-            {(Object.keys(ACCENT_PRESETS) as AccentPalette[]).map((acc) => (
-              <Chip
-                key={acc}
-                label={ACCENT_PRESETS[acc].name}
-                selected={settings?.accentPalette === acc}
-                color={ACCENT_PRESETS[acc].primaryLight}
-                onPress={() => updateSettings({ accentPalette: acc })}
-              />
-            ))}
-          </ScrollView>
+              <Text style={[styles.lbl, { marginTop: 12 }]}>Accent Color Palette</Text>
+              <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ marginTop: 6 }}>
+                {(Object.keys(ACCENT_PRESETS) as AccentPalette[]).map((acc) => (
+                  <Chip
+                    key={acc}
+                    label={ACCENT_PRESETS[acc].name}
+                    selected={settings?.accentPalette === acc}
+                    color={ACCENT_PRESETS[acc].primaryLight}
+                    onPress={() => updateSettings({ accentPalette: acc })}
+                  />
+                ))}
+              </ScrollView>
+            </>
+          ) : (
+            <Text style={{ color: colors.textSecondary, fontSize: 12, marginBottom: 4 }}>
+              App Theme & colors are managed centrally by your Administrator.
+            </Text>
+          )}
 
           <Text style={[styles.lbl, { marginTop: 12 }]}>Gujarati Font Preference</Text>
           <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ marginTop: 6 }}>

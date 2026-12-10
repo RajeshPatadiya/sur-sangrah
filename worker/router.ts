@@ -66,6 +66,10 @@ interface RawGlobalSettingsRow {
   default_storage_mode: CloudGlobalSettings['defaultStorageMode'];
   maintenance_mode: number;
   allow_admin_self_login?: number;
+  default_keep_screen_awake?: number;
+  default_background_audio?: number;
+  custom_theme_json?: string;
+  developer_config_json?: string;
   updated_at: string;
   updated_by: string | null;
 }
@@ -165,6 +169,10 @@ function mapGlobalSettings(row: RawGlobalSettingsRow): CloudGlobalSettings {
     defaultStorageMode: row.default_storage_mode || 'central_cloud_only',
     maintenanceMode: Boolean(row.maintenance_mode),
     allowAdminSelfLogin: row.allow_admin_self_login !== 0,
+    defaultKeepScreenAwake: row.default_keep_screen_awake !== 0,
+    defaultBackgroundAudio: row.default_background_audio !== 0,
+    customThemeJson: row.custom_theme_json || '{}',
+    developerConfigJson: row.developer_config_json || '{}',
     updatedAt: row.updated_at,
     updatedBy: row.updated_by,
   };
@@ -971,7 +979,8 @@ export async function handleApiRequest(request: Request, env: WorkerEnv): Promis
             default_accent_color = ?, default_gujarati_font = ?, default_font_scale = ?,
             allow_self_registration = ?, require_admin_approval = ?,
             default_package_id = ?, default_storage_mode = ?, maintenance_mode = ?,
-            allow_admin_self_login = ?,
+            allow_admin_self_login = ?, default_keep_screen_awake = ?,
+            default_background_audio = ?, custom_theme_json = ?, developer_config_json = ?,
             updated_at = ?, updated_by = ?
           WHERE id = 'global'`
         )
@@ -990,6 +999,12 @@ export async function handleApiRequest(request: Request, env: WorkerEnv): Promis
           body.defaultStorageMode || current.defaultStorageMode,
           (body.maintenanceMode ?? current.maintenanceMode) ? 1 : 0,
           (body.allowAdminSelfLogin ?? current.allowAdminSelfLogin ?? true) ? 1 : 0,
+          (body.defaultKeepScreenAwake ?? current.defaultKeepScreenAwake ?? true) ? 1 : 0,
+          (body.defaultBackgroundAudio ?? current.defaultBackgroundAudio ?? true) ? 1 : 0,
+          body.customThemeJson !== undefined ? body.customThemeJson : current.customThemeJson || '{}',
+          body.developerConfigJson !== undefined
+            ? body.developerConfigJson
+            : current.developerConfigJson || '{}',
           now,
           ctx.user.id
         )

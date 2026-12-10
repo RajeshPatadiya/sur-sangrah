@@ -67,7 +67,7 @@ const SHORTCUT_CATALOG: Record<string, ShortcutMeta> = {
 };
 
 export default function HomeDashboardScreen() {
-  const { isDark, colors, gujaratiFontBold, gujaratiFontRegular, toggleTheme } = useTheme();
+  const { isDark, colors, gujaratiFontBold, gujaratiFontRegular, allowUserThemeSwitch, toggleTheme } = useTheme();
   const { width } = useWindowDimensions();
   const settings = useAppStore((s) => s.settings);
   const dataRevision = useAppStore((s) => s.dataRevision);
@@ -250,9 +250,9 @@ export default function HomeDashboardScreen() {
           </View>
 
           <View style={[styles.topActions, { gap: isCompactPhone ? 5 : 8 }]}>
-            {cloudUser?.role === 'admin' ? (
+            {cloudUser?.role === 'admin' && cloudUser.status === 'approved' ? (
               <Pressable
-                onPress={() => router.push('/admin' as never)}
+                onPress={() => router.push('/admin-panel' as never)}
                 style={[
                   styles.roundBtn,
                   {
@@ -326,28 +326,30 @@ export default function HomeDashboardScreen() {
                 <Ionicons name="settings-outline" size={headerIconSize} color={colors.text} />
               </Pressable>
             ) : null}
-            <Pressable
-              onPress={() => {
-                void toggleTheme();
-              }}
-              style={[
-                styles.roundBtn,
-                {
-                  width: headerBtnSize,
-                  height: headerBtnSize,
-                  borderRadius: isCompactPhone ? 10 : 12,
-                  backgroundColor: colors.surface,
-                  borderColor: colors.border,
-                },
-              ]}
-              accessibilityLabel={isDark ? 'Switch to Light Mode' : 'Switch to Dark Mode'}
-            >
-              <Ionicons
-                name={isDark ? 'sunny' : 'moon'}
-                size={headerIconSize}
-                color={isDark ? colors.gold : colors.primary}
-              />
-            </Pressable>
+            {allowUserThemeSwitch || cloudUser?.role === 'admin' ? (
+              <Pressable
+                onPress={() => {
+                  void toggleTheme();
+                }}
+                style={[
+                  styles.roundBtn,
+                  {
+                    width: headerBtnSize,
+                    height: headerBtnSize,
+                    borderRadius: isCompactPhone ? 10 : 12,
+                    backgroundColor: colors.surface,
+                    borderColor: colors.border,
+                  },
+                ]}
+                accessibilityLabel={isDark ? 'Switch to Light Mode' : 'Switch to Dark Mode'}
+              >
+                <Ionicons
+                  name={isDark ? 'sunny' : 'moon'}
+                  size={headerIconSize}
+                  color={isDark ? colors.gold : colors.primary}
+                />
+              </Pressable>
+            ) : null}
           </View>
         </View>
 

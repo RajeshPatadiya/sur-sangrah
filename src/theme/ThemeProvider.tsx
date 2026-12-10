@@ -2,6 +2,8 @@ import React, { createContext, useCallback, useContext, useState } from 'react';
 import { useColorScheme } from 'react-native';
 import { settingsRepo } from '@/db/repositories/settingsRepo';
 import { useAppStore } from '@/stores/useAppStore';
+import type { CustomThemeOverrides } from '@/types/models';
+import { safeJsonParse } from '@/utils/format';
 import { buildThemeColors, resolveGujaratiFontFamily, type ThemeColors } from './tokens';
 
 interface ThemeContextValue {
@@ -11,6 +13,8 @@ interface ThemeContextValue {
   gujaratiFontBold: string | undefined;
   fontScale: number;
   compact: boolean;
+  allowUserThemeSwitch: boolean;
+  customTheme: CustomThemeOverrides | null;
   toggleTheme: () => Promise<void>;
 }
 
@@ -21,6 +25,8 @@ const ThemeContext = createContext<ThemeContextValue>({
   gujaratiFontBold: undefined,
   fontScale: 1,
   compact: false,
+  allowUserThemeSwitch: true,
+  customTheme: null,
   toggleTheme: async () => undefined,
 });
 
@@ -29,6 +35,9 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
   const settings = useAppStore((s) => s.settings);
   const refreshSettings = useAppStore((s) => s.refreshSettings);
   const [overrideMode, setOverrideMode] = useState<'light' | 'dark' | null>(null);
+
+  const customTheme = safeJsonParse<CustomThemeOverrides | null>(settings?.customThemeJson, null);
+  const allowUserThemeSwitch = customTheme?.allowUserThemeSwitch !== false;
 
   const resolvedSettingMode = settings?.themeMode;
   const effectiveMode =
@@ -40,7 +49,7 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
         : 'light');
   const isDark = effectiveMode === 'dark';
   const accent = settings?.accentPalette ?? 'saffron';
-  const colors = buildThemeColors(isDark, accent);
+  const colors = buildThemeColors(isDark, accent, customTheme);
   const fontPref = settings?.gujaratiFont ?? 'noto_sans';
 
   const toggleTheme = useCallback(async () => {
@@ -64,6 +73,8 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
         gujaratiFontBold: resolveGujaratiFontFamily(fontPref, 'bold'),
         fontScale: settings?.fontSizeScale ?? 1,
         compact: settings?.layoutDensity === 'compact',
+        allowUserThemeSwitch,
+        customTheme,
         toggleTheme,
       }}
     >

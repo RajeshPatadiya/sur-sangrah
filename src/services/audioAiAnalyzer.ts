@@ -586,11 +586,19 @@ export async function analyzeUploadedAudioFile(
   const openAiKey = await secureBackendCredentials.getOpenAiApiKey().catch(() => '');
   if (openAiKey && typeof FormData !== 'undefined') {
     try {
-      const bytes = await readFileBytesCrossPlatform(fileUri);
-      const safeBytes = new Uint8Array(bytes.slice(0, 6 * 1024 * 1024));
-      const blob = new Blob([safeBytes], { type: 'audio/mpeg' });
       const fd = new FormData();
-      fd.append('file', blob, fileName || 'clip.mp3');
+      if (typeof window !== 'undefined' && typeof Blob !== 'undefined') {
+        const bytes = await readFileBytesCrossPlatform(fileUri);
+        const safeBytes = new Uint8Array(bytes.slice(0, 6 * 1024 * 1024));
+        const blob = new Blob([safeBytes], { type: 'audio/mpeg' });
+        fd.append('file', blob, fileName || 'clip.mp3');
+      } else {
+        fd.append('file', {
+          uri: fileUri,
+          name: fileName || 'clip.mp3',
+          type: 'audio/mpeg',
+        } as unknown as Blob);
+      }
       fd.append('model', 'whisper-1');
       const resp = await fetch('https://api.openai.com/v1/audio/transcriptions', {
         method: 'POST',

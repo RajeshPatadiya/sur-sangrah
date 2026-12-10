@@ -12,7 +12,9 @@ import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context'
 import { Ionicons } from '@expo/vector-icons';
 import { LinearGradient } from 'expo-linear-gradient';
 import { usePathname } from 'expo-router';
+import { settingsRepo } from '@/db/repositories/settingsRepo';
 import { audioPlayerService, type PlayerSnapshot } from '@/services/audioPlayerService';
+import { useAppStore } from '@/stores/useAppStore';
 import { useTheme } from '@/theme/ThemeProvider';
 import { formatDuration } from '@/utils/format';
 
@@ -23,9 +25,17 @@ const VISUALIZER_WEIGHTS = [0.42, 0.78, 0.56, 0.94, 0.65, 0.88, 0.49, 0.76, 0.91
 
 export function MiniAudioPlayer() {
   const { colors, gujaratiFontBold } = useTheme();
+  const refreshSettings = useAppStore((s) => s.refreshSettings);
   const insets = useSafeAreaInsets();
   const pathname = usePathname();
   const [snap, setSnap] = useState<PlayerSnapshot>(audioPlayerService.getSnapshot());
+
+  const handleToggleBackgroundPlay = async () => {
+    const next = !snap.backgroundAudioEnabled;
+    await audioPlayerService.setBackgroundAudioEnabled(next);
+    await settingsRepo.updateSettings({ backgroundAudioEnabled: next }).catch(() => undefined);
+    await refreshSettings().catch(() => undefined);
+  };
   const [viewMode, setViewMode] = useState<PlayerViewMode>('floating');
   const [seekBarWidth, setSeekBarWidth] = useState(280);
   const [touchLocked, setTouchLocked] = useState(false);
@@ -267,8 +277,14 @@ export function MiniAudioPlayer() {
               </Pressable>
             </View>
 
-            {/* Speed & Volume Strip */}
-            <View style={styles.quickActionRow}>
+            {/* Speed, Background Play & Volume Strip */}
+            <View style={[styles.quickActionRow, { flexWrap: 'wrap' }]}>
+              <Pressable onPress={() => void handleToggleBackgroundPlay()} style={[styles.pillChip, { backgroundColor: snap.backgroundAudioEnabled ? `${colors.primary}22` : colors.surfaceMuted }]}>
+                <Ionicons name="headset-outline" size={14} color={snap.backgroundAudioEnabled ? colors.primary : colors.textMuted} />
+                <Text style={{ color: snap.backgroundAudioEnabled ? colors.primary : colors.textSecondary, fontSize: 11, fontWeight: '800' }}>
+                  {snap.backgroundAudioEnabled ? 'BG Play ON' : 'BG Play OFF'}
+                </Text>
+              </Pressable>
               <Pressable onPress={cycleSpeed} style={[styles.pillChip, { backgroundColor: colors.surfaceMuted }]}>
                 <Ionicons name="speedometer-outline" size={14} color={colors.primary} />
                 <Text style={{ color: colors.text, fontSize: 12, fontWeight: '700' }}>
@@ -488,8 +504,17 @@ export function MiniAudioPlayer() {
                 </Pressable>
               </View>
 
-              {/* KMPlayer Utility Pills (Speed, Volume, Floating Popout, Stop) */}
-              <View style={styles.quickActionRow}>
+              {/* KMPlayer Utility Pills (Speed, BG Play, Volume, Floating Popout) */}
+              <View style={[styles.quickActionRow, { flexWrap: 'wrap' }]}>
+                <Pressable
+                  onPress={() => void handleToggleBackgroundPlay()}
+                  style={[styles.kmUtilityPill, snap.backgroundAudioEnabled && { borderColor: '#F59E0B', borderWidth: 1 }]}
+                >
+                  <Ionicons name="headset" size={14} color={snap.backgroundAudioEnabled ? '#FCD34D' : '#94A3B8'} />
+                  <Text style={{ color: snap.backgroundAudioEnabled ? '#FDE68A' : '#CBD5E1', fontSize: 11, fontWeight: '800' }}>
+                    {snap.backgroundAudioEnabled ? 'BG On' : 'BG Off'}
+                  </Text>
+                </Pressable>
                 <Pressable onPress={cycleSpeed} style={styles.kmUtilityPill}>
                   <Ionicons name="speedometer-outline" size={14} color="#FCD34D" />
                   <Text style={{ color: '#F8FAFC', fontSize: 12, fontWeight: '700' }}>

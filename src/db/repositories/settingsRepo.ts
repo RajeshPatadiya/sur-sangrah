@@ -1,10 +1,38 @@
 import { APP_CONFIG, DEFAULT_CLOUD_BASE_URL, DEFAULT_DRIVE_STRUCTURE } from '@/config/appConfig';
 import { getDatabase } from '@/db/client';
 import { SEED_IDS } from '@/db/seed';
-import type { AppSettings, RemoteDatabaseConfig, UserProfile } from '@/types/models';
+import type { AdminDeveloperConfig, AppSettings, RemoteDatabaseConfig, UserProfile } from '@/types/models';
 import { safeJsonParse } from '@/utils/format';
 import { nowIso } from '@/utils/id';
 import { enqueueSyncOperation } from './syncHelper';
+
+export const DEFAULT_ADMIN_DEVELOPER_CONFIG: AdminDeveloperConfig = {
+  enabledIntegrations: {
+    googleDrive: true,
+    notion: true,
+    centralCloud: true,
+    mongodb: true,
+    mysql: true,
+    postgres: true,
+    openai: true,
+    gemini: true,
+  },
+  dataSourceModes: {
+    bhajans: 'SQLite + Central Cloud / Drive JSON',
+    pdfs: 'Google Drive (Sur Sangrah/PDF Books)',
+    music: 'Google Drive (Sur Sangrah/Music Library)',
+    raags: 'SQLite Master Seed + Admin Cloud Sync',
+    posters: 'Google Drive (Sur Sangrah/Posters/Poster Assets)',
+    events: 'SQLite + Panchang + Cloud/Drive Sync',
+  },
+  featureFlags: {
+    enableLiveMicTuner: true,
+    enableAiPitchFinder: true,
+    enablePosterStudio: true,
+    enableBackgroundAudio: true,
+    enableKeepScreenAwake: true,
+  },
+};
 
 export const DEFAULT_REMOTE_DB_CONFIG: RemoteDatabaseConfig = {
   centralCloudUrl: DEFAULT_CLOUD_BASE_URL,
@@ -59,6 +87,10 @@ interface RawSettingsRow {
   media_storage_backend?: AppSettings['mediaStorageBackend'];
   structured_database_backend?: AppSettings['structuredDatabaseBackend'];
   remote_db_config_json?: string;
+  keep_screen_awake?: number;
+  background_audio_enabled?: number;
+  custom_theme_json?: string;
+  developer_config_json?: string;
   updated_at: string;
 }
 
@@ -101,6 +133,13 @@ function mapSettings(row: RawSettingsRow): AppSettings {
       row.remote_db_config_json && row.remote_db_config_json !== '{}'
         ? row.remote_db_config_json
         : JSON.stringify(DEFAULT_REMOTE_DB_CONFIG),
+    keepScreenAwake: row.keep_screen_awake !== 0,
+    backgroundAudioEnabled: row.background_audio_enabled !== 0,
+    customThemeJson: row.custom_theme_json || '{}',
+    developerConfigJson:
+      row.developer_config_json && row.developer_config_json !== '{}'
+        ? row.developer_config_json
+        : JSON.stringify(DEFAULT_ADMIN_DEVELOPER_CONFIG),
     updatedAt: row.updated_at,
   };
 }
@@ -138,7 +177,8 @@ export const settingsRepo = {
         shortcut_order_json = ?, hidden_shortcuts_json = ?, bhajan_visible_fields_json = ?, time_format = ?, notifications_enabled = ?,
         reminder_config_json = ?, app_lock_enabled = ?, biometric_enabled = ?,
         log_retention_days = ?, media_storage_backend = ?, structured_database_backend = ?,
-        remote_db_config_json = ?, updated_at = ?
+        remote_db_config_json = ?, keep_screen_awake = ?, background_audio_enabled = ?,
+        custom_theme_json = ?, developer_config_json = ?, updated_at = ?
       WHERE id = ?`,
       [
         next.appName,
@@ -174,6 +214,10 @@ export const settingsRepo = {
         next.mediaStorageBackend,
         next.structuredDatabaseBackend,
         next.remoteDbConfigJson,
+        next.keepScreenAwake !== false ? 1 : 0,
+        next.backgroundAudioEnabled !== false ? 1 : 0,
+        next.customThemeJson || '{}',
+        next.developerConfigJson || JSON.stringify(DEFAULT_ADMIN_DEVELOPER_CONFIG),
         next.updatedAt,
         SEED_IDS.settings,
       ]

@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Pressable, ScrollView, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { activateKeepAwakeAsync, deactivateKeepAwake } from 'expo-keep-awake';
@@ -19,6 +19,11 @@ import type { Bhajan, PerformanceList } from '@/types/models';
 
 export default function ArtistToolkitScreen() {
   const { colors, gujaratiFontBold } = useTheme();
+  const { width } = useWindowDimensions();
+  const isCompactPhone = width < 430;
+  const innerCardWidth = Math.max(240, width - 56);
+  const scaleCols = width < 380 ? 3 : width < 640 ? 4 : 6;
+  const scaleBoxWidth = Math.floor((innerCardWidth - (scaleCols - 1) * 6) / scaleCols);
   const settings = useAppStore((s) => s.settings);
   const [keepAwake, setKeepAwake] = useState(true);
   const [lists, setLists] = useState<PerformanceList[]>([]);
@@ -71,23 +76,23 @@ export default function ArtistToolkitScreen() {
     <SafeAreaView style={{ flex: 1, backgroundColor: colors.background }} edges={['top', 'bottom']}>
       <AppHeader
         title="Artist Live Toolkit"
-        subtitle="Stage Controls • One-Handed Access"
+        subtitle="Stage Controls • Quick Access"
         showBack
         rightAction={
           <Chip
-            label={keepAwake ? 'Screen Awake' : 'Normal Sleep'}
+            label={isCompactPhone ? (keepAwake ? 'Awake' : 'Sleep') : keepAwake ? 'Screen Awake' : 'Normal Sleep'}
             selected={keepAwake}
             onPress={() => setKeepAwake((v) => !v)}
           />
         }
       />
 
-      <ScrollView contentContainerStyle={{ padding: 16, paddingBottom: 40 }}>
+      <ScrollView contentContainerStyle={{ padding: isCompactPhone ? 12 : 16, paddingBottom: 40 }}>
         {/* Quick Launch Row */}
         <View style={styles.quickGrid}>
-          <PrimaryButton title="Tanpura" icon="radio" onPress={() => router.push('/riyaz/tanpura')} style={{ flex: 1 }} />
-          <PrimaryButton title="Metronome" icon="speedometer" variant="secondary" onPress={() => router.push('/riyaz/metronome')} style={{ flex: 1 }} />
-          <PrimaryButton title="Events" icon="calendar" variant="outline" onPress={() => router.push('/events' as never)} style={{ flex: 1 }} />
+          <PrimaryButton title="Tanpura" icon="radio" onPress={() => router.push('/riyaz/tanpura')} style={{ flex: 1, minWidth: isCompactPhone ? 102 : 110 }} />
+          <PrimaryButton title="Metronome" icon="speedometer" variant="secondary" onPress={() => router.push('/riyaz/metronome')} style={{ flex: 1, minWidth: isCompactPhone ? 102 : 110 }} />
+          <PrimaryButton title="Events" icon="calendar" variant="outline" onPress={() => router.push('/events' as never)} style={{ flex: 1, minWidth: isCompactPhone ? 102 : 110 }} />
         </View>
 
         {prahar?.currentPrahar ? (
@@ -105,16 +110,16 @@ export default function ArtistToolkitScreen() {
         <SectionTitle title="Stage Performance Lists" />
         {lists.map((pl) => (
           <Card key={pl.id} onPress={() => router.push(`/performance/live/${pl.id}` as never)}>
-            <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
-              <View style={{ flex: 1 }}>
-                <Text style={{ color: colors.text, fontWeight: '700', fontFamily: gujaratiFontBold }}>{pl.title}</Text>
-                <Text style={{ color: colors.textSecondary, fontSize: 12 }}>
+            <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 10 }}>
+              <View style={{ flex: 1, minWidth: 0 }}>
+                <Text numberOfLines={1} style={{ color: colors.text, fontWeight: '700', fontFamily: gujaratiFontBold }}>{pl.title}</Text>
+                <Text numberOfLines={1} style={{ color: colors.textSecondary, fontSize: 12 }}>
                   Est. {pl.estimatedMinutes} min • {pl.venue || pl.categoryName}
                 </Text>
               </View>
               <View style={[styles.launchTag, { backgroundColor: colors.indigo }]}>
                 <Ionicons name="mic" size={14} color={colors.gold} />
-                <Text style={{ color: '#FFFFFF', fontWeight: '700', fontSize: 12 }}>Stage Mode</Text>
+                <Text style={{ color: '#FFFFFF', fontWeight: '700', fontSize: 12 }}>Stage</Text>
               </View>
             </View>
           </Card>
@@ -133,13 +138,13 @@ export default function ArtistToolkitScreen() {
           }
         />
         <Card>
-          <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 10 }}>
+          <View style={{ gap: 8, marginBottom: 10 }}>
             <Text style={{ color: colors.textSecondary, fontSize: 12 }}>Tap any Sur key to hear Harmonium tone</Text>
-            <View style={{ flexDirection: 'row', gap: 6 }}>
+            <View style={{ flexDirection: 'row', gap: 6, flexWrap: 'wrap' }}>
               {[3, 4, 5].map((oct) => (
                 <Chip
                   key={oct}
-                  label={oct === 3 ? 'Low' : oct === 4 ? 'Mid' : 'High'}
+                  label={oct === 3 ? 'Low (3)' : oct === 4 ? 'Mid (4)' : 'High (5)'}
                   selected={harmoniumOctave === oct}
                   onPress={() => setHarmoniumOctave(oct)}
                 />
@@ -159,6 +164,7 @@ export default function ArtistToolkitScreen() {
                   style={[
                     styles.scaleBox,
                     {
+                      width: scaleBoxWidth,
                       backgroundColor: isPlaying ? colors.primary : colors.surfaceMuted,
                       borderColor: isPlaying ? colors.gold : colors.border,
                     },
@@ -199,8 +205,8 @@ export default function ArtistToolkitScreen() {
 }
 
 const styles = StyleSheet.create({
-  quickGrid: { flexDirection: 'row', gap: 10 },
+  quickGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
   launchTag: { flexDirection: 'row', alignItems: 'center', gap: 5, paddingHorizontal: 10, paddingVertical: 6, borderRadius: 14 },
   scaleWrap: { flexDirection: 'row', flexWrap: 'wrap', gap: 6 },
-  scaleBox: { width: '23%', borderRadius: 8, borderWidth: 1, paddingVertical: 6, alignItems: 'center' },
+  scaleBox: { borderRadius: 8, borderWidth: 1, paddingVertical: 7, paddingHorizontal: 4, alignItems: 'center' },
 });

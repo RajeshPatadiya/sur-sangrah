@@ -63,9 +63,9 @@ export default function MoreTabScreen() {
         }
       />
       <ScrollView contentContainerStyle={{ padding: 14, paddingBottom: 40 }}>
-        {user?.role === 'admin' ? (
+        {user?.role === 'admin' && user.status === 'approved' ? (
           <Card
-            onPress={() => router.push('/admin' as never)}
+            onPress={() => router.push('/admin-panel' as never)}
             style={{ borderColor: colors.primary, borderWidth: 1.5 }}
           >
             <View style={styles.row}>
@@ -73,9 +73,9 @@ export default function MoreTabScreen() {
                 <Ionicons name="shield-checkmark" size={22} color={colors.primary} />
               </View>
               <View style={{ flex: 1 }}>
-                <Text style={[styles.title, { color: colors.primary }]}>Admin Control Panel</Text>
+                <Text style={[styles.title, { color: colors.primary }]}>Admin Panel (/admin-panel)</Text>
                 <Text style={{ color: colors.textSecondary, fontSize: 12, marginTop: 2 }}>
-                  Approve users, manage access packages, common app config & central master data
+                  Open Admin Dashboard for users, packages, app theme, master config & developer controls
                 </Text>
               </View>
               <Ionicons name="chevron-forward" size={18} color={colors.primary} />

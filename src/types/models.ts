@@ -60,6 +60,50 @@ export type AccentPalette = 'saffron' | 'indigo' | 'crimson' | 'teal';
 export type LayoutDensity = 'comfortable' | 'compact';
 export type GujaratiFontFamily = 'noto_sans' | 'noto_serif' | 'system';
 
+export interface ThemePaletteCustomColors {
+  background?: string;
+  surface?: string;
+  primary?: string;
+  secondary?: string;
+  text?: string;
+  gold?: string;
+}
+
+export interface CustomThemeOverrides {
+  presetName?: string;
+  light?: ThemePaletteCustomColors;
+  dark?: ThemePaletteCustomColors;
+  allowUserThemeSwitch?: boolean;
+}
+
+export interface AdminDeveloperConfig {
+  enabledIntegrations: {
+    googleDrive: boolean;
+    notion: boolean;
+    centralCloud: boolean;
+    mongodb: boolean;
+    mysql: boolean;
+    postgres: boolean;
+    openai: boolean;
+    gemini: boolean;
+  };
+  dataSourceModes: {
+    bhajans: string;
+    pdfs: string;
+    music: string;
+    raags: string;
+    posters: string;
+    events: string;
+  };
+  featureFlags: {
+    enableLiveMicTuner: boolean;
+    enableAiPitchFinder: boolean;
+    enablePosterStudio: boolean;
+    enableBackgroundAudio: boolean;
+    enableKeepScreenAwake: boolean;
+  };
+}
+
 export type MediaStorageBackend = 'local_only' | 'google_drive';
 export type StructuredDatabaseBackend =
   | 'local_sqlite_only'
@@ -134,6 +178,10 @@ export interface AppSettings {
   mediaStorageBackend: MediaStorageBackend;
   structuredDatabaseBackend: StructuredDatabaseBackend;
   remoteDbConfigJson: string;
+  keepScreenAwake?: boolean;
+  backgroundAudioEnabled?: boolean;
+  customThemeJson?: string;
+  developerConfigJson?: string;
   updatedAt: string;
 }
 
@@ -855,6 +903,10 @@ export interface CloudGlobalSettings {
   defaultStorageMode: StorageArchitecturePreset;
   maintenanceMode: boolean;
   allowAdminSelfLogin?: boolean;
+  defaultKeepScreenAwake?: boolean;
+  defaultBackgroundAudio?: boolean;
+  customThemeJson?: string;
+  developerConfigJson?: string;
   updatedAt: string;
   updatedBy: string | null;
 }

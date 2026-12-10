@@ -1,13 +1,18 @@
 import React, { useEffect, useState } from 'react';
-import { AppState, Platform, View } from 'react-native';
+import { AppState, Platform, StatusBar as RNStatusBar, View } from 'react-native';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { useFonts } from 'expo-font';
+import { activateKeepAwakeAsync, deactivateKeepAwake } from 'expo-keep-awake';
 import { router, Stack } from 'expo-router';
-import { StatusBar } from 'expo-status-bar';
+import {
+  setStatusBarStyle,
+  StatusBar,
+} from 'expo-status-bar';
 import * as Network from 'expo-network';
 import * as SplashScreen from 'expo-splash-screen';
+import * as SystemUI from 'expo-system-ui';
 import {
   NotoSansGujarati_400Regular,
   NotoSansGujarati_600SemiBold,
@@ -26,6 +31,7 @@ import { PinLockGate } from '@/components/PinLockGate';
 import { initializeDatabase } from '@/db/migrations';
 import { activityRepo } from '@/db/repositories/activityRepo';
 import { settingsRepo } from '@/db/repositories/settingsRepo';
+import { audioPlayerService } from '@/services/audioPlayerService';
 import {
   addCrashBreadcrumb,
   installGlobalCrashHandlers,
@@ -44,6 +50,33 @@ SplashScreen.preventAutoHideAsync().catch(() => undefined);
 
 function AppShell() {
   const { isDark, colors } = useTheme();
+  const settings = useAppStore((s) => s.settings);
+  const keepScreenAwake = settings?.keepScreenAwake !== false;
+
+  useEffect(() => {
+    const barStyle = isDark ? 'light' : 'dark';
+    try {
+      setStatusBarStyle(barStyle, true);
+    } catch {
+      // Edge-to-edge or web safe guard
+    }
+    if (Platform.OS !== 'web') {
+      RNStatusBar.setBarStyle(isDark ? 'light-content' : 'dark-content', true);
+      SystemUI.setBackgroundColorAsync(colors.background).catch(() => undefined);
+    }
+  }, [isDark, colors.background]);
+
+  useEffect(() => {
+    if (keepScreenAwake) {
+      activateKeepAwakeAsync('sur-sangrah-global').catch(() => undefined);
+    } else {
+      deactivateKeepAwake('sur-sangrah-global').catch(() => undefined);
+    }
+    return () => {
+      deactivateKeepAwake('sur-sangrah-global').catch(() => undefined);
+    };
+  }, [keepScreenAwake]);
+
   return (
     <View style={{ flex: 1, backgroundColor: colors.background }}>
       <StatusBar style={isDark ? 'light' : 'dark'} />
@@ -168,6 +201,12 @@ function RootLayoutInner() {
 
     const appSub = AppState.addEventListener('change', (next) => {
       if (next === 'background') {
+        const bgAllowed =
+          audioPlayerService.getSnapshot().backgroundAudioEnabled &&
+          useAppStore.getState().settings?.backgroundAudioEnabled !== false;
+        if (!bgAllowed && audioPlayerService.getSnapshot().isPlaying) {
+          audioPlayerService.pause();
+        }
         lockApp();
       }
     });

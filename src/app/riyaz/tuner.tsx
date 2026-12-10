@@ -1,22 +1,15 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  Platform,
   Pressable,
   ScrollView,
   StyleSheet,
   Text,
   TextInput,
+  useWindowDimensions,
   View,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
-import {
-  RecordingPresets,
-  requestRecordingPermissionsAsync,
-  setAudioModeAsync,
-  useAudioRecorder,
-  useAudioRecorderState,
-} from 'expo-audio';
 import { AppHeader, Card, Chip, PrimaryButton, SectionTitle } from '@/components/ui';
 import { settingsRepo } from '@/db/repositories/settingsRepo';
 import {
@@ -32,6 +25,7 @@ import {
   type HarmoniumTemperament,
   type HarmoniumTunerReading,
 } from '@/services/harmoniumTunerEngine';
+import { startLiveMicCapture, type LiveMicSession } from '@/services/liveMicCapture';
 import { CHROMATIC_PITCHES, harmoniumReferenceEngine } from '@/services/tanpuraSynth';
 import { useAppStore } from '@/stores/useAppStore';
 import { useTheme } from '@/theme/ThemeProvider';
@@ -39,6 +33,8 @@ import { showNotice } from '@/utils/confirmDialog';
 
 export default function HarmoniumTunerScreen() {
   const { colors, gujaratiFontBold } = useTheme();
+  const { width } = useWindowDimensions();
+  const isCompactPhone = width < 430;
   const settings = useAppStore((s) => s.settings);
   const refreshSettings = useAppStore((s) => s.refreshSettings);
 
@@ -50,13 +46,12 @@ export default function HarmoniumTunerScreen() {
   const [temperament, setTemperament] = useState<HarmoniumTemperament>('equal_12tet');
 
   const [listening, setListening] = useState(false);
+  const [micModeLabel, setMicModeLabel] = useState<string | null>(null);
   const [reading, setReading] = useState<HarmoniumTunerReading | null>(null);
   const [activeReedIdx, setActiveReedIdx] = useState<number | null>(null);
   const [testSweepHz, setTestSweepHz] = useState('');
 
-  const webCtxRef = useRef<AudioContext | null>(null);
-  const webStreamRef = useRef<MediaStream | null>(null);
-  const webTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const micSessionRef = useRef<LiveMicSession | null>(null);
   const baseA4Ref = useRef(baseA4Hz);
   const saIdxRef = useRef(saNoteIndex);
   const tempRef = useRef(temperament);
@@ -66,12 +61,6 @@ export default function HarmoniumTunerScreen() {
     saIdxRef.current = saNoteIndex;
     tempRef.current = temperament;
   }, [baseA4Hz, saNoteIndex, temperament]);
-
-  const recorder = useAudioRecorder({
-    ...RecordingPresets.HIGH_QUALITY,
-    isMeteringEnabled: true,
-  });
-  const recState = useAudioRecorderState(recorder, 140);
 
   const reedTable = useMemo(
     () => computeHarmoniumReedTable(saNoteIndex, octave, baseA4Hz, temperament),
@@ -95,22 +84,13 @@ export default function HarmoniumTunerScreen() {
 
   const stopMic = useCallback(async () => {
     setListening(false);
-    if (webTimerRef.current) {
-      clearInterval(webTimerRef.current);
-      webTimerRef.current = null;
+    setMicModeLabel(null);
+    const session = micSessionRef.current;
+    micSessionRef.current = null;
+    if (session) {
+      await session.stop().catch(() => undefined);
     }
-    if (webStreamRef.current) {
-      webStreamRef.current.getTracks().forEach((t) => t.stop());
-      webStreamRef.current = null;
-    }
-    if (webCtxRef.current) {
-      await webCtxRef.current.close().catch(() => undefined);
-      webCtxRef.current = null;
-    }
-    if (Platform.OS !== 'web' && recState.isRecording) {
-      await recorder.stop().catch(() => undefined);
-    }
-  }, [recState.isRecording, recorder]);
+  }, []);
 
   useEffect(() => {
     return () => {
@@ -125,28 +105,14 @@ export default function HarmoniumTunerScreen() {
       return;
     }
 
-    if (Platform.OS === 'web' && typeof navigator !== 'undefined' && navigator.mediaDevices?.getUserMedia) {
-      try {
-        const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-        const AudioCtx =
-          window.AudioContext ||
-          (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
-        const ctx = new AudioCtx();
-        const source = ctx.createMediaStreamSource(stream);
-        const analyser = ctx.createAnalyser();
-        analyser.fftSize = 4096;
-        source.connect(analyser);
-
-        const buf = new Float32Array(analyser.fftSize);
-        webCtxRef.current = ctx;
-        webStreamRef.current = stream;
-        setListening(true);
-
-        webTimerRef.current = setInterval(() => {
-          analyser.getFloatTimeDomainData(buf);
+    try {
+      const session = await startLiveMicCapture({
+        bufferSize: 4096,
+        intervalMs: 65,
+        onPcmFrame: (samples, sampleRate) => {
           const detected = detectHarmoniumTunerFromPcm(
-            buf,
-            ctx.sampleRate,
+            samples,
+            sampleRate,
             saIdxRef.current,
             baseA4Ref.current,
             tempRef.current
@@ -154,25 +120,21 @@ export default function HarmoniumTunerScreen() {
           if (detected && detected.confidence >= 0.42) {
             setReading(detected);
           }
-        }, 65);
-      } catch (err) {
-        showNotice(
-          'Microphone Access Needed',
-          err instanceof Error ? err.message : 'Allow microphone permission in your browser to tune.'
-        );
-      }
-      return;
+        },
+      });
+      micSessionRef.current = session;
+      setMicModeLabel(
+        session.mode === 'web_audio'
+          ? `Web Audio DSP (${Math.round(session.sampleRate)} Hz)`
+          : `Live Mobile PCM DSP (${Math.round(session.sampleRate)} Hz)`
+      );
+      setListening(true);
+    } catch (err) {
+      showNotice(
+        'Microphone Access Needed',
+        err instanceof Error ? err.message : 'Allow microphone permission to tune.'
+      );
     }
-
-    const perm = await requestRecordingPermissionsAsync();
-    if (!perm.granted) {
-      showNotice('Permission Required', 'Allow microphone permission to measure live pitch.');
-      return;
-    }
-    await setAudioModeAsync({ allowsRecording: true, playsInSilentMode: true });
-    await recorder.prepareToRecordAsync();
-    recorder.record();
-    setListening(true);
   };
 
   const handlePlayReed = async (entry: (typeof reedTable)[number]) => {
@@ -202,6 +164,11 @@ export default function HarmoniumTunerScreen() {
   const meterPercent = reading ? Math.max(0, Math.min(100, ((reading.centsOff + 50) / 100) * 100)) : 50;
   const saInfo = CHROMATIC_PITCHES[saNoteIndex];
   const saTargetHz = reedTable[0]?.targetHz || 261.63;
+  const innerCardWidth = Math.max(240, width - 56);
+  const reedCols = width < 370 ? 2 : width < 580 ? 3 : width < 840 ? 4 : 6;
+  const reedCardWidth = Math.floor((innerCardWidth - (reedCols - 1) * 8) / reedCols);
+  const presetCols = width < 560 ? 2 : 3;
+  const presetCardWidth = Math.floor((innerCardWidth - (presetCols - 1) * 8) / presetCols);
 
   return (
     <SafeAreaView edges={['top', 'bottom']} style={{ flex: 1, backgroundColor: colors.background }}>
@@ -291,9 +258,9 @@ export default function HarmoniumTunerScreen() {
             </View>
           </View>
 
-          {Platform.OS !== 'web' && listening ? (
-            <Text style={{ color: colors.textSecondary, fontSize: 11, marginTop: 6 }}>
-              Mic Input Level: {Math.round(recState.metering ?? -60)} dBFS • Real-time browser DSP works in Web/Chromium; tap Harmonium reeds below on mobile for ear-matching.
+          {listening && micModeLabel ? (
+            <Text style={{ color: colors.success, fontSize: 11, fontWeight: '700', marginTop: 6 }}>
+              ● {micModeLabel}
             </Text>
           ) : null}
 
@@ -322,6 +289,7 @@ export default function HarmoniumTunerScreen() {
                 style={[
                   styles.presetChip,
                   {
+                    width: presetCardWidth,
                     backgroundColor: baseA4Hz === p.hz ? colors.primary : colors.surfaceMuted,
                     borderColor: baseA4Hz === p.hz ? colors.primary : colors.border,
                   },
@@ -375,7 +343,7 @@ export default function HarmoniumTunerScreen() {
           <Text style={{ color: colors.textSecondary, fontSize: 12, fontWeight: '700', marginTop: 12, marginBottom: 6 }}>
             Temperament Standard
           </Text>
-          <View style={{ flexDirection: 'row', gap: 8 }}>
+          <View style={{ flexDirection: 'row', gap: 8, flexWrap: 'wrap' }}>
             <Chip
               label="12-TET Harmonium (Standard)"
               selected={temperament === 'equal_12tet'}
@@ -408,11 +376,11 @@ export default function HarmoniumTunerScreen() {
             </View>
           </ScrollView>
 
-          <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 10 }}>
+          <View style={{ gap: 6, marginBottom: 10 }}>
             <Text style={{ color: colors.textSecondary, fontSize: 12, fontWeight: '700' }}>
               Saptak / Octave (Tap reed to listen)
             </Text>
-            <View style={{ flexDirection: 'row', gap: 6 }}>
+            <View style={{ flexDirection: 'row', gap: 6, flexWrap: 'wrap' }}>
               {[3, 4, 5].map((oct) => (
                 <Chip
                   key={oct}
@@ -435,6 +403,7 @@ export default function HarmoniumTunerScreen() {
                   style={[
                     styles.reedCard,
                     {
+                      width: reedCardWidth,
                       backgroundColor: isPlaying
                         ? colors.primary
                         : isDetected
@@ -451,7 +420,7 @@ export default function HarmoniumTunerScreen() {
                   ]}
                 >
                   <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
-                    <Text style={{ color: isPlaying ? '#FFFFFF' : colors.text, fontWeight: '900', fontSize: 14 }}>
+                    <Text numberOfLines={1} style={{ color: isPlaying ? '#FFFFFF' : colors.text, fontWeight: '900', fontSize: isCompactPhone ? 13 : 14 }}>
                       {entry.westernNote}
                       {entry.octave}
                     </Text>
@@ -461,13 +430,13 @@ export default function HarmoniumTunerScreen() {
                       color={isPlaying ? '#FDE68A' : colors.textMuted}
                     />
                   </View>
-                  <Text style={{ color: isPlaying ? '#FEF3C7' : colors.primary, fontWeight: '700', fontSize: 12, marginTop: 2 }}>
+                  <Text numberOfLines={1} style={{ color: isPlaying ? '#FEF3C7' : colors.primary, fontWeight: '700', fontSize: 11.5, marginTop: 2 }}>
                     {entry.swaraShort} ({entry.gujaratiSwara})
                   </Text>
-                  <Text style={{ color: isPlaying ? '#FDE68A' : colors.textSecondary, fontSize: 10 }}>
+                  <Text numberOfLines={1} style={{ color: isPlaying ? '#FDE68A' : colors.textSecondary, fontSize: 10 }}>
                     {entry.gujaratiLabel}
                   </Text>
-                  <Text style={{ color: isPlaying ? '#FFFFFF' : colors.text, fontWeight: '800', fontSize: 12, marginTop: 4 }}>
+                  <Text numberOfLines={1} style={{ color: isPlaying ? '#FFFFFF' : colors.text, fontWeight: '800', fontSize: 11.5, marginTop: 4 }}>
                     {entry.targetHz.toFixed(2)} Hz
                   </Text>
                   {temperament === 'just_shruti' && entry.shrutiOffsetCents !== 0 ? (
@@ -484,14 +453,14 @@ export default function HarmoniumTunerScreen() {
         {/* Manual Frequency Verification Helper (Useful for External Strobe / Reference Check) */}
         <SectionTitle title="Test Exact Frequency Against Meter" />
         <Card>
-          <View style={{ flexDirection: 'row', gap: 8, alignItems: 'center' }}>
+          <View style={{ flexDirection: 'row', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
             <TextInput
               value={testSweepHz}
               onChangeText={setTestSweepHz}
               keyboardType="decimal-pad"
               placeholder={`Enter Hz (e.g. ${saTargetHz})`}
               placeholderTextColor={colors.textMuted}
-              style={[styles.hzInput, { flex: 1, color: colors.text, borderColor: colors.border, backgroundColor: colors.surfaceMuted }]}
+              style={[styles.hzInput, { flex: 1, minWidth: 130, color: colors.text, borderColor: colors.border, backgroundColor: colors.surfaceMuted }]}
             />
             <PrimaryButton
               title="Measure Hz"
@@ -515,11 +484,11 @@ export default function HarmoniumTunerScreen() {
 
 const styles = StyleSheet.create({
   scroll: { padding: 14, gap: 10, paddingBottom: 44 },
-  topStatsRow: { flexDirection: 'row', gap: 8, marginBottom: 8 },
+  topStatsRow: { flexDirection: 'row', gap: 8, marginBottom: 8, flexWrap: 'wrap', justifyContent: 'center' },
   badgePill: { paddingHorizontal: 10, paddingVertical: 4, borderRadius: 999 },
-  bigNote: { fontSize: 38, fontWeight: '900', letterSpacing: -0.5 },
-  swaraSubtitle: { fontSize: 15, fontWeight: '700', marginTop: 2 },
-  hzReadoutRow: { flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: 6 },
+  bigNote: { fontSize: 34, fontWeight: '900', letterSpacing: -0.5, textAlign: 'center' },
+  swaraSubtitle: { fontSize: 15, fontWeight: '700', marginTop: 2, textAlign: 'center' },
+  hzReadoutRow: { flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: 6, flexWrap: 'wrap', justifyContent: 'center' },
   meterWrap: { width: '100%', marginTop: 14 },
   meterTrack: { height: 22, borderRadius: 11, borderWidth: 1, overflow: 'hidden', justifyContent: 'center', position: 'relative' },
   centerInTuneZone: { position: 'absolute', left: '45%', width: '10%', top: 0, bottom: 0 },
@@ -527,10 +496,10 @@ const styles = StyleSheet.create({
   needleMarker: { position: 'absolute', width: 8, marginLeft: -4, top: 2, bottom: 2, borderRadius: 4 },
   meterScaleRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginTop: 6 },
   presetRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
-  presetChip: { width: '48%', paddingHorizontal: 10, paddingVertical: 8, borderRadius: 10, borderWidth: 1 },
-  fineTuneRow: { flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: 12 },
-  stepBtn: { paddingHorizontal: 12, paddingVertical: 10, borderRadius: 10, borderWidth: 1 },
-  hzInput: { flex: 1, borderWidth: 1, borderRadius: 10, paddingHorizontal: 10, paddingVertical: 8, textAlign: 'center', fontWeight: '800', fontSize: 14 },
+  presetChip: { paddingHorizontal: 10, paddingVertical: 8, borderRadius: 10, borderWidth: 1 },
+  fineTuneRow: { flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: 12, flexWrap: 'wrap' },
+  stepBtn: { paddingHorizontal: 11, paddingVertical: 10, borderRadius: 10, borderWidth: 1 },
+  hzInput: { flex: 1, minWidth: 74, borderWidth: 1, borderRadius: 10, paddingHorizontal: 10, paddingVertical: 8, textAlign: 'center', fontWeight: '800', fontSize: 14 },
   reedGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
-  reedCard: { width: '31.5%', minWidth: 96, borderRadius: 10, borderWidth: 1, padding: 8 },
+  reedCard: { borderRadius: 10, borderWidth: 1, padding: 8 },
 });

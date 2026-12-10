@@ -343,7 +343,29 @@ const MIGRATIONS: Migration[] = [
       );
     },
   },
+  {
+    version: 10,
+    name: 'add_keep_awake_background_audio_and_admin_theme',
+    up: async (db) => {
+      const cols = await db.getAllAsync<{ name: string }>('PRAGMA table_info(app_settings)');
+      const names = new Set(cols.map((c) => c.name));
+      if (!names.has('keep_screen_awake')) {
+        await db.execAsync('ALTER TABLE app_settings ADD COLUMN keep_screen_awake INTEGER NOT NULL DEFAULT 1;');
+      }
+      if (!names.has('background_audio_enabled')) {
+        await db.execAsync('ALTER TABLE app_settings ADD COLUMN background_audio_enabled INTEGER NOT NULL DEFAULT 1;');
+      }
+      if (!names.has('custom_theme_json')) {
+        await db.execAsync("ALTER TABLE app_settings ADD COLUMN custom_theme_json TEXT NOT NULL DEFAULT '{}';");
+      }
+      if (!names.has('developer_config_json')) {
+        await db.execAsync("ALTER TABLE app_settings ADD COLUMN developer_config_json TEXT NOT NULL DEFAULT '{}';");
+      }
+    },
+  },
 ];
+
+export const LATEST_SCHEMA_VERSION = MIGRATIONS[MIGRATIONS.length - 1]?.version ?? 10;
 
 let initialized = false;
 
