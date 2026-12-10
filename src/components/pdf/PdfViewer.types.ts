@@ -1,7 +1,16 @@
 import type { StyleProp, ViewStyle } from 'react-native';
+import type { ExtractedPdfPage } from '@/services/pdfBhajanSplitter';
+
+export interface ExtractPdfOptions {
+  startPage?: number;
+  endPage?: number;
+  enableOcrFallback?: boolean;
+  onProgress?: (info: { page: number; total: number; ocrUsed: boolean }) => void;
+}
 
 export interface PdfViewerRef {
   setPage(pageNumber: number): void;
+  extractPagesText(options?: ExtractPdfOptions): Promise<ExtractedPdfPage[]>;
 }
 
 export interface PdfViewerProps {

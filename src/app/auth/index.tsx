@@ -86,7 +86,7 @@ export default function CloudAccountScreen() {
   };
 
   return (
-    <SafeAreaView style={{ flex: 1, backgroundColor: colors.background }} edges={['top']}>
+    <SafeAreaView style={{ flex: 1, backgroundColor: colors.background }} edges={['top', 'bottom']}>
       <AppHeader title="Cloud Account & Access" subtitle="Central database, login & package" showBack />
       <ScrollView contentContainerStyle={{ padding: 16, paddingBottom: 48 }}>
         <Card>

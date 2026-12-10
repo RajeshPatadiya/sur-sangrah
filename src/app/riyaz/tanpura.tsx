@@ -127,7 +127,7 @@ export default function TanpuraScreen() {
   };
 
   return (
-    <SafeAreaView style={{ flex: 1, backgroundColor: colors.background }} edges={['top']}>
+    <SafeAreaView style={{ flex: 1, backgroundColor: colors.background }} edges={['top', 'bottom']}>
       <AppHeader title="Tanpura Drone" subtitle="Synthesized Continuous Jawari Sound" showBack />
       <ScrollView contentContainerStyle={{ padding: 16, paddingBottom: 40 }}>
         {/* Prominent Pitch Display */}

@@ -199,3 +199,17 @@ export function getDocumentFileUri(folderName: string, fileName: string): string
   }
   return new File(dir, fileName).uri;
 }
+
+export async function copyTextToClipboardOrShare(text: string, title = 'Copy'): Promise<'copied' | 'shared'> {
+  if (Platform.OS === 'web' && typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
+    try {
+      await navigator.clipboard.writeText(text);
+      return 'copied';
+    } catch {
+      // Fallback below
+    }
+  }
+  const { Share } = await import('react-native');
+  await Share.share({ title, message: text });
+  return 'shared';
+}

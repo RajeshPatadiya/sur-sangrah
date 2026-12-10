@@ -203,7 +203,7 @@ export default function NotionImportCenterScreen() {
     progress.total > 0 ? Math.min(100, Math.round((progress.processed / progress.total) * 100)) : 0;
 
   return (
-    <SafeAreaView style={{ flex: 1, backgroundColor: colors.background }} edges={['top']}>
+    <SafeAreaView style={{ flex: 1, backgroundColor: colors.background }} edges={['top', 'bottom']}>
       <AppHeader
         title="Notion Import Center"
         subtitle={`Discovered: ${pages.length + dataSources.length} items`}

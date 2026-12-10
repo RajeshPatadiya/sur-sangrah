@@ -326,6 +326,36 @@ export default function BhajanReaderScreen() {
           </Card>
         ) : null}
 
+        {bhajan.saakhiDoha ? (
+          <View
+            style={{
+              marginTop: 12,
+              marginBottom: 8,
+              padding: 14,
+              borderRadius: 14,
+              backgroundColor: liveMode ? 'rgba(245, 158, 11, 0.14)' : `${colors.primary}12`,
+              borderLeftWidth: 4,
+              borderLeftColor: colors.primary,
+            }}
+          >
+            <Text style={[styles.langLabel, { color: liveMode ? '#FCD34D' : colors.primary, marginBottom: 4 }]}>
+              OPENING SAAKHI / DOHA (સાખી / દુહો)
+            </Text>
+            <Text
+              selectable
+              style={{
+                color: themeFg,
+                fontSize: Math.max(15, fontSize - 2),
+                lineHeight: Math.round(Math.max(15, fontSize - 2) * lineHeightMult),
+                fontFamily: gujaratiFontRegular,
+                fontStyle: 'italic',
+              }}
+            >
+              {bhajan.saakhiDoha}
+            </Text>
+          </View>
+        ) : null}
+
         {bhajan.gujaratiLyrics ? (
           <View style={{ marginTop: 10 }}>
             {!liveMode && (bhajan.hindiLyrics || bhajan.otherLyrics) ? (

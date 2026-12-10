@@ -153,7 +153,7 @@ export default function MasterMusicLibraryScreen() {
   };
 
   return (
-    <SafeAreaView style={{ flex: 1, backgroundColor: colors.background }} edges={['top']}>
+    <SafeAreaView style={{ flex: 1, backgroundColor: colors.background }} edges={['top', 'bottom']}>
       <AppHeader
         title="Master Music Library"
         subtitle={`${tracks.length} tracks • ${playlists.length} playlists`}
@@ -261,7 +261,7 @@ export default function MasterMusicLibraryScreen() {
                   onPress={() =>
                     isCurrent && (playerSnap.isPlaying || playerSnap.error)
                       ? audioPlayerService.togglePlayPause()
-                      : audioPlayerService.playTrack(item)
+                      : audioPlayerService.playTrack(item, tracks)
                   }
                   style={[styles.playCircle, { backgroundColor: isCurrent ? colors.primary : colors.indigo }]}
                   accessibilityLabel={isCurrent && playerSnap.isPlaying ? 'Pause Track' : 'Play Track'}

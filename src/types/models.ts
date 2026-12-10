@@ -27,6 +27,7 @@ export type RecordEntityType =
   | 'poster_template'
   | 'event_booking'
   | 'taal_kit_item'
+  | 'saakhi_item'
   | 'settings';
 
 export interface BaseEntity {
@@ -112,6 +113,7 @@ export interface AppSettings {
   defaultTanpuraPitchHz: number;
   defaultMetronomeBpm: number;
   defaultVolume: number;
+  tunerReferenceHz?: number;
   autoSyncEnabled: boolean;
   syncWifiOnly: boolean;
   syncOnMobileData: boolean;
@@ -228,6 +230,8 @@ export interface Bhajan extends BaseEntity {
   entryType: 'bhajan' | 'song' | 'santvani';
   title: string;
   alternateTitle: string;
+  saakhiDoha?: string;
+  linkedSaakhiId?: string | null;
   gujaratiLyrics: string;
   hindiLyrics: string;
   otherLyrics: string;
@@ -255,6 +259,23 @@ export interface Bhajan extends BaseEntity {
   linkedPdfBookId: string | null;
   linkedPdfPage: number | null;
   notes: string;
+  tags: string[];
+  isFavorite: boolean;
+}
+
+export type SaakhiVerseType = 'saakhi' | 'doha' | 'chhaand' | 'soratha' | 'chopai';
+
+export interface SaakhiItem extends BaseEntity {
+  verseType: SaakhiVerseType;
+  title: string;
+  contentGujarati: string;
+  contentHindi: string;
+  contentOther: string;
+  meaningNotes: string;
+  poetWriter: string;
+  raagName: string;
+  categoryLabel: string;
+  linkedBhajanId: string | null;
   tags: string[];
   isFavorite: boolean;
 }
@@ -718,6 +739,7 @@ export type AppModuleKey =
   | 'event_calendar'
   | 'music_library'
   | 'taal_kit'
+  | 'saakhi_master'
   | 'raags'
   | 'riyaz'
   | 'posters'

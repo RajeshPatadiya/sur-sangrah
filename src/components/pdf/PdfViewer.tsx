@@ -3,10 +3,11 @@ import { StyleSheet, Text, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { LoadingView } from '@/components/ui';
 import { useTheme } from '@/theme/ThemeProvider';
+import type { ExtractedPdfPage } from '@/services/pdfBhajanSplitter';
 import { getPdfBookViewerHtml } from './pdfBookHtml';
-import type { PdfViewerProps, PdfViewerRef } from './PdfViewer.types';
+import type { ExtractPdfOptions, PdfViewerProps, PdfViewerRef } from './PdfViewer.types';
 
-export type { PdfViewerProps, PdfViewerRef };
+export type { ExtractPdfOptions, PdfViewerProps, PdfViewerRef };
 
 function arrayBufferToBase64(buf: ArrayBuffer): string {
   const bytes = new Uint8Array(buf);
@@ -34,6 +35,16 @@ export const PdfViewer = forwardRef<PdfViewerRef, PdfViewerProps>(function WebPd
   const initialPageRef = useRef(page);
   const initialScaleRef = useRef(scale);
   const initialDarkRef = useRef(darkFilter);
+  const pendingExtractRef = useRef(
+    new Map<
+      string,
+      {
+        resolve: (pages: ExtractedPdfPage[]) => void;
+        reject: (err: Error) => void;
+        onProgress?: ExtractPdfOptions['onProgress'];
+      }
+    >()
+  );
   const onLoadCompleteRef = useRef(onLoadComplete);
   const onPageChangedRef = useRef(onPageChanged);
   const onTapCenterRef = useRef(onTapCenter);
@@ -107,6 +118,23 @@ export const PdfViewer = forwardRef<PdfViewerRef, PdfViewerProps>(function WebPd
           onPageChangedRef.current?.(msg.page, msg.numPages ?? 0);
         } else if (msg.type === 'tapCenter') {
           onTapCenterRef.current?.();
+        } else if (msg.type === 'extractProgress' && msg.requestId) {
+          const pending = pendingExtractRef.current.get(String(msg.requestId));
+          pending?.onProgress?.({
+            page: Number(msg.page || 1),
+            total: Number(msg.total || 1),
+            ocrUsed: Boolean(msg.ocrUsed),
+          });
+        } else if (msg.type === 'extractResult' && msg.requestId) {
+          const pending = pendingExtractRef.current.get(String(msg.requestId));
+          if (pending) {
+            pendingExtractRef.current.delete(String(msg.requestId));
+            if (msg.error) {
+              pending.reject(new Error(String(msg.error)));
+            } else {
+              pending.resolve(Array.isArray(msg.pages) ? (msg.pages as ExtractedPdfPage[]) : []);
+            }
+          }
         } else if (msg.type === 'error') {
           onErrorRef.current?.(new Error(msg.message || 'Unable to display PDF.'));
         }
@@ -154,6 +182,30 @@ export const PdfViewer = forwardRef<PdfViewerRef, PdfViewerProps>(function WebPd
         JSON.stringify({ type: 'setPage', page: pageNumber }),
         '*'
       );
+    },
+    extractPagesText: (options?: ExtractPdfOptions) => {
+      const win = iframeRef.current?.contentWindow;
+      if (!win || !frameReady) {
+        return Promise.reject(new Error('Open the PDF document first before extracting text.'));
+      }
+      const requestId = `ext_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+      return new Promise<ExtractedPdfPage[]>((resolve, reject) => {
+        pendingExtractRef.current.set(requestId, {
+          resolve,
+          reject,
+          onProgress: options?.onProgress,
+        });
+        win.postMessage(
+          JSON.stringify({
+            type: 'extractPages',
+            requestId,
+            startPage: options?.startPage,
+            endPage: options?.endPage,
+            enableOcr: options?.enableOcrFallback ?? true,
+          }),
+          '*'
+        );
+      });
     },
   }));
 

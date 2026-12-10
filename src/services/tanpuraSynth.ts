@@ -36,11 +36,17 @@ export interface TanpuraConfig {
   volume: number; // 0..1
 }
 
-export function computeSaFrequencyHz(saNoteIndex: number, octave: number, fineCents = 0): number {
+export function computeSaFrequencyHz(
+  saNoteIndex: number,
+  octave: number,
+  fineCents = 0,
+  baseA4Hz = 440
+): number {
   const pitch = CHROMATIC_PITCHES[((saNoteIndex % 12) + 12) % 12];
   const octaveFactor = Math.pow(2, octave - 3);
   const centFactor = Math.pow(2, fineCents / 1200);
-  return Number((pitch.baseHzOctave3 * octaveFactor * centFactor).toFixed(2));
+  const refFactor = baseA4Hz > 300 ? baseA4Hz / 440 : 1;
+  return Number((pitch.baseHzOctave3 * octaveFactor * centFactor * refFactor).toFixed(2));
 }
 
 export function formatPitchBanner(saNoteIndex: number): string {
@@ -232,10 +238,12 @@ export function synthesizeHarmoniumNoteWavBytes(
   noteIndex: number,
   octave = 4,
   durationSec = 1.6,
-  sampleRate = 22050
+  sampleRate = 22050,
+  baseA4Hz = 440,
+  fineCents = 0
 ): Uint8Array {
   const numSamples = Math.floor(sampleRate * durationSec);
-  const baseHz = computeSaFrequencyHz(noteIndex, octave, 0);
+  const baseHz = computeSaFrequencyHz(noteIndex, octave, fineCents, baseA4Hz);
   const detuneRatio = Math.pow(2, 1.8 / 1200); // subtle Indian harmonium double-reed chorus
   const reedFreqs = [baseHz, baseHz * detuneRatio];
   const harmonics = [1.0, 0.72, 0.48, 0.34, 0.2, 0.11];
@@ -274,7 +282,13 @@ class HarmoniumReferenceEngine {
   private player: AudioPlayer | null = null;
   private stopTimer: ReturnType<typeof setTimeout> | null = null;
 
-  async playNote(noteIndex: number, octave = 4, onEnded?: () => void): Promise<void> {
+  async playNote(
+    noteIndex: number,
+    octave = 4,
+    onEnded?: () => void,
+    baseA4Hz = 440,
+    fineCents = 0
+  ): Promise<void> {
     if (this.stopTimer) {
       clearTimeout(this.stopTimer);
       this.stopTimer = null;
@@ -287,8 +301,12 @@ class HarmoniumReferenceEngine {
     });
 
     const normalized = ((noteIndex % 12) + 12) % 12;
-    const wavUri = getOrCreateWavUri('harmonium_ref', `harmonium_${normalized}_oct${octave}.wav`, () =>
-      synthesizeHarmoniumNoteWavBytes(normalized, octave)
+    const refKey = Math.round(baseA4Hz * 10);
+    const centsKey = Math.round(fineCents);
+    const wavUri = getOrCreateWavUri(
+      'harmonium_ref',
+      `harmonium_${normalized}_oct${octave}_ref${refKey}_c${centsKey}.wav`,
+      () => synthesizeHarmoniumNoteWavBytes(normalized, octave, 1.6, 22050, baseA4Hz, fineCents)
     );
 
     if (this.player) {

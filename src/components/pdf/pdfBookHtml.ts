@@ -336,6 +336,121 @@ export async function getPdfBookViewerHtml(initialPage: number, initialScale: nu
         }, 120);
       });
 
+      function reconstructPageLines(textContent) {
+        var items = (textContent && textContent.items ? textContent.items : []).filter(function (it) {
+          return typeof it.str === 'string' && it.str.length > 0;
+        });
+        if (!items.length) return '';
+        var rows = [];
+        for (var i = 0; i < items.length; i++) {
+          var it = items[i];
+          var tr = it.transform || [1, 0, 0, 1, 0, 0];
+          var x = Number(tr[4] || 0);
+          var y = Number(tr[5] || 0);
+          var placed = false;
+          for (var r = 0; r < rows.length; r++) {
+            if (Math.abs(rows[r].y - y) <= 4.5) {
+              rows[r].cells.push({ x: x, str: it.str, hasEOL: Boolean(it.hasEOL) });
+              placed = true;
+              break;
+            }
+          }
+          if (!placed) {
+            rows.push({ y: y, cells: [{ x: x, str: it.str, hasEOL: Boolean(it.hasEOL) }] });
+          }
+        }
+        rows.sort(function (a, b) { return b.y - a.y; });
+        return rows.map(function (row) {
+          row.cells.sort(function (a, b) { return a.x - b.x; });
+          return row.cells.map(function (c) { return c.str; }).join(' ').replace(/\s+/g, ' ').trim();
+        }).filter(Boolean).join('\n');
+      }
+
+      var tesseractLoadPromise = null;
+      function loadTesseract() {
+        if (window.Tesseract) return Promise.resolve(window.Tesseract);
+        if (tesseractLoadPromise) return tesseractLoadPromise;
+        tesseractLoadPromise = new Promise(function (resolve, reject) {
+          var s = document.createElement('script');
+          s.src = 'https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js';
+          var timer = setTimeout(function () {
+            reject(new Error('OCR engine load timed out (check internet connection).'));
+          }, 12000);
+          s.onload = function () {
+            clearTimeout(timer);
+            resolve(window.Tesseract);
+          };
+          s.onerror = function () {
+            clearTimeout(timer);
+            reject(new Error('Unable to load OCR engine offline.'));
+          };
+          document.head.appendChild(s);
+        });
+        return tesseractLoadPromise;
+      }
+
+      function ocrRenderPage(pageObj) {
+        return loadTesseract().then(function (Tesseract) {
+          var vp = pageObj.getViewport({ scale: 2.0 });
+          var ocrCanvas = document.createElement('canvas');
+          ocrCanvas.width = Math.floor(vp.width);
+          ocrCanvas.height = Math.floor(vp.height);
+          var ocrCtx = ocrCanvas.getContext('2d');
+          return pageObj.render({ canvasContext: ocrCtx, viewport: vp }).promise.then(function () {
+            var dataUrl = ocrCanvas.toDataURL('image/png');
+            return Tesseract.recognize(dataUrl, 'guj+hin+eng').then(function (res) {
+              ocrCanvas.width = 0;
+              ocrCanvas.height = 0;
+              return res && res.data && res.data.text ? String(res.data.text).trim() : '';
+            });
+          });
+        });
+      }
+
+      window.__extractPages = function (requestId, startPage, endPage, enableOcr) {
+        if (!pdfDoc) {
+          emit({ type: 'extractResult', requestId: requestId, error: 'PDF document is not loaded yet.' });
+          return;
+        }
+        var from = Math.max(1, Number(startPage) || 1);
+        var to = Math.min(totalPages || 1, Math.max(from, Number(endPage) || totalPages || from));
+        var results = [];
+        var chain = Promise.resolve();
+        for (var p = from; p <= to; p++) {
+          (function (pageNum) {
+            chain = chain.then(function () {
+              return pdfDoc.getPage(pageNum).then(function (pageObj) {
+                return pageObj.getTextContent().then(function (tc) {
+                  var text = reconstructPageLines(tc);
+                  if (text.trim().length >= 8) {
+                    results.push({ pageNumber: pageNum, text: text, ocrUsed: false });
+                    emit({ type: 'extractProgress', requestId: requestId, page: pageNum, total: to - from + 1, ocrUsed: false });
+                    return;
+                  }
+                  if (!enableOcr) {
+                    results.push({ pageNumber: pageNum, text: text.trim(), ocrUsed: false });
+                    emit({ type: 'extractProgress', requestId: requestId, page: pageNum, total: to - from + 1, ocrUsed: false });
+                    return;
+                  }
+                  return ocrRenderPage(pageObj).then(function (ocrText) {
+                    results.push({ pageNumber: pageNum, text: ocrText, ocrUsed: Boolean(ocrText) });
+                    emit({ type: 'extractProgress', requestId: requestId, page: pageNum, total: to - from + 1, ocrUsed: true });
+                  }).catch(function () {
+                    results.push({ pageNumber: pageNum, text: text.trim(), ocrUsed: false });
+                    emit({ type: 'extractProgress', requestId: requestId, page: pageNum, total: to - from + 1, ocrUsed: false });
+                  });
+                });
+              });
+            });
+          })(p);
+        }
+        chain.then(function () {
+          emit({ type: 'extractResult', requestId: requestId, pages: results });
+        }).catch(function (err) {
+          emit({ type: 'extractResult', requestId: requestId, error: err && err.message ? err.message : String(err) });
+        });
+      };
+
       window.addEventListener('message', function (ev) {
         try {
           var data = typeof ev.data === 'string' ? JSON.parse(ev.data) : ev.data;
@@ -349,6 +464,9 @@ export async function getPdfBookViewerHtml(initialPage: number, initialScale: nu
           else if (data.type === 'setScale') window.__setScale(data.scale);
           else if (data.type === 'setDarkFilter') window.__setDarkFilter(data.darkFilter);
           else if (data.type === 'setDrmProtected') window.__setDrmProtected(data.drmProtected);
+          else if (data.type === 'extractPages') {
+            window.__extractPages(data.requestId, data.startPage, data.endPage, Boolean(data.enableOcr));
+          }
         } catch (err) {}
       });
 

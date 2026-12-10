@@ -77,6 +77,7 @@ const ENTITY_TABLE_MAP: Partial<Record<RecordEntityType, string>> = {
   poster_template: 'poster_templates',
   event_booking: 'event_bookings',
   taal_kit_item: 'taal_kit_items',
+  saakhi_item: 'saakhi_items',
 };
 
 function canUserSyncEntity(
@@ -1186,6 +1187,39 @@ class SyncEngine {
       return 'downloaded';
     }
 
+    if (entityType === 'saakhi_item') {
+      const exists = await db.getFirstAsync<{ id: string }>('SELECT id FROM saakhi_items WHERE id = ?', [entityId]);
+      if (exists) return 'skipped';
+      await db.runAsync(
+        `INSERT OR IGNORE INTO saakhi_items (
+          id, verse_type, title, content_gujarati, content_hindi, content_other,
+          meaning_notes, poet_writer, raag_name, category_label, linked_bhajan_id,
+          tags_json, is_favorite, created_at, updated_at, version, sync_status, cloud_file_id, cloud_revision
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'synced', ?, ?)`,
+        [
+          entityId,
+          String(p.verseType || 'saakhi'),
+          String(p.title || 'Saakhi'),
+          String(p.contentGujarati || ''),
+          String(p.contentHindi || ''),
+          String(p.contentOther || ''),
+          String(p.meaningNotes || ''),
+          String(p.poetWriter || ''),
+          String(p.raagName || ''),
+          String(p.categoryLabel || 'Santvani Saakhi'),
+          (p.linkedBhajanId as string | null) ?? null,
+          JSON.stringify(p.tags || []),
+          p.isFavorite ? 1 : 0,
+          String(p.createdAt || nowIso()),
+          String(p.updatedAt || updatedAt),
+          Number(p.version || 1),
+          cloudFileId,
+          cloudRevision,
+        ]
+      );
+      return 'downloaded';
+    }
+
     return 'skipped';
   }
 
@@ -1237,8 +1271,12 @@ class SyncEngine {
 
         try {
           const remote = await this.driveClient.downloadJsonFile<Record<string, unknown>>(f.id);
+          const effectiveType: RecordEntityType =
+            f.appProperties?.entityType === 'saakhi_item' || Boolean(remote.verseType && remote.contentGujarati !== undefined)
+              ? 'saakhi_item'
+              : target.entityType;
           const outcome = await this.applyPulledEntityRecord(
-            target.entityType,
+            effectiveType,
             String(remote.id || entityId),
             remote,
             f.id,
@@ -1399,16 +1437,19 @@ class SyncEngine {
       const checksum = await computeChecksum(JSON.stringify(remote));
       await db.runAsync(
         `INSERT OR IGNORE INTO bhajans (
-          id, entry_type, title, alternate_title, gujarati_lyrics, hindi_lyrics, other_lyrics,
+          id, entry_type, title, alternate_title, saakhi_doha, linked_saakhi_id,
+          gujarati_lyrics, hindi_lyrics, other_lyrics,
           category_id, poet_writer, raag_name, thaat, prahar, scale_sur, taal, laya,
           music_track_id, linked_pdf_book_id, linked_pdf_page, notes, tags_json, is_favorite,
           created_at, updated_at, version, sync_status, cloud_file_id, cloud_revision, checksum
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'synced', ?, ?, ?)`,
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'synced', ?, ?, ?)`,
         [
           String(remote.id || entityId),
           String(remote.entryType || 'bhajan'),
           String(remote.title || 'Untitled'),
           String(remote.alternateTitle || ''),
+          String(remote.saakhiDoha || ''),
+          (remote.linkedSaakhiId as string | null) ?? null,
           String(remote.gujaratiLyrics || ''),
           String(remote.hindiLyrics || ''),
           String(remote.otherLyrics || ''),
@@ -1470,6 +1511,7 @@ class SyncEngine {
       'category',
       'raag',
       'bhajan',
+      'saakhi_item',
       'pdf_book',
       'music_track',
       'taal_kit_item',

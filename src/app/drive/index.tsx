@@ -266,7 +266,7 @@ export default function GoogleDriveSyncScreen() {
   };
 
   return (
-    <SafeAreaView style={{ flex: 1, backgroundColor: colors.background }} edges={['top']}>
+    <SafeAreaView style={{ flex: 1, backgroundColor: colors.background }} edges={['top', 'bottom']}>
       <AppHeader title="Cloud Storage & Sync" subtitle={describeStorageMode(settings)} showBack />
       <ScrollView contentContainerStyle={{ padding: 16, paddingBottom: 40 }}>
         <Card onPress={() => router.push('/settings/storage')}>

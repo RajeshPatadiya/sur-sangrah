@@ -9,12 +9,13 @@ import {
   TextInput,
   View,
 } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { router, useLocalSearchParams } from 'expo-router';
 import { getDocumentFileUri, localFileExists } from '@/utils/platformFile';
 import { showNotice } from '@/utils/confirmDialog';
 import { AddToPerformanceModal } from '@/components/AddToPerformanceModal';
+import { PdfOcrImportModal } from '@/components/pdf/PdfOcrImportModal';
 import { PdfViewer, type PdfViewerRef } from '@/components/pdf/PdfViewer';
 import { AppHeader, Card, LoadingView, PrimaryButton, safeGoHome } from '@/components/ui';
 import { activityRepo } from '@/db/repositories/activityRepo';
@@ -31,6 +32,7 @@ import type { PDFBook, PDFBookmark } from '@/types/models';
 export default function PdfReaderScreen() {
   const { id, page } = useLocalSearchParams<{ id: string; page?: string }>();
   const { colors, gujaratiFontBold } = useTheme();
+  const insets = useSafeAreaInsets();
   const bumpRevision = useAppStore((s) => s.bumpRevision);
 
   const initialPage = Math.max(1, Number(page || 1) || 1);
@@ -56,6 +58,7 @@ export default function PdfReaderScreen() {
   const canDownloadDrm = canPerformCapability(cloudUser, effectivePerms, 'canDownloadMedia');
   const canViewDrm = canPerformCapability(cloudUser, effectivePerms, 'canViewDrmContent');
   const [perfModalVisible, setPerfModalVisible] = useState(false);
+  const [ocrModalVisible, setOcrModalVisible] = useState(false);
   const [downloading, setDownloading] = useState(false);
   const [downloadError, setDownloadError] = useState<{
     message: string;
@@ -210,7 +213,16 @@ export default function PdfReaderScreen() {
         </View>
       ) : null}
 
-      <View style={[styles.bottomBar, { backgroundColor: colors.surface, borderTopColor: colors.border }]}>
+      <View
+        style={[
+          styles.bottomBar,
+          {
+            backgroundColor: colors.surface,
+            borderTopColor: colors.border,
+            paddingBottom: Math.max(insets.bottom, 10),
+          },
+        ]}
+      >
         <View style={styles.controlsRow}>
           <Pressable onPress={() => jumpToPage(currentPage - 1)} style={[styles.miniBtn, { backgroundColor: colors.surfaceMuted }]}>
             <Ionicons name="chevron-back" size={18} color={colors.text} />
@@ -234,6 +246,13 @@ export default function PdfReaderScreen() {
           </Pressable>
           <Pressable onPress={() => setScale((s) => Math.min(3.0, Number((s + 0.25).toFixed(2))))} style={[styles.miniBtn, { backgroundColor: colors.surfaceMuted }]}>
             <Ionicons name="add" size={17} color={colors.text} />
+          </Pressable>
+          <Pressable
+            onPress={() => setOcrModalVisible(true)}
+            style={[styles.miniBtn, { backgroundColor: `${colors.primary}18` }]}
+            accessibilityLabel="OCR and Extract Bhajans"
+          >
+            <Ionicons name="scan-outline" size={17} color={colors.primary} />
           </Pressable>
           <Pressable onPress={() => setShowThumbnails((v) => !v)} style={[styles.miniBtn, { backgroundColor: showThumbnails ? colors.badgeBg : colors.surfaceMuted }]}>
             <Ionicons name="grid-outline" size={17} color={colors.primary} />
@@ -426,6 +445,9 @@ export default function PdfReaderScreen() {
                   Page {currentPage} of {totalPages || '?'} • Tap book to hide controls
                 </Text>
               </View>
+              <Pressable onPress={() => setOcrModalVisible(true)} style={styles.fsIconBtn} accessibilityLabel="OCR & Extract">
+                <Ionicons name="scan-outline" size={18} color="#FCD34D" />
+              </Pressable>
               <Pressable onPress={handleBookmarkPage} style={styles.fsIconBtn} accessibilityLabel="Bookmark page">
                 <Ionicons name="bookmark-outline" size={18} color="#FFFFFF" />
               </Pressable>
@@ -513,6 +535,16 @@ export default function PdfReaderScreen() {
         onSaved={() => {
           showNotice('Saved', `Page ${currentPage} of "${book.title}" added to Performance List.`);
         }}
+      />
+
+      <PdfOcrImportModal
+        visible={ocrModalVisible}
+        book={book}
+        currentPage={currentPage}
+        totalPages={totalPages}
+        pdfRef={pdfRef}
+        isDrmLocked={isDrmLocked}
+        onClose={() => setOcrModalVisible(false)}
       />
     </SafeAreaView>
   );

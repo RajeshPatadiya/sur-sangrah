@@ -9,6 +9,8 @@ interface RawBhajanRow {
   entry_type: Bhajan['entryType'];
   title: string;
   alternate_title: string;
+  saakhi_doha?: string;
+  linked_saakhi_id?: string | null;
   gujarati_lyrics: string;
   hindi_lyrics: string;
   other_lyrics: string;
@@ -54,6 +56,8 @@ function mapBhajan(row: RawBhajanRow): Bhajan {
     entryType: row.entry_type,
     title: row.title,
     alternateTitle: row.alternate_title,
+    saakhiDoha: row.saakhi_doha ?? '',
+    linkedSaakhiId: row.linked_saakhi_id ?? null,
     gujaratiLyrics: row.gujarati_lyrics,
     hindiLyrics: row.hindi_lyrics,
     otherLyrics: row.other_lyrics,
@@ -164,6 +168,8 @@ export const bhajanRepo = {
       entryType: input.entryType ?? 'bhajan',
       title: input.title.trim(),
       alternateTitle: input.alternateTitle ?? '',
+      saakhiDoha: input.saakhiDoha ?? '',
+      linkedSaakhiId: input.linkedSaakhiId ?? null,
       gujaratiLyrics: input.gujaratiLyrics ?? '',
       hindiLyrics: input.hindiLyrics ?? '',
       otherLyrics: input.otherLyrics ?? '',
@@ -215,18 +221,21 @@ export const bhajanRepo = {
 
     await db.runAsync(
       `INSERT INTO bhajans (
-        id, entry_type, title, alternate_title, gujarati_lyrics, hindi_lyrics, other_lyrics,
+        id, entry_type, title, alternate_title, saakhi_doha, linked_saakhi_id,
+        gujarati_lyrics, hindi_lyrics, other_lyrics,
         category_id, subcategory_id, description, poet_writer, singer, traditional_source,
         raag_id, raag_name, thaat, vadi, samvadi, aaroh, avaroh, pakad, jaati,
         prahar, recommended_singing_time, scale_sur, taal, laya,
         music_track_id, linked_pdf_book_id, linked_pdf_page, notes, tags_json, is_favorite,
         created_at, updated_at, version, sync_status, checksum
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, 'pending', ?)`,
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, 'pending', ?)`,
       [
         entity.id,
         entity.entryType,
         entity.title,
         entity.alternateTitle,
+        entity.saakhiDoha ?? '',
+        entity.linkedSaakhiId ?? null,
         entity.gujaratiLyrics,
         entity.hindiLyrics,
         entity.otherLyrics,
@@ -293,8 +302,8 @@ export const bhajanRepo = {
 
     await db.runAsync(
       `UPDATE bhajans SET
-        entry_type = ?, title = ?, alternate_title = ?, gujarati_lyrics = ?,
-        hindi_lyrics = ?, other_lyrics = ?, category_id = ?, subcategory_id = ?,
+        entry_type = ?, title = ?, alternate_title = ?, saakhi_doha = ?, linked_saakhi_id = ?,
+        gujarati_lyrics = ?, hindi_lyrics = ?, other_lyrics = ?, category_id = ?, subcategory_id = ?,
         description = ?, poet_writer = ?, singer = ?, traditional_source = ?,
         raag_id = ?, raag_name = ?, thaat = ?, vadi = ?, samvadi = ?,
         aaroh = ?, avaroh = ?, pakad = ?, jaati = ?, prahar = ?,
@@ -307,6 +316,8 @@ export const bhajanRepo = {
         updated.entryType,
         updated.title,
         updated.alternateTitle,
+        updated.saakhiDoha ?? '',
+        updated.linkedSaakhiId ?? null,
         updated.gujaratiLyrics,
         updated.hindiLyrics,
         updated.otherLyrics,

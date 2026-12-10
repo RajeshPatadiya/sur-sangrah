@@ -102,7 +102,7 @@ export default function RaagDatabaseScreen() {
   };
 
   return (
-    <SafeAreaView style={{ flex: 1, backgroundColor: colors.background }} edges={['top']}>
+    <SafeAreaView style={{ flex: 1, backgroundColor: colors.background }} edges={['top', 'bottom']}>
       <AppHeader
         title="Raag & Prahar Database"
         subtitle="Editable Classical & Devotional Knowledge"

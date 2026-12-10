@@ -109,7 +109,8 @@ export function getRelativeSwara(pitchClass: string, rootSa = 'C'): { guj: strin
 export function detectPitchFromPcm(
   samples: ArrayLike<number>,
   sampleRate: number,
-  rootSa = 'C'
+  rootSa = 'C',
+  baseA4Hz = 440
 ): PitchAnalysisResult | null {
   const n = samples.length;
   if (n < 512 || sampleRate <= 0) return null;
@@ -185,7 +186,8 @@ export function detectPitchFromPcm(
     return null;
   }
 
-  const midiFloat = 69 + 12 * Math.log2(frequencyHz / 440);
+  const safeA4 = baseA4Hz > 300 ? baseA4Hz : 440;
+  const midiFloat = 69 + 12 * Math.log2(frequencyHz / safeA4);
   const midi = Math.round(midiFloat);
   const centsOff = Math.round((midiFloat - midi) * 100);
   const pitchIdx = ((midi % 12) + 12) % 12;

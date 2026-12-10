@@ -140,7 +140,7 @@ export default function NotionIntegrationHubScreen() {
   };
 
   return (
-    <SafeAreaView style={{ flex: 1, backgroundColor: colors.background }} edges={['top']}>
+    <SafeAreaView style={{ flex: 1, backgroundColor: colors.background }} edges={['top', 'bottom']}>
       <AppHeader
         title="Notion Integration"
         subtitle={`Notion API ${capabilities?.apiVersion || '2025-09-03'} • Secure Backend`}

@@ -223,7 +223,7 @@ export default function TaalKitScreen() {
   ];
 
   return (
-    <SafeAreaView style={{ flex: 1, backgroundColor: colors.background }} edges={['top']}>
+    <SafeAreaView style={{ flex: 1, backgroundColor: colors.background }} edges={['top', 'bottom']}>
       <AppHeader
         title="Taal Kit Master"
         subtitle={canDownloadDrm ? 'Admin / Full Media Access' : 'Stream Only • DRM Protected'}

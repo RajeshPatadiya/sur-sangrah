@@ -400,7 +400,7 @@ export default function NotionWorkspaceScreen() {
 
   if (loading) {
     return (
-      <SafeAreaView style={{ flex: 1, backgroundColor: colors.background }} edges={['top']}>
+      <SafeAreaView style={{ flex: 1, backgroundColor: colors.background }} edges={['top', 'bottom']}>
         <AppHeader title="Notion Workspace" showBack />
         <LoadingView label="Loading Notion workspace..." />
       </SafeAreaView>
@@ -408,7 +408,7 @@ export default function NotionWorkspaceScreen() {
   }
 
   return (
-    <SafeAreaView style={{ flex: 1, backgroundColor: colors.background }} edges={['top']}>
+    <SafeAreaView style={{ flex: 1, backgroundColor: colors.background }} edges={['top', 'bottom']}>
       <AppHeader
         title="Notion Workspace"
         subtitle={

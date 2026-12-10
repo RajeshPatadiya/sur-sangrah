@@ -39,6 +39,7 @@ interface RawSettingsRow {
   default_tanpura_pitch_hz: number;
   default_metronome_bpm: number;
   default_volume: number;
+  tuner_reference_hz?: number;
   auto_sync_enabled: number;
   sync_wifi_only: number;
   sync_on_mobile_data: number;
@@ -77,6 +78,7 @@ function mapSettings(row: RawSettingsRow): AppSettings {
     defaultTanpuraPitchHz: row.default_tanpura_pitch_hz,
     defaultMetronomeBpm: row.default_metronome_bpm,
     defaultVolume: row.default_volume,
+    tunerReferenceHz: typeof row.tuner_reference_hz === 'number' && row.tuner_reference_hz > 350 ? row.tuner_reference_hz : 440.0,
     autoSyncEnabled: Boolean(row.auto_sync_enabled),
     syncWifiOnly: Boolean(row.sync_wifi_only),
     syncOnMobileData: Boolean(row.sync_on_mobile_data),
@@ -130,7 +132,7 @@ export const settingsRepo = {
         app_name = ?, theme_mode = ?, accent_palette = ?, font_size_scale = ?,
         gujarati_font = ?, layout_density = ?, timezone = ?, preferred_tradition = ?,
         default_sa_note = ?, default_scale = ?, default_tanpura_pitch_hz = ?,
-        default_metronome_bpm = ?, default_volume = ?, auto_sync_enabled = ?,
+        default_metronome_bpm = ?, default_volume = ?, tuner_reference_hz = ?, auto_sync_enabled = ?,
         sync_wifi_only = ?, sync_on_mobile_data = ?, sync_paused = ?,
         sync_modules_json = ?, drive_root_folder_name = ?, drive_folder_structure_json = ?,
         shortcut_order_json = ?, hidden_shortcuts_json = ?, bhajan_visible_fields_json = ?, time_format = ?, notifications_enabled = ?,
@@ -152,6 +154,7 @@ export const settingsRepo = {
         next.defaultTanpuraPitchHz,
         next.defaultMetronomeBpm,
         next.defaultVolume,
+        next.tunerReferenceHz ?? 440.0,
         next.autoSyncEnabled ? 1 : 0,
         next.syncWifiOnly ? 1 : 0,
         next.syncOnMobileData ? 1 : 0,

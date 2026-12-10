@@ -13,11 +13,13 @@ import {
   computeSaFrequencyHz,
   harmoniumReferenceEngine,
 } from '@/services/tanpuraSynth';
+import { useAppStore } from '@/stores/useAppStore';
 import { useTheme } from '@/theme/ThemeProvider';
 import type { Bhajan, PerformanceList } from '@/types/models';
 
 export default function ArtistToolkitScreen() {
   const { colors, gujaratiFontBold } = useTheme();
+  const settings = useAppStore((s) => s.settings);
   const [keepAwake, setKeepAwake] = useState(true);
   const [lists, setLists] = useState<PerformanceList[]>([]);
   const [favorites, setFavorites] = useState<Bhajan[]>([]);
@@ -54,13 +56,19 @@ export default function ArtistToolkitScreen() {
 
   const handlePlaySur = async (noteIndex: number) => {
     setActiveSurIndex(noteIndex);
-    await harmoniumReferenceEngine.playNote(noteIndex, harmoniumOctave, () => {
-      setActiveSurIndex((prev) => (prev === noteIndex ? null : prev));
-    });
+    const baseRefHz = settings?.tunerReferenceHz || 440;
+    await harmoniumReferenceEngine.playNote(
+      noteIndex,
+      harmoniumOctave,
+      () => {
+        setActiveSurIndex((prev) => (prev === noteIndex ? null : prev));
+      },
+      baseRefHz
+    );
   };
 
   return (
-    <SafeAreaView style={{ flex: 1, backgroundColor: colors.background }} edges={['top']}>
+    <SafeAreaView style={{ flex: 1, backgroundColor: colors.background }} edges={['top', 'bottom']}>
       <AppHeader
         title="Artist Live Toolkit"
         subtitle="Stage Controls • One-Handed Access"
@@ -141,7 +149,8 @@ export default function ArtistToolkitScreen() {
           <View style={styles.scaleWrap}>
             {CHROMATIC_PITCHES.map((p) => {
               const isPlaying = activeSurIndex === p.index;
-              const hz = computeSaFrequencyHz(p.index, harmoniumOctave, 0);
+              const baseRefHz = settings?.tunerReferenceHz || 440;
+              const hz = computeSaFrequencyHz(p.index, harmoniumOctave, 0, baseRefHz);
               return (
                 <Pressable
                   key={p.western}

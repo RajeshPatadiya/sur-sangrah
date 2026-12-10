@@ -61,7 +61,7 @@ export default function FavoritesScreen() {
   };
 
   return (
-    <SafeAreaView style={{ flex: 1, backgroundColor: colors.background }} edges={['top']}>
+    <SafeAreaView style={{ flex: 1, backgroundColor: colors.background }} edges={['top', 'bottom']}>
       <AppHeader
         title="Favorites & Collections"
         subtitle="Custom smart favorite groups"

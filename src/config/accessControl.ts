@@ -66,6 +66,13 @@ export const MODULE_CATALOG: ModuleCatalogItem[] = [
     tab: 'more',
   },
   {
+    key: 'saakhi_master',
+    label: 'Master Saakhi / Doha / Chhaand',
+    description: 'Standalone classical Saakhi, Doha, Chhaand & Soratha verses linked to Bhajans',
+    routes: ['/saakhi'],
+    tab: 'more',
+  },
+  {
     key: 'raags',
     label: 'Raag & Prahar Database',
     description: 'Classical Raags, Thaat, Vadi/Samvadi & Prahar timetable',
@@ -203,6 +210,7 @@ export const DEFAULT_ACCESS_PACKAGES: Omit<AccessPackage, 'createdAt' | 'updated
       bhajan_library: true,
       categories: true,
       pdf_books: true,
+      saakhi_master: true,
       favorites: true,
       search: true,
       settings: true,
@@ -232,6 +240,7 @@ export const DEFAULT_ACCESS_PACKAGES: Omit<AccessPackage, 'createdAt' | 'updated
       event_calendar: true,
       music_library: true,
       taal_kit: true,
+      saakhi_master: true,
       raags: true,
       riyaz: true,
       toolkit: true,
@@ -358,6 +367,7 @@ export function mapEntityTypeToModuleKey(entityType: RecordEntityType): AppModul
   if (entityType === 'event_booking') return 'event_calendar';
   if (entityType.startsWith('music_') || entityType.startsWith('playlist')) return 'music_library';
   if (entityType === 'taal_kit_item') return 'taal_kit';
+  if (entityType === 'saakhi_item') return 'saakhi_master';
   if (
     entityType === 'raag' ||
     entityType === 'thaat' ||

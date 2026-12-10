@@ -121,7 +121,7 @@ export default function PerformanceListDetailScreen() {
   }
 
   return (
-    <SafeAreaView style={{ flex: 1, backgroundColor: colors.background }} edges={['top']}>
+    <SafeAreaView style={{ flex: 1, backgroundColor: colors.background }} edges={['top', 'bottom']}>
       <AppHeader
         title={list.title}
         subtitle={`${items.length} items • ~${list.estimatedMinutes} min`}

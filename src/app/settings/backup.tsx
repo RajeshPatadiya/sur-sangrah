@@ -209,7 +209,7 @@ export default function BackupAndExportScreen() {
   };
 
   return (
-    <SafeAreaView style={{ flex: 1, backgroundColor: colors.background }} edges={['top']}>
+    <SafeAreaView style={{ flex: 1, backgroundColor: colors.background }} edges={['top', 'bottom']}>
       <AppHeader title="Backup & Migration" subtitle="Unified JSON/ZIP, Notion & Seeders" showBack />
       <ScrollView contentContainerStyle={{ padding: 16, paddingBottom: 48 }}>
         <SectionTitle title="Notion & Full Ecosystem Backup" />

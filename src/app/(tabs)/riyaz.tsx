@@ -43,6 +43,14 @@ export default function RiyazTabScreen() {
       route: '/riyaz/tanpura',
     },
     {
+      title: 'Harmonium Digital Tuner',
+      guj: 'હાર્મોનિયમ ટ્યુનર',
+      desc: 'Live pitch & cents meter, custom base frequency (432/440/444 Hz), 12-TET & Shruti tuning',
+      icon: 'options',
+      color: '#059669',
+      route: '/riyaz/tuner',
+    },
+    {
       title: 'Metronome & Taal',
       guj: 'તાલ / મેટ્રોનોમ',
       desc: 'BPM, Tap Tempo, 2/4 • 3/4 • 4/4 • 6/8 • 8/8, beat-1 accent, haptic pulse',

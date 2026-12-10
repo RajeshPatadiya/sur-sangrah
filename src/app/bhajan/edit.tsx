@@ -1,14 +1,15 @@
 import React, { useEffect, useState } from 'react';
-import { ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useLocalSearchParams } from 'expo-router';
 import { AppHeader, Chip, PrimaryButton, safeGoBack } from '@/components/ui';
 import { bhajanRepo } from '@/db/repositories/bhajanRepo';
 import { categoryRepo } from '@/db/repositories/categoryRepo';
 import { raagRepo } from '@/db/repositories/raagRepo';
+import { saakhiRepo } from '@/db/repositories/saakhiRepo';
 import { useAppStore } from '@/stores/useAppStore';
 import { useTheme } from '@/theme/ThemeProvider';
-import type { Category, Raag } from '@/types/models';
+import type { Category, Raag, SaakhiItem } from '@/types/models';
 
 export default function BhajanEditScreen() {
   const { id } = useLocalSearchParams<{ id?: string }>();
@@ -20,6 +21,10 @@ export default function BhajanEditScreen() {
   const [entryType, setEntryType] = useState<'bhajan' | 'santvani' | 'song'>('bhajan');
   const [title, setTitle] = useState('');
   const [alternateTitle, setAlternateTitle] = useState('');
+  const [saakhiDoha, setSaakhiDoha] = useState('');
+  const [linkedSaakhiId, setLinkedSaakhiId] = useState<string | null>(null);
+  const [saakhiLibrary, setSaakhiLibrary] = useState<SaakhiItem[]>([]);
+  const [saakhiPickerOpen, setSaakhiPickerOpen] = useState(false);
   const [categoryId, setCategoryId] = useState<string | null>(null);
   const [gujaratiLyrics, setGujaratiLyrics] = useState('');
   const [hindiLyrics, setHindiLyrics] = useState('');
@@ -38,11 +43,14 @@ export default function BhajanEditScreen() {
   const [tagsText, setTagsText] = useState('');
 
   useEffect(() => {
-    Promise.all([categoryRepo.listCategories('bhajan'), raagRepo.listRaags()]).then(([cats, rList]) => {
-      setCategories(cats);
-      setRaags(rList);
-      if (!id && cats.length > 0) setCategoryId(cats[0].id);
-    });
+    Promise.all([categoryRepo.listCategories('bhajan'), raagRepo.listRaags(), saakhiRepo.list()]).then(
+      ([cats, rList, sList]) => {
+        setCategories(cats);
+        setRaags(rList);
+        setSaakhiLibrary(sList);
+        if (!id && cats.length > 0) setCategoryId(cats[0].id);
+      }
+    );
 
     if (id) {
       bhajanRepo.getById(id).then((b) => {
@@ -50,6 +58,8 @@ export default function BhajanEditScreen() {
         setEntryType(b.entryType);
         setTitle(b.title);
         setAlternateTitle(b.alternateTitle);
+        setSaakhiDoha(b.saakhiDoha ?? '');
+        setLinkedSaakhiId(b.linkedSaakhiId ?? null);
         setCategoryId(b.categoryId);
         setGujaratiLyrics(b.gujaratiLyrics);
         setHindiLyrics(b.hindiLyrics);
@@ -81,6 +91,8 @@ export default function BhajanEditScreen() {
       entryType,
       title: title.trim(),
       alternateTitle: alternateTitle.trim(),
+      saakhiDoha,
+      linkedSaakhiId,
       categoryId,
       gujaratiLyrics,
       hindiLyrics,
@@ -119,7 +131,7 @@ export default function BhajanEditScreen() {
   ];
 
   return (
-    <SafeAreaView style={{ flex: 1, backgroundColor: colors.background }} edges={['top']}>
+    <SafeAreaView style={{ flex: 1, backgroundColor: colors.background }} edges={['top', 'bottom']}>
       <AppHeader
         title={id ? 'Edit Bhajan / Song' : 'New Bhajan / Song'}
         subtitle="Saved offline in SQLite • Auto-queued for Google Drive"
@@ -151,6 +163,52 @@ export default function BhajanEditScreen() {
             />
           ))}
         </ScrollView>
+
+        <Text style={[styles.label, { color: colors.textSecondary }]}>Opening Saakhi / Doha (Optional)</Text>
+        <TextInput
+          value={saakhiDoha}
+          onChangeText={setSaakhiDoha}
+          placeholder="પ્રારંભિક સાખી કે દુહો અહીં લખો..."
+          placeholderTextColor={colors.textMuted}
+          multiline
+          style={[fieldStyle, { minHeight: 74, textAlignVertical: 'top' }]}
+        />
+        {saakhiLibrary.length > 0 ? (
+          <PrimaryButton
+            title={saakhiPickerOpen ? 'Hide Saakhi / Doha Picker' : 'Pick from Master Saakhi / Doha Library'}
+            icon="bookmarks-outline"
+            variant="outline"
+            onPress={() => setSaakhiPickerOpen((v) => !v)}
+          />
+        ) : null}
+        {saakhiPickerOpen ? (
+          <View style={{ gap: 6, marginTop: 4 }}>
+            {saakhiLibrary.slice(0, 12).map((s) => (
+              <Pressable
+                key={s.id}
+                onPress={() => {
+                  setSaakhiDoha(s.contentGujarati || s.contentHindi || s.contentOther);
+                  setLinkedSaakhiId(s.id);
+                  setSaakhiPickerOpen(false);
+                }}
+                style={{
+                  padding: 10,
+                  borderRadius: 10,
+                  borderWidth: 1,
+                  borderColor: linkedSaakhiId === s.id ? colors.primary : colors.border,
+                  backgroundColor: colors.surfaceMuted,
+                }}
+              >
+                <Text style={{ color: colors.text, fontWeight: '700', fontSize: 12 }}>
+                  [{s.verseType.toUpperCase()}] {s.title}
+                </Text>
+                <Text numberOfLines={2} style={{ color: colors.textSecondary, fontSize: 11, marginTop: 2, fontFamily: gujaratiFontRegular }}>
+                  {s.contentGujarati || s.contentHindi}
+                </Text>
+              </Pressable>
+            ))}
+          </View>
+        ) : null}
 
         <Text style={[styles.label, { color: colors.textSecondary }]}>Gujarati Lyrics</Text>
         <TextInput

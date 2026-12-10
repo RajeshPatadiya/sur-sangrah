@@ -91,7 +91,7 @@ export default function GlobalSearchScreen() {
   }, [query, filter]);
 
   return (
-    <SafeAreaView style={{ flex: 1, backgroundColor: colors.background }} edges={['top']}>
+    <SafeAreaView style={{ flex: 1, backgroundColor: colors.background }} edges={['top', 'bottom']}>
       <AppHeader title="Global Search" subtitle="Offline search across Gujarati, Hindi & English" showBack />
       <View style={{ padding: 14, gap: 10 }}>
         <SearchInput

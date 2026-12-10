@@ -39,7 +39,7 @@ export default function CategoriesManagerScreen() {
   };
 
   return (
-    <SafeAreaView style={{ flex: 1, backgroundColor: colors.background }} edges={['top']}>
+    <SafeAreaView style={{ flex: 1, backgroundColor: colors.background }} edges={['top', 'bottom']}>
       <AppHeader title="Categories Manager" subtitle="Create unlimited custom categories" showBack />
       <View style={{ padding: 14, gap: 10 }}>
         <View style={{ flexDirection: 'row', gap: 6 }}>

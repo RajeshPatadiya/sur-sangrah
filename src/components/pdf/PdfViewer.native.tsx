@@ -4,10 +4,11 @@ import { StyleSheet, View } from 'react-native';
 import { File } from 'expo-file-system';
 import { WebView, type WebViewMessageEvent } from 'react-native-webview';
 import { LoadingView } from '@/components/ui';
+import type { ExtractedPdfPage } from '@/services/pdfBhajanSplitter';
 import { getPdfBookViewerHtml } from './pdfBookHtml';
-import type { PdfViewerProps, PdfViewerRef } from './PdfViewer.types';
+import type { ExtractPdfOptions, PdfViewerProps, PdfViewerRef } from './PdfViewer.types';
 
-export type { PdfViewerProps, PdfViewerRef };
+export type { ExtractPdfOptions, PdfViewerProps, PdfViewerRef };
 
 interface WebViewHandle {
   injectJavaScript(script: string): void;
@@ -40,6 +41,16 @@ export const PdfViewer = forwardRef<PdfViewerRef, PdfViewerProps>(function Nativ
   const initialPageRef = useRef(page);
   const initialScaleRef = useRef(scale);
   const initialDarkRef = useRef(darkFilter);
+  const pendingExtractRef = useRef(
+    new Map<
+      string,
+      {
+        resolve: (pages: ExtractedPdfPage[]) => void;
+        reject: (err: Error) => void;
+        onProgress?: ExtractPdfOptions['onProgress'];
+      }
+    >()
+  );
   const onLoadCompleteRef = useRef(onLoadComplete);
   const onPageChangedRef = useRef(onPageChanged);
   const onTapCenterRef = useRef(onTapCenter);
@@ -72,6 +83,25 @@ export const PdfViewer = forwardRef<PdfViewerRef, PdfViewerProps>(function Nativ
     setPage: (pageNumber: number) => {
       if (!viewerReady) return;
       webViewRef.current?.injectJavaScript(`window.__setPage(${Number(pageNumber) || 1}); true;`);
+    },
+    extractPagesText: (options?: ExtractPdfOptions) => {
+      if (!viewerReady || !webViewRef.current) {
+        return Promise.reject(new Error('Open the PDF document first before extracting text.'));
+      }
+      const requestId = `ext_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+      const startPage = Number(options?.startPage || 0);
+      const endPage = Number(options?.endPage || 0);
+      const enableOcr = Boolean(options?.enableOcrFallback ?? true);
+      return new Promise<ExtractedPdfPage[]>((resolve, reject) => {
+        pendingExtractRef.current.set(requestId, {
+          resolve,
+          reject,
+          onProgress: options?.onProgress,
+        });
+        webViewRef.current?.injectJavaScript(
+          `window.__extractPages(${JSON.stringify(requestId)}, ${startPage}, ${endPage}, ${enableOcr}); true;`
+        );
+      });
     },
   }));
 
@@ -148,7 +178,12 @@ export const PdfViewer = forwardRef<PdfViewerRef, PdfViewerProps>(function Nativ
     try {
       const msg = JSON.parse(ev.nativeEvent.data) as {
         type: string;
+        requestId?: string;
         page?: number;
+        total?: number;
+        ocrUsed?: boolean;
+        pages?: ExtractedPdfPage[];
+        error?: string;
         numPages?: number;
         message?: string;
       };
@@ -160,6 +195,23 @@ export const PdfViewer = forwardRef<PdfViewerRef, PdfViewerProps>(function Nativ
         onPageChangedRef.current?.(msg.page, msg.numPages ?? 0);
       } else if (msg.type === 'tapCenter') {
         onTapCenterRef.current?.();
+      } else if (msg.type === 'extractProgress' && msg.requestId) {
+        const pending = pendingExtractRef.current.get(msg.requestId);
+        pending?.onProgress?.({
+          page: msg.page || 1,
+          total: msg.total || 1,
+          ocrUsed: Boolean(msg.ocrUsed),
+        });
+      } else if (msg.type === 'extractResult' && msg.requestId) {
+        const pending = pendingExtractRef.current.get(msg.requestId);
+        if (pending) {
+          pendingExtractRef.current.delete(msg.requestId);
+          if (msg.error) {
+            pending.reject(new Error(msg.error));
+          } else {
+            pending.resolve(Array.isArray(msg.pages) ? msg.pages : []);
+          }
+        }
       } else if (msg.type === 'error') {
         onErrorRef.current?.(new Error(msg.message || 'Unable to display PDF page.'));
       }

@@ -71,7 +71,7 @@ export default function AccessLogsAnalyticsScreen() {
   };
 
   return (
-    <SafeAreaView style={{ flex: 1, backgroundColor: colors.background }} edges={['top']}>
+    <SafeAreaView style={{ flex: 1, backgroundColor: colors.background }} edges={['top', 'bottom']}>
       <AppHeader title="Activity & Crash Stack Logs" subtitle="Diagnostics, crash traces & usage analytics" showBack />
       <FlatList
         data={logs}

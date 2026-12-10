@@ -7,13 +7,20 @@ import { useAppStore } from '@/stores/useAppStore';
 import { getDocumentFileUri, localFileExists } from '@/utils/platformFile';
 import { googleDriveApi } from './googleDriveApi';
 
+export type AudioLoopMode = 'off' | 'one' | 'all';
+
 export interface PlayerSnapshot {
   currentTrack: MusicTrack | null;
+  queue: MusicTrack[];
+  currentIndex: number;
   isPlaying: boolean;
   isBuffering: boolean;
   positionSeconds: number;
   durationSeconds: number;
   volume: number;
+  playbackRate: number;
+  loopMode: AudioLoopMode;
+  shuffle: boolean;
   error: string | null;
 }
 
@@ -26,11 +33,16 @@ class AudioPlayerService {
   private listeners = new Set<PlayerListener>();
   private state: PlayerSnapshot = {
     currentTrack: null,
+    queue: [],
+    currentIndex: -1,
     isPlaying: false,
     isBuffering: false,
     positionSeconds: 0,
     durationSeconds: 0,
     volume: 0.85,
+    playbackRate: 1.0,
+    loopMode: 'off',
+    shuffle: false,
     error: null,
   };
 
@@ -52,7 +64,15 @@ class AudioPlayerService {
     return { ...this.state };
   }
 
-  async playTrack(track: MusicTrack): Promise<void> {
+  async playTrack(track: MusicTrack, queueList?: MusicTrack[]): Promise<void> {
+    const queue =
+      queueList && queueList.length > 0
+        ? queueList
+        : this.state.queue.some((q) => q.id === track.id)
+          ? this.state.queue
+          : [track];
+    const idx = Math.max(0, queue.findIndex((q) => q.id === track.id));
+    this.emit({ queue, currentIndex: idx });
     try {
       if (Platform.OS !== 'web') {
         await setAudioModeAsync({
@@ -100,6 +120,7 @@ class AudioPlayerService {
         }
         const audio = new window.Audio(sourceUri);
         audio.volume = this.state.volume;
+        audio.playbackRate = this.state.playbackRate;
         audio.onloadedmetadata = () => {
           this.emit({ durationSeconds: audio.duration || track.durationSeconds || 0 });
         };
@@ -110,7 +131,7 @@ class AudioPlayerService {
           });
         };
         audio.onended = () => {
-          this.emit({ isPlaying: false, positionSeconds: 0 });
+          void this.handleTrackEnded();
         };
         audio.onerror = () => {
           this.emit({
@@ -136,6 +157,11 @@ class AudioPlayerService {
         }
 
         this.player.volume = this.state.volume;
+        try {
+          this.player.setPlaybackRate(this.state.playbackRate);
+        } catch {
+          // Playback rate optional on older targets
+        }
         try {
           this.player.setActiveForLockScreen(true, {
             title: track.title,
@@ -211,6 +237,82 @@ class AudioPlayerService {
     this.emit({ positionSeconds: target });
   }
 
+  async skipBy(deltaSeconds: number): Promise<void> {
+    const dur = this.state.durationSeconds || 0;
+    const rawTarget = this.state.positionSeconds + deltaSeconds;
+    const nextPos = Math.max(0, dur > 0 ? Math.min(dur, rawTarget) : rawTarget);
+    await this.seekTo(nextPos);
+  }
+
+  setPlaybackRate(rate: number): void {
+    const clamped = Math.max(0.5, Math.min(2.0, Number(rate.toFixed(2))));
+    if (this.webAudio) {
+      this.webAudio.playbackRate = clamped;
+    }
+    if (this.player) {
+      try {
+        this.player.setPlaybackRate(clamped);
+      } catch {
+        // Ignore if unsupported
+      }
+    }
+    this.emit({ playbackRate: clamped });
+  }
+
+  toggleLoopMode(): AudioLoopMode {
+    const order: AudioLoopMode[] = ['off', 'one', 'all'];
+    const next = order[(order.indexOf(this.state.loopMode) + 1) % order.length];
+    this.emit({ loopMode: next });
+    return next;
+  }
+
+  toggleShuffle(): boolean {
+    const next = !this.state.shuffle;
+    this.emit({ shuffle: next });
+    return next;
+  }
+
+  async nextTrack(): Promise<void> {
+    const { queue, currentIndex, shuffle, loopMode } = this.state;
+    if (queue.length === 0) return;
+    let nextIdx = currentIndex + 1;
+    if (shuffle && queue.length > 1) {
+      nextIdx = Math.floor(Math.random() * queue.length);
+      if (nextIdx === currentIndex) nextIdx = (currentIndex + 1) % queue.length;
+    } else if (nextIdx >= queue.length) {
+      if (loopMode === 'all' || queue.length > 1) {
+        nextIdx = 0;
+      } else {
+        this.emit({ isPlaying: false, positionSeconds: 0 });
+        return;
+      }
+    }
+    await this.playTrack(queue[nextIdx], queue);
+  }
+
+  async previousTrack(): Promise<void> {
+    const { queue, currentIndex, positionSeconds } = this.state;
+    if (positionSeconds > 4 || queue.length <= 1) {
+      await this.seekTo(0);
+      return;
+    }
+    const prevIdx = (currentIndex - 1 + queue.length) % queue.length;
+    await this.playTrack(queue[prevIdx], queue);
+  }
+
+  private async handleTrackEnded(): Promise<void> {
+    if (this.state.loopMode === 'one' && this.state.currentTrack) {
+      await this.seekTo(0);
+      await this.playTrack(this.state.currentTrack, this.state.queue);
+      return;
+    }
+    if (this.state.queue.length > 1 || this.state.loopMode === 'all') {
+      await this.nextTrack();
+      return;
+    }
+    this.emit({ isPlaying: false, positionSeconds: 0 });
+  }
+
   setVolume(volume: number): void {
     const clamped = Math.max(0, Math.min(1, volume));
     if (this.webAudio) {
@@ -240,7 +342,7 @@ class AudioPlayerService {
       clearInterval(this.pollTimer);
       this.pollTimer = null;
     }
-    this.emit({ currentTrack: null, isPlaying: false, positionSeconds: 0, durationSeconds: 0, error: null });
+    this.emit({ currentTrack: null, queue: [], currentIndex: -1, isPlaying: false, positionSeconds: 0, durationSeconds: 0, error: null });
   }
 
   private startPolling(): void {

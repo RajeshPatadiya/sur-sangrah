@@ -112,7 +112,7 @@ export default function NotionSyncSettingsScreen() {
   if (!config) return null;
 
   return (
-    <SafeAreaView style={{ flex: 1, backgroundColor: colors.background }} edges={['top']}>
+    <SafeAreaView style={{ flex: 1, backgroundColor: colors.background }} edges={['top', 'bottom']}>
       <AppHeader title="Notion Sync Settings" subtitle="Two-Way Sync & Conflicts" showBack />
       <ScrollView contentContainerStyle={{ padding: 16, paddingBottom: 48, gap: 10 }}>
         <Card>

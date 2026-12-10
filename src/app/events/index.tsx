@@ -268,7 +268,7 @@ export default function EventsCalendarScreen() {
   );
 
   return (
-    <SafeAreaView style={{ flex: 1, backgroundColor: colors.background }} edges={['top']}>
+    <SafeAreaView style={{ flex: 1, backgroundColor: colors.background }} edges={['top', 'bottom']}>
       <AppHeader
         title="Programs & Events"
         subtitle="Bookings • Gujarati Panchang • Alerts"

@@ -199,7 +199,7 @@ export default function PdfBooksLibraryScreen() {
   };
 
   return (
-    <SafeAreaView style={{ flex: 1, backgroundColor: colors.background }} edges={['top']}>
+    <SafeAreaView style={{ flex: 1, backgroundColor: colors.background }} edges={['top', 'bottom']}>
       <AppHeader
         title="PDF Books"
         subtitle="Bhajan, Santvani & Raag Books"

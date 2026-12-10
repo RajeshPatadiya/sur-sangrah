@@ -155,6 +155,33 @@ export default function LiveStagePerformanceScreen() {
                   <Text style={{ color: '#FFFFFF', fontWeight: '800' }}>A+</Text>
                 </Pressable>
               </View>
+              {activeBhajan.saakhiDoha ? (
+                <View
+                  style={{
+                    marginBottom: 14,
+                    padding: 12,
+                    borderRadius: 12,
+                    backgroundColor: 'rgba(245, 158, 11, 0.14)',
+                    borderLeftWidth: 3,
+                    borderLeftColor: '#F59E0B',
+                  }}
+                >
+                  <Text style={{ color: '#FCD34D', fontSize: 11, fontWeight: '800', marginBottom: 4 }}>
+                    SAAKHI / DOHA
+                  </Text>
+                  <Text
+                    style={{
+                      color: '#FEF3C7',
+                      fontSize: Math.max(16, fontSize - 2),
+                      lineHeight: Math.round(Math.max(16, fontSize - 2) * 1.55),
+                      fontFamily: gujaratiFontRegular,
+                      fontStyle: 'italic',
+                    }}
+                  >
+                    {activeBhajan.saakhiDoha}
+                  </Text>
+                </View>
+              ) : null}
               <Text
                 style={[
                   styles.lyrics,

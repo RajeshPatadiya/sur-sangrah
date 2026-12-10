@@ -19,10 +19,12 @@ const MORE_ITEMS: {
   route: string;
 }[] = [
   { moduleKey: 'music_library', title: 'Master Music Library', subtitle: 'Central audio database, albums, playlists & offline cache', icon: 'disc', color: '#0F766E', route: '/music' },
+  { moduleKey: 'saakhi_master', title: 'Master Saakhi / Doha / Chhaand', subtitle: 'Standalone classical Saakhi, Doha, Chhaand & Soratha verses', icon: 'bookmarks', color: '#B45309', route: '/saakhi' },
   { moduleKey: 'taal_kit', title: 'Taal Kit Master Library', subtitle: 'Tabla, Dholak & Manjira Taal audio/video loops with Drive sync', icon: 'pulse', color: '#D97706', route: '/taal-kit' },
   { moduleKey: 'event_calendar', title: 'Programs & Event Calendar', subtitle: 'Book events, organizer details, advance fees & early reminders', icon: 'calendar', color: '#DC2626', route: '/events' },
   { moduleKey: 'pdf_books', title: 'PDF Books & Reader', subtitle: 'Bhajan & Santvani books, bookmarks, add pages to Performance Lists', icon: 'document-text', color: '#B45309', route: '/pdf' },
   { moduleKey: 'raags', title: 'Raag & Prahar Database', subtitle: 'Classical Raag details, Thaat, Vadi/Samvadi & configurable timetable', icon: 'sparkles', color: '#7C3AED', route: '/raag' },
+  { moduleKey: 'riyaz', title: 'Harmonium Digital Tuner', subtitle: 'Live pitch & cents meter calibrated to selectable base Hz (432/440/444 Hz)', icon: 'options', color: '#059669', route: '/riyaz/tuner' },
   { moduleKey: 'riyaz', title: 'AI Pitch, Tempo & Song Finder', subtitle: 'Detect live vocal pitch, BPM tempo, song identification & AI Prahar picks', icon: 'analytics', color: '#2563EB', route: '/ai-studio' },
   { moduleKey: 'posters', title: 'Master Poster Studio', subtitle: 'Create Santvani, Bhajan Sandhya & event posters with Gujarati fonts', icon: 'image', color: '#9333EA', route: '/poster' },
   { moduleKey: 'toolkit', title: 'Artist Toolkit', subtitle: 'Live stage mode shortcuts, teleprompter, scale & Prahar reference', icon: 'mic', color: '#EA580C', route: '/toolkit' },

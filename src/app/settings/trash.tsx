@@ -87,7 +87,7 @@ export default function MasterTrashBinScreen() {
   };
 
   return (
-    <SafeAreaView style={{ flex: 1, backgroundColor: colors.background }} edges={['top']}>
+    <SafeAreaView style={{ flex: 1, backgroundColor: colors.background }} edges={['top', 'bottom']}>
       <AppHeader
         title="Master Trash Bin"
         subtitle={`${items.length} deleted item${items.length === 1 ? '' : 's'} recoverable`}

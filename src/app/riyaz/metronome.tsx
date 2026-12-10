@@ -95,7 +95,7 @@ export default function MetronomeScreen() {
   };
 
   return (
-    <SafeAreaView style={{ flex: 1, backgroundColor: colors.background }} edges={['top']}>
+    <SafeAreaView style={{ flex: 1, backgroundColor: colors.background }} edges={['top', 'bottom']}>
       <AppHeader title="Metronome & Taal" subtitle="Precision Beat • Tap Tempo • Haptics" showBack />
       <ScrollView contentContainerStyle={{ padding: 16, paddingBottom: 40 }}>
         {/* Visual Beat Indicator & BPM Display */}

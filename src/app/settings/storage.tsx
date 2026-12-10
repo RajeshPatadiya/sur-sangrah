@@ -151,7 +151,7 @@ export default function StorageBackendSettingsScreen() {
   ];
 
   return (
-    <SafeAreaView style={{ flex: 1, backgroundColor: colors.background }} edges={['top']}>
+    <SafeAreaView style={{ flex: 1, backgroundColor: colors.background }} edges={['top', 'bottom']}>
       <AppHeader
         title="Data Storage & Databases"
         subtitle={describeStorageMode(settings)}

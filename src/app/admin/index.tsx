@@ -287,7 +287,7 @@ export default function AdminControlPanelScreen() {
   ];
 
   return (
-    <SafeAreaView style={{ flex: 1, backgroundColor: colors.background }} edges={['top']}>
+    <SafeAreaView style={{ flex: 1, backgroundColor: colors.background }} edges={['top', 'bottom']}>
       <AppHeader
         title="Admin Control Panel"
         subtitle={`Signed in as @${currentUser?.username || 'admin'} • Central D1 Cloud`}

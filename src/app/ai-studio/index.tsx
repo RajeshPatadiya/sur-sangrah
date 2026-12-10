@@ -263,7 +263,7 @@ export default function AiMusicStudioScreen() {
   };
 
   return (
-    <SafeAreaView style={{ flex: 1, backgroundColor: colors.background }} edges={['top']}>
+    <SafeAreaView style={{ flex: 1, backgroundColor: colors.background }} edges={['top', 'bottom']}>
       <AppHeader
         title="AI Music, Pitch & Song Studio"
         subtitle="Live Swara • Tempo BPM • Song Match • Prahar AI"

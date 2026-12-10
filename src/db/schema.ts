@@ -97,6 +97,7 @@ CREATE TABLE IF NOT EXISTS app_settings (
   default_tanpura_pitch_hz REAL NOT NULL DEFAULT 261.63,
   default_metronome_bpm INTEGER NOT NULL DEFAULT 90,
   default_volume REAL NOT NULL DEFAULT 0.85,
+  tuner_reference_hz REAL NOT NULL DEFAULT 440.0,
   auto_sync_enabled INTEGER NOT NULL DEFAULT 1,
   sync_wifi_only INTEGER NOT NULL DEFAULT 0,
   sync_on_mobile_data INTEGER NOT NULL DEFAULT 1,
@@ -447,6 +448,8 @@ CREATE TABLE IF NOT EXISTS bhajans (
   entry_type TEXT NOT NULL DEFAULT 'bhajan',
   title TEXT NOT NULL,
   alternate_title TEXT NOT NULL DEFAULT '',
+  saakhi_doha TEXT NOT NULL DEFAULT '',
+  linked_saakhi_id TEXT,
   gujarati_lyrics TEXT NOT NULL DEFAULT '',
   hindi_lyrics TEXT NOT NULL DEFAULT '',
   other_lyrics TEXT NOT NULL DEFAULT '',
@@ -942,4 +945,31 @@ CREATE TABLE IF NOT EXISTS notion_backups (
   manifest_json TEXT NOT NULL DEFAULT '{}',
   created_at TEXT NOT NULL
 );
+`;
+
+export const SAAKHI_TABLE_SQL = `
+CREATE TABLE IF NOT EXISTS saakhi_items (
+  id TEXT PRIMARY KEY,
+  verse_type TEXT NOT NULL DEFAULT 'saakhi',
+  title TEXT NOT NULL,
+  content_gujarati TEXT NOT NULL DEFAULT '',
+  content_hindi TEXT NOT NULL DEFAULT '',
+  content_other TEXT NOT NULL DEFAULT '',
+  meaning_notes TEXT NOT NULL DEFAULT '',
+  poet_writer TEXT NOT NULL DEFAULT '',
+  raag_name TEXT NOT NULL DEFAULT '',
+  category_label TEXT NOT NULL DEFAULT 'Santvani Saakhi',
+  linked_bhajan_id TEXT REFERENCES bhajans(id) ON DELETE SET NULL,
+  tags_json TEXT NOT NULL DEFAULT '[]',
+  is_favorite INTEGER NOT NULL DEFAULT 0,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  deleted_at TEXT,
+  version INTEGER NOT NULL DEFAULT 1,
+  sync_status TEXT NOT NULL DEFAULT 'pending',
+  cloud_file_id TEXT,
+  cloud_revision TEXT,
+  checksum TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_saakhi_items_type ON saakhi_items(verse_type, deleted_at);
 `;

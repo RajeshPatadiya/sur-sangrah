@@ -88,7 +88,7 @@ export default function RaagDetailScreen() {
   };
 
   return (
-    <SafeAreaView style={{ flex: 1, backgroundColor: colors.background }} edges={['top']}>
+    <SafeAreaView style={{ flex: 1, backgroundColor: colors.background }} edges={['top', 'bottom']}>
       <AppHeader
         title={`${raag.name} • ${raag.gujaratiName}`}
         subtitle={`${raag.thaat} Thaat • ${raag.praharName}`}

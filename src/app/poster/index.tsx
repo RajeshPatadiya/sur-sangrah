@@ -31,7 +31,7 @@ export default function PosterStudioGalleryScreen() {
   }, [load, dataRevision]);
 
   return (
-    <SafeAreaView style={{ flex: 1, backgroundColor: colors.background }} edges={['top']}>
+    <SafeAreaView style={{ flex: 1, backgroundColor: colors.background }} edges={['top', 'bottom']}>
       <AppHeader
         title="Master Poster Studio"
         subtitle="Santvani • Bhajan Sandhya • Event Posters"
