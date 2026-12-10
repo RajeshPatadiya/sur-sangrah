@@ -21,6 +21,23 @@ jobs:
     runs-on: macos-15
 
     steps:
+      - name: Select Xcode 26 (Swift 6.2+ for Expo SDK 58)
+        run: |
+          XCODE_APP=$(ls -d /Applications/Xcode_26*.app 2>/dev/null | sort -V | tail -n 1 || true)
+          if [ -z "$XCODE_APP" ]; then
+            XCODE_APP=$(ls -d /Applications/Xcode_2*.app 2>/dev/null | sort -V | tail -n 1 || true)
+          fi
+          if [ -z "$XCODE_APP" ]; then
+            echo "Preinstalled Xcode 26+ not found on runner. Available Xcode apps:"
+            ls -d /Applications/Xcode*.app || true
+            exit 1
+          fi
+          echo "Selecting Xcode: $XCODE_APP"
+          sudo xcode-select -s "$XCODE_APP/Contents/Developer"
+          echo "DEVELOPER_DIR=$XCODE_APP/Contents/Developer" >> "$GITHUB_ENV"
+          xcodebuild -version
+          swift --version
+
       - name: Checkout repository
         uses: actions/checkout@v4
 
@@ -40,6 +57,8 @@ jobs:
           EXPO_PUBLIC_GOOGLE_ANDROID_CLIENT_ID: ${{ secrets.EXPO_PUBLIC_GOOGLE_ANDROID_CLIENT_ID }}
           EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID: ${{ secrets.EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID }}
           EXPO_PUBLIC_DRIVE_ROOT_FOLDER: ${{ secrets.EXPO_PUBLIC_DRIVE_ROOT_FOLDER }}
+          EXPO_PUBLIC_CLOUD_API_URL: ${{ secrets.EXPO_PUBLIC_CLOUD_API_URL }}
+          EXPO_PUBLIC_POSTER_AI_ENDPOINT: ${{ secrets.EXPO_PUBLIC_POSTER_AI_ENDPOINT }}
         run: |
           : > .env
           [ -n "$EXPO_PUBLIC_APP_NAME" ] && echo "EXPO_PUBLIC_APP_NAME=$EXPO_PUBLIC_APP_NAME" >> .env || true
@@ -47,6 +66,8 @@ jobs:
           [ -n "$EXPO_PUBLIC_GOOGLE_ANDROID_CLIENT_ID" ] && echo "EXPO_PUBLIC_GOOGLE_ANDROID_CLIENT_ID=$EXPO_PUBLIC_GOOGLE_ANDROID_CLIENT_ID" >> .env || true
           [ -n "$EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID" ] && echo "EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID=$EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID" >> .env || true
           [ -n "$EXPO_PUBLIC_DRIVE_ROOT_FOLDER" ] && echo "EXPO_PUBLIC_DRIVE_ROOT_FOLDER=$EXPO_PUBLIC_DRIVE_ROOT_FOLDER" >> .env || true
+          [ -n "$EXPO_PUBLIC_CLOUD_API_URL" ] && echo "EXPO_PUBLIC_CLOUD_API_URL=$EXPO_PUBLIC_CLOUD_API_URL" >> .env || true
+          [ -n "$EXPO_PUBLIC_POSTER_AI_ENDPOINT" ] && echo "EXPO_PUBLIC_POSTER_AI_ENDPOINT=$EXPO_PUBLIC_POSTER_AI_ENDPOINT" >> .env || true
 
       - name: Prebuild iOS native project (CNG)
         run: npx expo prebuild --platform ios --clean
@@ -170,6 +191,7 @@ jobs:
             -scheme "${{ steps.iosmeta.outputs.scheme }}" \
             -configuration Release \
             -sdk iphoneos \
+            -destination "generic/platform=iOS" \
             -archivePath "$RUNNER_TEMP/SurSangrah.xcarchive" \
             archive
 
@@ -196,6 +218,7 @@ jobs:
             -scheme "${{ steps.iosmeta.outputs.scheme }}" \
             -configuration Release \
             -sdk iphoneos \
+            -destination "generic/platform=iOS" \
             -archivePath "$RUNNER_TEMP/SurSangrah.xcarchive" \
             archive \
             CODE_SIGN_IDENTITY="" \
