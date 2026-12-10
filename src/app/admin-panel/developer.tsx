@@ -5,14 +5,17 @@ import { Chip, PrimaryButton } from '@/components/ui';
 import { getDatabase } from '@/db/client';
 import { initializeDatabase, LATEST_SCHEMA_VERSION, resetDatabaseInitFlag } from '@/db/migrations';
 import { seedExtendedRaagCatalog } from '@/db/raagCatalog';
-import { DEFAULT_ADMIN_DEVELOPER_CONFIG, settingsRepo } from '@/db/repositories/settingsRepo';
+import {
+  DEFAULT_ADMIN_DEVELOPER_CONFIG,
+  parseAdminDeveloperConfig,
+  settingsRepo,
+} from '@/db/repositories/settingsRepo';
 import { cloudApi, type AdminCloudRecordItem, type AdminMasterStatsResponse } from '@/services/cloudApi';
 import { clearCrashReports, listCrashReports, type CrashReportEntry } from '@/services/crashLogger';
 import { useAppStore } from '@/stores/useAppStore';
 import { applyCentralGlobalSettings, useAuthStore } from '@/stores/useAuthStore';
 import type { AdminDeveloperConfig, CloudGlobalSettings } from '@/types/models';
 import { confirmAction } from '@/utils/confirmDialog';
-import { safeJsonParse } from '@/utils/format';
 
 export default function AdminPanelDeveloperScreen() {
   const bumpRevision = useAppStore((s) => s.bumpRevision);
@@ -47,14 +50,17 @@ export default function AdminPanelDeveloperScreen() {
         cloudApi.adminListRecords(selectedEntityFilter).catch(() => ({ records: [] })),
       ]);
 
-      const rawDev = boot?.globalSettings?.developerConfigJson || localSettings.developerConfigJson;
-      setDevCfg(safeJsonParse<AdminDeveloperConfig>(rawDev, DEFAULT_ADMIN_DEVELOPER_CONFIG));
+      const rawDev =
+        boot?.globalSettings?.developerConfigJson && boot.globalSettings.developerConfigJson.trim() !== '{}'
+          ? boot.globalSettings.developerConfigJson
+          : localSettings.developerConfigJson;
+      setDevCfg(parseAdminDeveloperConfig(rawDev));
       if (boot?.globalSettings) setGlobalForm(boot.globalSettings);
-      setMigrations(migRows);
+      setMigrations(Array.isArray(migRows) ? migRows : []);
       setPendingOpsCount(opsRow?.cnt ?? 0);
-      setCrashes(crashList);
+      setCrashes(Array.isArray(crashList) ? crashList : []);
       if (st) setStats(st);
-      setCloudRecords(recRes.records || []);
+      setCloudRecords(Array.isArray(recRes?.records) ? recRes.records : []);
     } catch (err) {
       setBanner(err instanceof Error ? err.message : 'Unable to inspect diagnostics');
     }
@@ -236,7 +242,7 @@ export default function AdminPanelDeveloperScreen() {
         <View style={styles.migBox}>
           {migrations.slice(0, 6).map((m) => (
             <Text key={m.version} style={styles.migLine}>
-              v{m.version} • {m.name} ({m.applied_at.slice(0, 10)})
+              v{m.version} • {m.name} ({String(m.applied_at || '').slice(0, 10)})
             </Text>
           ))}
         </View>
@@ -264,7 +270,8 @@ export default function AdminPanelDeveloperScreen() {
         </ScrollView>
 
         {cloudRecords.slice(0, 20).map((rec) => {
-          const title = String(rec.payload.title || rec.payload.name || rec.entityId);
+          const payload = rec.payload || {};
+          const title = String(payload.title || payload.name || rec.entityId);
           return (
             <View key={`${rec.entityType}:${rec.entityId}`} style={styles.recRow}>
               <View style={{ flex: 1, minWidth: 0 }}>
@@ -272,7 +279,7 @@ export default function AdminPanelDeveloperScreen() {
                   {title}
                 </Text>
                 <Text numberOfLines={1} style={{ color: ADMIN_THEME.textMuted, fontSize: 11 }}>
-                  {rec.entityId} • {rec.isDeleted ? 'TRASHED' : 'ACTIVE'} • {rec.updatedAt.slice(0, 10)}
+                  {rec.entityId} • {rec.isDeleted ? 'TRASHED' : 'ACTIVE'} • {String(rec.updatedAt || '').slice(0, 10)}
                 </Text>
               </View>
               <Chip
@@ -322,7 +329,7 @@ export default function AdminPanelDeveloperScreen() {
                 [{c.source}] {c.name}: {c.message}
               </Text>
               <Text style={{ color: ADMIN_THEME.textMuted, fontSize: 10.5 }}>
-                {c.timestamp} • {c.device.os} • {c.device.screen}
+                {c.timestamp} • {c.device?.os || 'unknown'} • {c.device?.screen || ''}
               </Text>
             </View>
           ))

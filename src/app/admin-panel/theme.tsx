@@ -31,16 +31,25 @@ export default function AdminPanelThemeScreen() {
       const boot = await cloudApi.bootstrap();
       if (boot.globalSettings) {
         setGlobalForm(boot.globalSettings);
-        setCustomTheme(
-          safeJsonParse<CustomThemeOverrides>(boot.globalSettings.customThemeJson, {
-            allowUserThemeSwitch: true,
-          })
+        const parsed = safeJsonParse<Partial<CustomThemeOverrides> | null>(
+          boot.globalSettings.customThemeJson,
+          null
         );
+        setCustomTheme({
+          allowUserThemeSwitch: parsed?.allowUserThemeSwitch !== false,
+          ...(parsed || {}),
+          light: { ...(parsed?.light || {}) },
+          dark: { ...(parsed?.dark || {}) },
+        });
       } else {
         const local = await settingsRepo.getSettings();
-        setCustomTheme(
-          safeJsonParse<CustomThemeOverrides>(local.customThemeJson, { allowUserThemeSwitch: true })
-        );
+        const parsed = safeJsonParse<Partial<CustomThemeOverrides> | null>(local.customThemeJson, null);
+        setCustomTheme({
+          allowUserThemeSwitch: parsed?.allowUserThemeSwitch !== false,
+          ...(parsed || {}),
+          light: { ...(parsed?.light || {}) },
+          dark: { ...(parsed?.dark || {}) },
+        });
       }
     } catch (err) {
       setBanner(err instanceof Error ? err.message : 'Loaded local theme configuration');
@@ -230,13 +239,15 @@ export default function AdminPanelThemeScreen() {
               ))}
             </View>
 
-            <Text style={styles.lbl}>Default Font Scale ({globalForm.defaultFontSizeScale.toFixed(1)}x)</Text>
+            <Text style={styles.lbl}>
+              Default Font Scale ({(globalForm.defaultFontSizeScale ?? 1.0).toFixed(1)}x)
+            </Text>
             <View style={styles.rowWrap}>
               {[0.9, 1.0, 1.1, 1.2].map((sc) => (
                 <Chip
                   key={sc}
                   label={`${sc}x`}
-                  selected={Math.abs(globalForm.defaultFontSizeScale - sc) < 0.05}
+                  selected={Math.abs((globalForm.defaultFontSizeScale ?? 1.0) - sc) < 0.05}
                   onPress={() => setGlobalForm({ ...globalForm, defaultFontSizeScale: sc })}
                 />
               ))}

@@ -118,4 +118,12 @@ describe('crashLogger global stack trace & tablet reporting', () => {
       g.ErrorUtils = prevUtils;
     }
   });
+
+  test('Unwraps chained Error.cause details (e.g. React #520 concurrent error wrapper)', () => {
+    const inner = new TypeError("Cannot read properties of undefined (reading 'bhajans')");
+    const wrapped = new Error('Minified React error #520', { cause: inner });
+    const logged = recordCrashReport({ error: wrapped, source: 'global_js', isFatal: false });
+    expect(logged.message).toContain('Caused by: TypeError');
+    expect(logged.stack).toContain('Caused By');
+  });
 });

@@ -65,7 +65,7 @@ jest.mock('expo-task-manager', () => ({
 import { setAudioModeAsync } from 'expo-audio';
 import { setDatabaseAdapter } from '@/db/client';
 import { initializeDatabase, LATEST_SCHEMA_VERSION, resetDatabaseInitFlag } from '@/db/migrations';
-import { DEFAULT_ADMIN_DEVELOPER_CONFIG, settingsRepo } from '@/db/repositories/settingsRepo';
+import { DEFAULT_ADMIN_DEVELOPER_CONFIG, parseAdminDeveloperConfig, settingsRepo } from '@/db/repositories/settingsRepo';
 import { audioPlayerService } from '@/services/audioPlayerService';
 import { ADMIN_CUSTOM_THEME_PRESETS, buildThemeColors } from '@/theme/tokens';
 import { createSqlJsTestAdapter } from './helpers/sqlJsAdapter';
@@ -122,10 +122,20 @@ describe('Migration v10 Defaults, Background Audio & Admin Custom Theme', () => 
     );
   });
 
-  test('DEFAULT_ADMIN_DEVELOPER_CONFIG defines integration gates & module data sources', () => {
+  test('DEFAULT_ADMIN_DEVELOPER_CONFIG & parseAdminDeveloperConfig safely recover from empty or partial JSON', () => {
     expect(DEFAULT_ADMIN_DEVELOPER_CONFIG.dataSourceModes.posters).toContain('Poster Assets');
     expect(Object.keys(DEFAULT_ADMIN_DEVELOPER_CONFIG.enabledIntegrations)).toEqual(
       expect.arrayContaining(['googleDrive', 'notion', 'centralCloud', 'mongodb', 'mysql', 'postgres', 'openai', 'gemini'])
     );
+
+    const fromEmpty = parseAdminDeveloperConfig('{}');
+    expect(fromEmpty.dataSourceModes.bhajans).toBeTruthy();
+    expect(fromEmpty.enabledIntegrations.googleDrive).toBe(true);
+    expect(fromEmpty.featureFlags.enableKeepScreenAwake).toBe(true);
+
+    const fromPartial = parseAdminDeveloperConfig(JSON.stringify({ enabledIntegrations: { openai: false } }));
+    expect(fromPartial.enabledIntegrations.openai).toBe(false);
+    expect(fromPartial.enabledIntegrations.gemini).toBe(true);
+    expect(fromPartial.dataSourceModes.raags).toBeTruthy();
   });
 });

@@ -87,10 +87,20 @@ export function getCrashBreadcrumbs(): string[] {
 
 function normalizeError(err: unknown): { name: string; message: string; stack: string } {
   if (err instanceof Error) {
+    const baseName = err.name || 'Error';
+    const baseMsg = err.message || 'Unknown error';
+    let stack = err.stack || `${baseName}: ${baseMsg}`;
+    const withCause = err as Error & { cause?: unknown };
+    let msg = baseMsg;
+    if (withCause.cause !== undefined && withCause.cause !== err) {
+      const inner = normalizeError(withCause.cause);
+      msg = `${baseMsg} | Caused by: ${inner.name}: ${inner.message}`;
+      stack = `${stack}\n\n--- Caused By (${inner.name}: ${inner.message}) ---\n${inner.stack}`;
+    }
     return {
-      name: err.name || 'Error',
-      message: err.message || 'Unknown error',
-      stack: (err.stack || `${err.name}: ${err.message}`).slice(0, 8000),
+      name: baseName,
+      message: msg,
+      stack: stack.slice(0, 8000),
     };
   }
   if (typeof err === 'string') {

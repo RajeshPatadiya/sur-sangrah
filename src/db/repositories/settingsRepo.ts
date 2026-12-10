@@ -34,6 +34,24 @@ export const DEFAULT_ADMIN_DEVELOPER_CONFIG: AdminDeveloperConfig = {
   },
 };
 
+export function parseAdminDeveloperConfig(raw?: string | null): AdminDeveloperConfig {
+  const parsed = safeJsonParse<Partial<AdminDeveloperConfig>>(raw, {});
+  return {
+    enabledIntegrations: {
+      ...DEFAULT_ADMIN_DEVELOPER_CONFIG.enabledIntegrations,
+      ...(parsed?.enabledIntegrations || {}),
+    },
+    dataSourceModes: {
+      ...DEFAULT_ADMIN_DEVELOPER_CONFIG.dataSourceModes,
+      ...(parsed?.dataSourceModes || {}),
+    },
+    featureFlags: {
+      ...DEFAULT_ADMIN_DEVELOPER_CONFIG.featureFlags,
+      ...(parsed?.featureFlags || {}),
+    },
+  };
+}
+
 export const DEFAULT_REMOTE_DB_CONFIG: RemoteDatabaseConfig = {
   centralCloudUrl: DEFAULT_CLOUD_BASE_URL,
   mongoMode: 'custom_rest',
