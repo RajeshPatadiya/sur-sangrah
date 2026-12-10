@@ -11,7 +11,8 @@
     "deploy:cloudflare": "node scripts/wrangler-deploy.cjs",
     "lint": "expo lint",
     "typecheck": "tsc --noEmit",
-    "test": "jest"
+    "test": "jest",
+    "postinstall": "node scripts/patch-expo-ios-swift62.cjs"
   },
   "dependencies": {
     "@expo-google-fonts/noto-sans-devanagari": "^0.4.2",
