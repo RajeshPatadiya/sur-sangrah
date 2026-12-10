@@ -28,6 +28,7 @@ export type RecordEntityType =
   | 'event_booking'
   | 'taal_kit_item'
   | 'saakhi_item'
+  | 'poster_asset'
   | 'settings';
 
 export interface BaseEntity {
@@ -666,6 +667,25 @@ export interface Poster extends BaseEntity {
   eventFieldsJson: string;
   exportedImagePath: string | null;
   isDraft: boolean;
+}
+
+export type PosterAssetCategory =
+  | 'clipart'
+  | 'social'
+  | 'calligraphy'
+  | 'background'
+  | 'frame';
+
+export interface PosterAsset extends BaseEntity {
+  name: string;
+  assetCategory: PosterAssetCategory;
+  mimeType: string;
+  fileName: string;
+  fileSizeBytes: number;
+  localPath: string | null;
+  svgMarkup: string | null;
+  isDownloaded: boolean;
+  tags: string[];
 }
 
 export type ActivityEventType =

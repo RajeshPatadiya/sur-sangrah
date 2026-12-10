@@ -39,6 +39,7 @@ export interface DriveFolderConfig {
     templates: string;
     drafts: string;
     exportedPosters: string;
+    assets?: string;
   };
   exports: string;
   backups: string;
@@ -87,6 +88,7 @@ export const DEFAULT_DRIVE_STRUCTURE: DriveFolderConfig = {
     templates: 'Templates',
     drafts: 'Drafts',
     exportedPosters: 'Exported Posters',
+    assets: 'Poster Assets',
   },
   exports: 'Exports',
   backups: 'Backups',

@@ -58,9 +58,12 @@ export async function seedInitialData(db: DatabaseAdapter): Promise<void> {
 
     const defaultShortcuts = [
       'bhajan_library',
-      'santvani_library',
+      'songs_library',
+      'saakhi_master',
+      'harmonium_tuner',
       'pdf_books',
       'performance_lists',
+      'event_calendar',
       'music_library',
       'raag_database',
       'riyaz_studio',

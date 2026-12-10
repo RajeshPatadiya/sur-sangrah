@@ -1,6 +1,6 @@
 import { getDatabase, type DatabaseAdapter } from './client';
 import { seedExtendedRaagCatalog } from './raagCatalog';
-import { EVENT_BOOKINGS_TABLE_SQL, NOTION_ECOSYSTEM_TABLES_SQL, SAAKHI_TABLE_SQL, SCHEMA_V1_SQL, TAAL_KIT_TABLE_SQL } from './schema';
+import { EVENT_BOOKINGS_TABLE_SQL, NOTION_ECOSYSTEM_TABLES_SQL, POSTER_ASSETS_TABLE_SQL, SAAKHI_TABLE_SQL, SCHEMA_V1_SQL, TAAL_KIT_TABLE_SQL } from './schema';
 import { seedInitialData } from './seed';
 
 interface Migration {
@@ -207,6 +207,138 @@ const MIGRATIONS: Migration[] = [
           'ગુરુ ગોવિંદ દોઊ ખડે, કાકે લાગૂં પાય;\nબલિહારી ગુરુ આપને, ગોવિંદ દિયો બતાય.',
           'saakhi-satguru-kabir',
           'bhajan-payoji-maine',
+        ]
+      );
+    },
+  },
+  {
+    version: 9,
+    name: 'add_poster_assets_and_hindi_songs_seed',
+    up: async (db) => {
+      await db.execAsync(POSTER_ASSETS_TABLE_SQL);
+      const ts = new Date().toISOString();
+
+      const starterAssets: [string, string, string, string, string, string, string][] = [
+        [
+          'asset-calligraphy-santvani',
+          'શ્રી સંતવાણી સુલેખન (Santvani Calligraphy)',
+          'calligraphy',
+          'santvani-calligraphy.svg',
+          JSON.stringify(['santvani', 'gujarati', 'calligraphy', 'title']),
+          `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 120"><defs><linearGradient id="g1" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="#FDE68A"/><stop offset="100%" stop-color="#F59E0B"/></linearGradient></defs><path d="M24 92 C110 74, 290 74, 376 92" stroke="#F59E0B" stroke-width="2.5" fill="none" opacity="0.8"/><text x="200" y="64" text-anchor="middle" fill="url(#g1)" font-size="34" font-weight="800" font-family="serif">॥ ભજન સંતવાણી ॥</text></svg>`,
+          'image/svg+xml',
+        ],
+        [
+          'asset-calligraphy-shradhanjali',
+          'ભાવભીની શ્રદ્ધાંજલિ (Shradhanjali Title)',
+          'calligraphy',
+          'shradhanjali-title.svg',
+          JSON.stringify(['shradhanjali', 'tribute', 'calligraphy']),
+          `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 110"><text x="200" y="58" text-anchor="middle" fill="#FEF3C7" font-size="30" font-weight="800" font-family="serif">॥ ભાવભીની શ્રદ્ધાંજલિ ॥</text><circle cx="200" cy="84" r="4" fill="#FBBF24"/><path d="M90 84 L182 84 M218 84 L310 84" stroke="#FBBF24" stroke-width="2"/></svg>`,
+          'image/svg+xml',
+        ],
+        [
+          'asset-clipart-diya-mandap',
+          'દિવ્ય જ્યોત દીપમાળા (Sacred Diya Cluster)',
+          'clipart',
+          'divine-diya.svg',
+          JSON.stringify(['diya', 'jyot', 'clipart', 'ramapir']),
+          `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 220 220"><circle cx="110" cy="110" r="92" fill="none" stroke="#FBBF24" stroke-width="3" stroke-dasharray="6 6"/><path d="M110 42 C128 74, 132 94, 110 110 C88 94, 92 74, 110 42 Z" fill="#FDE047"/><path d="M62 118 Q110 162 158 118 L144 146 Q110 166 76 146 Z" fill="#EA580C"/></svg>`,
+          'image/svg+xml',
+        ],
+        [
+          'asset-social-live-badge',
+          'YouTube / Instagram Live Badge',
+          'social',
+          'social-live-badge.svg',
+          JSON.stringify(['youtube', 'instagram', 'social', 'live']),
+          `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 260 80"><rect x="6" y="10" width="248" height="60" rx="30" fill="#B91C1C" stroke="#FDE68A" stroke-width="2.5"/><circle cx="42" cy="40" r="10" fill="#FEF08A"/><text x="148" y="47" text-anchor="middle" fill="#FFFFFF" font-size="22" font-weight="800" font-family="sans-serif">LIVE TELECAST</text></svg>`,
+          'image/svg+xml',
+        ],
+        [
+          'asset-frame-gold-arch',
+          'સોનેરી મંદિર કમાન બોર્ડર (Golden Temple Frame)',
+          'frame',
+          'golden-temple-frame.svg',
+          JSON.stringify(['frame', 'border', 'gold', 'temple']),
+          `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 300 400"><rect x="12" y="12" width="276" height="376" rx="18" fill="none" stroke="#F59E0B" stroke-width="4"/><rect x="22" y="22" width="256" height="356" rx="12" fill="none" stroke="#FDE68A" stroke-width="1.5" stroke-dasharray="8 4"/></svg>`,
+          'image/svg+xml',
+        ],
+      ];
+
+      for (const [id, name, cat, fileName, tagsJson, svgMarkup, mimeType] of starterAssets) {
+        await db.runAsync(
+          `INSERT OR IGNORE INTO poster_assets (
+            id, name, asset_category, mime_type, file_name, file_size_bytes,
+            local_path, svg_markup, is_downloaded, tags_json, created_at, updated_at,
+            deleted_at, version, sync_status, cloud_file_id, cloud_revision, checksum
+          ) VALUES (?, ?, ?, ?, ?, ?, NULL, ?, 1, ?, ?, ?, NULL, 1, 'synced', NULL, NULL, NULL)`,
+          [id, name, cat, mimeType, fileName, svgMarkup.length, svgMarkup, tagsJson, ts, ts]
+        );
+      }
+
+      // Starter Hindi Songs Library entries (entry_type = 'song')
+      await db.runAsync(
+        `INSERT OR IGNORE INTO bhajans (
+          id, entry_type, title, alternate_title, saakhi_doha, linked_saakhi_id,
+          gujarati_lyrics, hindi_lyrics, other_lyrics, category_id, subcategory_id,
+          description, poet_writer, singer, traditional_source,
+          raag_id, raag_name, thaat, vadi, samvadi, aaroh, avaroh, pakad, jaati,
+          prahar, recommended_singing_time, scale_sur, taal, laya,
+          music_track_id, linked_pdf_book_id, linked_pdf_page, notes, tags_json,
+          is_favorite, created_at, updated_at, deleted_at, version, sync_status
+        ) VALUES (?, 'song', ?, ?, ?, NULL, ?, ?, '', NULL, NULL, ?, ?, ?, 'Hindi Classical & Devotional', NULL, ?, ?, '', '', '', '', '', '', ?, 'Evening / Night', ?, ?, 'Madhya Laya', NULL, NULL, NULL, ?, ?, 0, ?, ?, NULL, 1, 'pending')`,
+        [
+          'song-vaishnav-jana-hindi',
+          'मन तड़पत हरि दर्शन को आज',
+          'Man Tadpat Hari Darshan Ko Aaj',
+          'प्रभु मिलन की आस में, मन रहे व्याकुल आज;\nराग मालकौंस स्वर तले, खुले भक्ति के साज.',
+          'મન તડપત હરિ દર્શન કો આજ,\nમોરે તુમ બિન બિગડે સબ કાજ...',
+          'मन तड़पत हरि दर्शन को आज,\nमोरे तुम बिन बिगड़े सब काज,\nबिनती करत हूँ रखियो लाज...\n\nतुम बिन मोरी कौन ख़बर ले,\nगोवर्धन गिरिधारी रे...\nमन तड़पत हरि दर्शन को आज।',
+          'Classic Raag Malkauns devotional Hindi composition ideal for stage opening and classical mehfil.',
+          'शकील बदायूंनी',
+          'मोहम्मद रफ़ी / Classical Tradition',
+          'Malkauns',
+          'Bhairavi',
+          'Chaturtha Prahar / Night',
+          'C#',
+          'Teentaal (16)',
+          'Base Raag Malkauns; keep Komal Ga, Dha, Ni sustained with meend.',
+          JSON.stringify(['hindi', 'classical', 'malkauns', 'song']),
+          ts,
+          ts,
+        ]
+      );
+
+      await db.runAsync(
+        `INSERT OR IGNORE INTO bhajans (
+          id, entry_type, title, alternate_title, saakhi_doha, linked_saakhi_id,
+          gujarati_lyrics, hindi_lyrics, other_lyrics, category_id, subcategory_id,
+          description, poet_writer, singer, traditional_source,
+          raag_id, raag_name, thaat, vadi, samvadi, aaroh, avaroh, pakad, jaati,
+          prahar, recommended_singing_time, scale_sur, taal, laya,
+          music_track_id, linked_pdf_book_id, linked_pdf_page, notes, tags_json,
+          is_favorite, created_at, updated_at, deleted_at, version, sync_status
+        ) VALUES (?, 'song', ?, ?, ?, NULL, ?, ?, '', NULL, NULL, ?, ?, ?, 'Hindi Light Classical', NULL, ?, ?, '', '', '', '', '', '', ?, 'First Night Prahar', ?, ?, 'Vilambit / Madhya', NULL, NULL, NULL, ?, ?, 0, ?, ?, NULL, 1, 'pending')`,
+        [
+          'song-jab-deep-jale-aana',
+          'जब दीप जले आना, जब शाम ढले आना',
+          'Jab Deep Jale Aana',
+          'दीप जले मन मंदिर में, सुर की बहे बयार;\nयमन राग के मीठे सुर में, सजे संध्या सिंगार.',
+          'જબ દીપ જલે આના, જબ શામ ઢલે આના...',
+          'जब दीप जले आना, जब शाम ढले आना,\nसंकेत मिलन का भूल न जाना, मेरा प्यार न बिसराना...\n\nजब दीप जले आना...\nनित साँझ सवेरे राह निहारें, मन के मीत पुराने...',
+          'Evergreen Raag Yaman semi-classical Hindi geet ideal for evening mehfil & sangeet programs.',
+          'रवीन्द्र जैन',
+          'येसुदास / Classical Tradition',
+          'Yaman',
+          'Kalyan',
+          'Pratham Prahar (Night)',
+          'D',
+          'Keherwa (8)',
+          'Tivra Ma in Raag Yaman; gentle harmonium & tabla theka accompaniment.',
+          JSON.stringify(['hindi', 'yaman', 'semi-classical', 'song']),
+          ts,
+          ts,
         ]
       );
     },

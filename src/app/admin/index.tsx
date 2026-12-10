@@ -13,11 +13,14 @@ import {
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
+import * as DocumentPicker from 'expo-document-picker';
 import { router } from 'expo-router';
 import { AppHeader, Card, Chip, PrimaryButton, SectionTitle } from '@/components/ui';
 import { buildAllModulesMap, MODULE_CATALOG } from '@/config/accessControl';
 import { categoryRepo } from '@/db/repositories/categoryRepo';
+import { posterAssetRepo } from '@/db/repositories/posterAssetRepo';
 import { raagRepo } from '@/db/repositories/raagRepo';
+import { syncRepo } from '@/db/repositories/syncRepo';
 import {
   cloudApi,
   pushAllLocalMasterDataToCloud,
@@ -36,14 +39,18 @@ import type {
   CloudGlobalSettings,
   CloudUser,
   GujaratiFontFamily,
+  PosterAsset,
+  PosterAssetCategory,
   Prahar,
   Raag,
   StorageArchitecturePreset,
   ThemeMode,
 } from '@/types/models';
 import { confirmAction, confirmMoveToTrash } from '@/utils/confirmDialog';
+import { formatBytes } from '@/utils/format';
+import { copyPickedFileToAppStorage } from '@/utils/platformFile';
 
-type AdminTab = 'users' | 'packages' | 'settings' | 'raags' | 'master';
+type AdminTab = 'users' | 'packages' | 'settings' | 'raags' | 'poster_assets' | 'master';
 
 export default function AdminControlPanelScreen() {
   const { colors } = useTheme();
@@ -69,6 +76,12 @@ export default function AdminControlPanelScreen() {
   const [raagSearch, setRaagSearch] = useState('');
   const [raagPraharFilter, setRaagPraharFilter] = useState('All');
   const [editingRaag, setEditingRaag] = useState<Partial<Raag> | null>(null);
+
+  // Poster Studio Google Drive Assets manager
+  const [posterAssets, setPosterAssets] = useState<PosterAsset[]>([]);
+  const [assetFilter, setAssetFilter] = useState<'all' | PosterAssetCategory>('all');
+  const [newAssetName, setNewAssetName] = useState('');
+  const [newAssetCategory, setNewAssetCategory] = useState<PosterAssetCategory>('clipart');
 
   // Assign Package modal
   const [assigningUser, setAssigningUser] = useState<CloudUser | null>(null);
@@ -109,7 +122,7 @@ export default function AdminControlPanelScreen() {
   const loadAdminData = useCallback(async () => {
     setLoading(true);
     try {
-      const [uRes, pRes, boot, stats, cats, rList, prList] = await Promise.all([
+      const [uRes, pRes, boot, stats, cats, rList, prList, pAssets] = await Promise.all([
         cloudApi.adminListUsers('all'),
         cloudApi.adminListPackages(),
         cloudApi.bootstrap(),
@@ -117,6 +130,7 @@ export default function AdminControlPanelScreen() {
         categoryRepo.listCategories(),
         raagRepo.listRaags(),
         raagRepo.listPrahars(),
+        posterAssetRepo.listAssets(),
       ]);
       setUsers(uRes.users);
       setPackages(pRes.packages);
@@ -125,6 +139,7 @@ export default function AdminControlPanelScreen() {
       setCategories(cats);
       setAdminRaags(rList);
       setAdminPrahars(prList);
+      setPosterAssets(pAssets);
       const recRes = await cloudApi.adminListRecords(selectedEntityFilter);
       setCloudRecords(recRes.records);
       setStatusBanner(null);
@@ -309,6 +324,7 @@ export default function AdminControlPanelScreen() {
         <Chip label={`Packages (${packages.length})`} selected={tab === 'packages'} onPress={() => setTab('packages')} />
         <Chip label="Common Config" selected={tab === 'settings'} onPress={() => setTab('settings')} />
         <Chip label={`Raags & Prahars (${adminRaags.length})`} selected={tab === 'raags'} onPress={() => setTab('raags')} />
+        <Chip label={`Poster Assets (${posterAssets.length})`} selected={tab === 'poster_assets'} onPress={() => setTab('poster_assets')} />
         <Chip label="Master Data" selected={tab === 'master'} onPress={() => setTab('master')} />
       </ScrollView>
 
@@ -945,6 +961,169 @@ export default function AdminControlPanelScreen() {
                   </Card>
                 );
               })}
+            </>
+          )}
+
+          {/* POSTER STUDIO GOOGLE DRIVE ASSETS */}
+          {tab === 'poster_assets' && (
+            <>
+              <Card>
+                <Text style={{ color: colors.text, fontWeight: '800', fontSize: 15 }}>
+                  Poster Studio Drive Assets (Posters/Poster Assets)
+                </Text>
+                <Text style={{ color: colors.textSecondary, fontSize: 12, marginTop: 4 }}>
+                  Upload PNG, JPG, WebP or SVG Clip Art, Social Badges, Calligraphy titles, Backgrounds & Frames. They sync automatically to Google Drive (`Sur Sangrah/Posters/Poster Assets`) and appear directly inside Poster Studio for authorized users.
+                </Text>
+
+                <TextInput
+                  value={newAssetName}
+                  onChangeText={setNewAssetName}
+                  placeholder="Asset display name (optional — defaults to filename)"
+                  placeholderTextColor={colors.textMuted}
+                  style={[...inputStyle, { marginTop: 10 }]}
+                />
+
+                <Text style={{ color: colors.textSecondary, fontSize: 11, fontWeight: '700', marginTop: 10, marginBottom: 6 }}>
+                  Category Folder Tag
+                </Text>
+                <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ marginBottom: 10 }}>
+                  {(
+                    [
+                      ['clipart', 'Clip Art'],
+                      ['social', 'Social & Icons'],
+                      ['calligraphy', 'Calligraphy'],
+                      ['background', 'Backgrounds'],
+                      ['frame', 'Frames'],
+                    ] as [PosterAssetCategory, string][]
+                  ).map(([catKey, label]) => (
+                    <Chip
+                      key={catKey}
+                      label={label}
+                      selected={newAssetCategory === catKey}
+                      onPress={() => setNewAssetCategory(catKey)}
+                    />
+                  ))}
+                </ScrollView>
+
+                <View style={{ flexDirection: 'row', gap: 10, flexWrap: 'wrap' }}>
+                  <PrimaryButton
+                    title="Upload Asset to Drive"
+                    icon="cloud-upload-outline"
+                    style={{ flex: 1, minWidth: 160 }}
+                    onPress={async () => {
+                      const picked = await DocumentPicker.getDocumentAsync({
+                        type: ['image/*', 'image/svg+xml'],
+                        copyToCacheDirectory: true,
+                      });
+                      if (picked.canceled || !picked.assets[0]) return;
+                      const file = picked.assets[0];
+                      setBusyMsg(`Uploading "${file.name}" to Poster Assets...`);
+                      try {
+                        const resolvedMime =
+                          file.mimeType || (file.name.endsWith('.svg') ? 'image/svg+xml' : 'image/png');
+                        const stored = await copyPickedFileToAppStorage(
+                          'poster_assets',
+                          file.name,
+                          file.uri,
+                          file.size || undefined,
+                          resolvedMime
+                        );
+                        await posterAssetRepo.createAsset({
+                          name: newAssetName.trim() || file.name.replace(/\.[^/.]+$/, ''),
+                          assetCategory: newAssetCategory,
+                          mimeType: resolvedMime,
+                          fileName: file.name,
+                          fileSizeBytes: stored.size || file.size || 0,
+                          localPath: stored.uri,
+                          tags: [newAssetCategory, 'admin-upload'],
+                        });
+                        setNewAssetName('');
+                        if (await syncRepo.getDriveAccount()) {
+                          await syncEngine.runSyncNow({ bypassNetworkCheck: true }).catch(() => undefined);
+                        }
+                        await loadAdminData();
+                        bumpRevision();
+                        setStatusBanner(`Added "${file.name}" to Poster Studio (${newAssetCategory}).`);
+                      } catch (err) {
+                        Alert.alert('Upload Failed', err instanceof Error ? err.message : 'Unable to upload asset');
+                      } finally {
+                        setBusyMsg(null);
+                      }
+                    }}
+                  />
+                  <PrimaryButton
+                    title="Sync Drive Assets"
+                    icon="sync-outline"
+                    variant="outline"
+                    style={{ flex: 1, minWidth: 140 }}
+                    onPress={async () => {
+                      if (!(await syncRepo.getDriveAccount())) {
+                        Alert.alert('Connect Google Drive', 'Connect Google Drive in Cloud Storage & Sync first.');
+                        return;
+                      }
+                      setBusyMsg('Syncing Posters/Poster Assets from Google Drive...');
+                      try {
+                        const res = await syncEngine.runSyncNow({ bypassNetworkCheck: true });
+                        await loadAdminData();
+                        bumpRevision();
+                        setStatusBanner(`Drive sync complete (${res.downloadedCount} pulled, ${res.uploadedCount} uploaded).`);
+                      } catch (err) {
+                        Alert.alert('Sync Failed', err instanceof Error ? err.message : 'Sync failed');
+                      } finally {
+                        setBusyMsg(null);
+                      }
+                    }}
+                  />
+                </View>
+              </Card>
+
+              <SectionTitle title={`Catalog Assets (${posterAssets.length})`} />
+              <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ marginBottom: 10 }}>
+                {(
+                  [
+                    ['all', 'All'],
+                    ['clipart', 'Clip Art'],
+                    ['social', 'Social'],
+                    ['calligraphy', 'Calligraphy'],
+                    ['background', 'Backgrounds'],
+                    ['frame', 'Frames'],
+                  ] as ['all' | PosterAssetCategory, string][]
+                ).map(([k, lbl]) => (
+                  <Chip key={k} label={lbl} selected={assetFilter === k} onPress={() => setAssetFilter(k)} />
+                ))}
+              </ScrollView>
+
+              {posterAssets
+                .filter((a) => assetFilter === 'all' || a.assetCategory === assetFilter)
+                .map((asset) => (
+                  <Card key={asset.id}>
+                    <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 10 }}>
+                      <View style={{ flex: 1, minWidth: 0 }}>
+                        <Text numberOfLines={1} style={{ color: colors.text, fontWeight: '700', fontSize: 14 }}>
+                          {asset.name}
+                        </Text>
+                        <Text style={{ color: colors.textSecondary, fontSize: 11, marginTop: 2 }}>
+                          {asset.assetCategory.toUpperCase()} • {asset.fileName} • {formatBytes(asset.fileSizeBytes)}
+                        </Text>
+                        <Text style={{ color: asset.cloudFileId ? '#059669' : colors.textMuted, fontSize: 11, marginTop: 2 }}>
+                          {asset.cloudFileId ? 'Synced in Google Drive' : asset.svgMarkup ? 'Built-in Offline Vector' : `Status: ${asset.syncStatus}`}
+                        </Text>
+                      </View>
+                      <Chip
+                        label="Trash"
+                        color="#DC2626"
+                        onPress={async () => {
+                          const ok = await confirmMoveToTrash(asset.name);
+                          if (!ok) return;
+                          await posterAssetRepo.softDelete(asset.id);
+                          bumpRevision();
+                          await loadAdminData();
+                          setStatusBanner(`Moved "${asset.name}" to Master Trash.`);
+                        }}
+                      />
+                    </View>
+                  </Card>
+                ))}
             </>
           )}
         </ScrollView>

@@ -47,8 +47,10 @@ interface ShortcutMeta {
 }
 
 const SHORTCUT_CATALOG: Record<string, ShortcutMeta> = {
-  bhajan_library: { key: 'bhajan_library', moduleKey: 'bhajan_library', label: 'Bhajan Library', gujLabel: 'ભજન સંગ્રહ', icon: 'musical-notes', color: '#D97706', route: '/(tabs)/library' },
-  santvani_library: { key: 'santvani_library', moduleKey: 'bhajan_library', label: 'Santvani Library', gujLabel: 'સંતવાણી', icon: 'flame', color: '#EA580C', route: '/(tabs)/library?type=santvani' },
+  bhajan_library: { key: 'bhajan_library', moduleKey: 'bhajan_library', label: 'Bhajan / Santvani', gujLabel: 'ભજન • સંતવાણી', icon: 'musical-notes', color: '#D97706', route: '/(tabs)/library' },
+  songs_library: { key: 'songs_library', moduleKey: 'bhajan_library', label: 'Songs Library', gujLabel: 'હિન્દી ગીતો', icon: 'mic-outline', color: '#E11D48', route: '/(tabs)/library?type=song' },
+  saakhi_master: { key: 'saakhi_master', moduleKey: 'saakhi_master', label: 'Doha, Chhaand & Saakhi', gujLabel: 'સાખી • દુહા • છંદ', icon: 'bookmarks', color: '#B45309', route: '/saakhi' },
+  harmonium_tuner: { key: 'harmonium_tuner', moduleKey: 'riyaz', label: 'Tuner Module', gujLabel: 'હાર્મોનિયમ ટ્યુનર', icon: 'options', color: '#059669', route: '/riyaz/tuner' },
   pdf_books: { key: 'pdf_books', moduleKey: 'pdf_books', label: 'PDF Books', gujLabel: 'પુસ્તકો', icon: 'document-text', color: '#B45309', route: '/pdf' },
   performance_lists: { key: 'performance_lists', moduleKey: 'performance_lists', label: 'Performance Lists', gujLabel: 'કાર્યક્રમ', icon: 'mic', color: '#4338CA', route: '/(tabs)/performance' },
   event_calendar: { key: 'event_calendar', moduleKey: 'event_calendar', label: 'Event Calendar', gujLabel: 'કાર્યક્રમ કેલેન્ડર', icon: 'calendar', color: '#DC2626', route: '/events' },
@@ -128,16 +130,16 @@ export default function HomeDashboardScreen() {
     setRefreshing(false);
   };
 
-  const savedShortcutKeys = safeJsonParse<string[]>(
+  const normalizedSavedKeys = safeJsonParse<string[]>(
     settings?.shortcutOrderJson,
     Object.keys(SHORTCUT_CATALOG)
-  );
+  ).filter((k) => k !== 'santvani_library');
   const hiddenShortcutKeys = new Set(
     safeJsonParse<string[]>(settings?.hiddenShortcutsJson, [])
   );
   const shortcutKeys = [
-    ...savedShortcutKeys,
-    ...Object.keys(SHORTCUT_CATALOG).filter((k) => !savedShortcutKeys.includes(k)),
+    ...normalizedSavedKeys,
+    ...Object.keys(SHORTCUT_CATALOG).filter((k) => !normalizedSavedKeys.includes(k)),
   ];
   const allAllowedShortcuts = shortcutKeys
     .map((k) => SHORTCUT_CATALOG[k])
@@ -194,6 +196,9 @@ export default function HomeDashboardScreen() {
   const greeting =
     hour < 12 ? 'શુભ પ્રભાત • Good Morning' : hour < 17 ? 'નમસ્તે • Good Afternoon' : 'શુભ સંધ્યા • Good Evening';
 
+  const isCompactPhone = width < 430;
+  const headerBtnSize = isCompactPhone ? 31 : 38;
+  const headerIconSize = isCompactPhone ? 16 : 19;
   const columns = width >= 720 ? 4 : 3;
   const tileWidthPct = `${Math.floor(100 / columns) - 2}%` as `${number}%`;
 
@@ -204,49 +209,101 @@ export default function HomeDashboardScreen() {
         refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={colors.primary} />}
       >
         {/* Top Studio Bar */}
-        <View style={styles.topRow}>
+        <View style={[styles.topRow, { gap: isCompactPhone ? 6 : 10 }]}>
           <View style={styles.brandRow}>
-            <View style={[styles.logoBadge, { backgroundColor: colors.indigo, borderColor: colors.gold }]}>
-              <Ionicons name="musical-notes" size={22} color={colors.gold} />
+            <View
+              style={[
+                styles.logoBadge,
+                {
+                  width: isCompactPhone ? 36 : 44,
+                  height: isCompactPhone ? 36 : 44,
+                  borderRadius: isCompactPhone ? 11 : 14,
+                  backgroundColor: colors.indigo,
+                  borderColor: colors.gold,
+                },
+              ]}
+            >
+              <Ionicons name="musical-notes" size={isCompactPhone ? 18 : 22} color={colors.gold} />
             </View>
-            <View>
-              <Text style={[styles.appName, { color: colors.text, fontFamily: gujaratiFontBold }]}>
+            <View style={{ flex: 1, minWidth: 0 }}>
+              <Text
+                numberOfLines={1}
+                adjustsFontSizeToFit
+                minimumFontScale={0.8}
+                style={[
+                  styles.appName,
+                  { fontSize: isCompactPhone ? 17 : 20, color: colors.text, fontFamily: gujaratiFontBold },
+                ]}
+              >
                 {getAppDisplayName(settings)}
               </Text>
-              <Text style={[styles.greeting, { color: colors.textSecondary, fontFamily: gujaratiFontRegular }]}>
+              <Text
+                numberOfLines={1}
+                style={[
+                  styles.greeting,
+                  { fontSize: isCompactPhone ? 10.5 : 12, color: colors.textSecondary, fontFamily: gujaratiFontRegular },
+                ]}
+              >
                 {greeting}
               </Text>
             </View>
           </View>
 
-          <View style={styles.topActions}>
+          <View style={[styles.topActions, { gap: isCompactPhone ? 5 : 8 }]}>
             {cloudUser?.role === 'admin' ? (
               <Pressable
                 onPress={() => router.push('/admin' as never)}
-                style={[styles.roundBtn, { backgroundColor: `${colors.primary}20`, borderColor: colors.primary }]}
+                style={[
+                  styles.roundBtn,
+                  {
+                    width: headerBtnSize,
+                    height: headerBtnSize,
+                    borderRadius: isCompactPhone ? 10 : 12,
+                    backgroundColor: `${colors.primary}20`,
+                    borderColor: colors.primary,
+                  },
+                ]}
                 accessibilityLabel="Admin Panel"
               >
-                <Ionicons name="shield-checkmark" size={18} color={colors.primary} />
+                <Ionicons name="shield-checkmark" size={headerIconSize} color={colors.primary} />
               </Pressable>
             ) : null}
             {canSearch ? (
               <Pressable
                 onPress={() => router.push('/search')}
-                style={[styles.roundBtn, { backgroundColor: colors.surface, borderColor: colors.border }]}
+                style={[
+                  styles.roundBtn,
+                  {
+                    width: headerBtnSize,
+                    height: headerBtnSize,
+                    borderRadius: isCompactPhone ? 10 : 12,
+                    backgroundColor: colors.surface,
+                    borderColor: colors.border,
+                  },
+                ]}
                 accessibilityLabel="Global Search"
               >
-                <Ionicons name="search" size={19} color={colors.text} />
+                <Ionicons name="search" size={headerIconSize} color={colors.text} />
               </Pressable>
             ) : null}
             {canDrive ? (
               <Pressable
                 onPress={() => router.push('/drive')}
-                style={[styles.roundBtn, { backgroundColor: colors.surface, borderColor: colors.border }]}
+                style={[
+                  styles.roundBtn,
+                  {
+                    width: headerBtnSize,
+                    height: headerBtnSize,
+                    borderRadius: isCompactPhone ? 10 : 12,
+                    backgroundColor: colors.surface,
+                    borderColor: colors.border,
+                  },
+                ]}
                 accessibilityLabel="Google Drive & Sync"
               >
                 <Ionicons
                   name={driveAccount ? 'cloud-done' : 'cloud-offline'}
-                  size={19}
+                  size={headerIconSize}
                   color={driveAccount ? colors.success : colors.textMuted}
                 />
               </Pressable>
@@ -254,22 +311,40 @@ export default function HomeDashboardScreen() {
             {canSettings ? (
               <Pressable
                 onPress={() => router.push('/settings')}
-                style={[styles.roundBtn, { backgroundColor: colors.surface, borderColor: colors.border }]}
+                style={[
+                  styles.roundBtn,
+                  {
+                    width: headerBtnSize,
+                    height: headerBtnSize,
+                    borderRadius: isCompactPhone ? 10 : 12,
+                    backgroundColor: colors.surface,
+                    borderColor: colors.border,
+                  },
+                ]}
                 accessibilityLabel="Settings"
               >
-                <Ionicons name="settings-outline" size={19} color={colors.text} />
+                <Ionicons name="settings-outline" size={headerIconSize} color={colors.text} />
               </Pressable>
             ) : null}
             <Pressable
               onPress={() => {
                 void toggleTheme();
               }}
-              style={[styles.roundBtn, { backgroundColor: colors.surface, borderColor: colors.border }]}
+              style={[
+                styles.roundBtn,
+                {
+                  width: headerBtnSize,
+                  height: headerBtnSize,
+                  borderRadius: isCompactPhone ? 10 : 12,
+                  backgroundColor: colors.surface,
+                  borderColor: colors.border,
+                },
+              ]}
               accessibilityLabel={isDark ? 'Switch to Light Mode' : 'Switch to Dark Mode'}
             >
               <Ionicons
                 name={isDark ? 'sunny' : 'moon'}
-                size={19}
+                size={headerIconSize}
                 color={isDark ? colors.gold : colors.primary}
               />
             </Pressable>
@@ -668,7 +743,7 @@ export default function HomeDashboardScreen() {
 const styles = StyleSheet.create({
   scrollContent: { padding: 16, paddingBottom: 40 },
   topRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 12 },
-  brandRow: { flexDirection: 'row', alignItems: 'center', gap: 10, flex: 1 },
+  brandRow: { flexDirection: 'row', alignItems: 'center', gap: 8, flex: 1, minWidth: 0 },
   logoBadge: {
     width: 44,
     height: 44,
@@ -676,10 +751,11 @@ const styles = StyleSheet.create({
     borderWidth: 1.5,
     alignItems: 'center',
     justifyContent: 'center',
+    flexShrink: 0,
   },
   appName: { fontSize: 20, fontWeight: '800' },
   greeting: { fontSize: 12, marginTop: 1 },
-  topActions: { flexDirection: 'row', gap: 8 },
+  topActions: { flexDirection: 'row', gap: 8, flexShrink: 0 },
   roundBtn: { width: 38, height: 38, borderRadius: 12, borderWidth: 1, alignItems: 'center', justifyContent: 'center' },
   syncStrip: {
     flexDirection: 'row',

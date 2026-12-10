@@ -973,3 +973,27 @@ CREATE TABLE IF NOT EXISTS saakhi_items (
 );
 CREATE INDEX IF NOT EXISTS idx_saakhi_items_type ON saakhi_items(verse_type, deleted_at);
 `;
+
+export const POSTER_ASSETS_TABLE_SQL = `
+CREATE TABLE IF NOT EXISTS poster_assets (
+  id TEXT PRIMARY KEY,
+  name TEXT NOT NULL,
+  asset_category TEXT NOT NULL DEFAULT 'clipart',
+  mime_type TEXT NOT NULL DEFAULT 'image/svg+xml',
+  file_name TEXT NOT NULL,
+  file_size_bytes INTEGER NOT NULL DEFAULT 0,
+  local_path TEXT,
+  svg_markup TEXT,
+  is_downloaded INTEGER NOT NULL DEFAULT 1,
+  tags_json TEXT NOT NULL DEFAULT '[]',
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  deleted_at TEXT,
+  version INTEGER NOT NULL DEFAULT 1,
+  sync_status TEXT NOT NULL DEFAULT 'pending',
+  cloud_file_id TEXT,
+  cloud_revision TEXT,
+  checksum TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_poster_assets_cat ON poster_assets(asset_category, deleted_at);
+`;

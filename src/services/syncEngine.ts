@@ -75,6 +75,7 @@ const ENTITY_TABLE_MAP: Partial<Record<RecordEntityType, string>> = {
   metronome_preset: 'metronome_presets',
   poster: 'posters',
   poster_template: 'poster_templates',
+  poster_asset: 'poster_assets',
   event_booking: 'event_bookings',
   taal_kit_item: 'taal_kit_items',
   saakhi_item: 'saakhi_items',
@@ -149,6 +150,7 @@ function getDriveFolderKeyForEntity(entityType: RecordEntityType, payloadJson?: 
   }
   if (entityType === 'poster') return 'posters.exportedPosters';
   if (entityType === 'poster_template') return 'posters.templates';
+  if (entityType === 'poster_asset') return 'posters.assets';
   return 'database.settings';
 }
 
@@ -826,7 +828,7 @@ class SyncEngine {
           payload.mimeType ||
           (op.entityType === 'pdf_book'
             ? 'application/pdf'
-            : op.entityType === 'poster'
+            : op.entityType === 'poster' || op.entityType === 'poster_asset'
               ? 'image/png'
               : payload.mediaType === 'video'
                 ? 'video/mp4'
@@ -1220,6 +1222,62 @@ class SyncEngine {
       return 'downloaded';
     }
 
+    if (entityType === 'poster_asset') {
+      const resolvedCloudId =
+        typeof p.cloudFileId === 'string' && p.cloudFileId ? p.cloudFileId : cloudFileId;
+      const exists = await db.getFirstAsync<{ id: string }>(
+        'SELECT id FROM poster_assets WHERE id = ? OR (cloud_file_id IS NOT NULL AND cloud_file_id = ?)',
+        [entityId, resolvedCloudId || '']
+      );
+      if (exists) {
+        await db.runAsync(
+          `UPDATE poster_assets SET
+             name = COALESCE(NULLIF(?, ''), name),
+             asset_category = COALESCE(NULLIF(?, ''), asset_category),
+             svg_markup = COALESCE(?, svg_markup),
+             cloud_file_id = COALESCE(cloud_file_id, ?),
+             sync_status = 'synced',
+             updated_at = ?
+           WHERE id = ?`,
+          [
+            String(p.name || ''),
+            String(p.assetCategory || ''),
+            typeof p.svgMarkup === 'string' ? p.svgMarkup : null,
+            resolvedCloudId,
+            String(p.updatedAt || updatedAt),
+            exists.id,
+          ]
+        );
+        return 'skipped';
+      }
+      const tags = Array.isArray(p.tags) ? p.tags : [String(p.assetCategory || 'clipart')];
+      const svgMarkup = typeof p.svgMarkup === 'string' ? p.svgMarkup : null;
+      await db.runAsync(
+        `INSERT OR IGNORE INTO poster_assets (
+          id, name, asset_category, mime_type, file_name, file_size_bytes,
+          local_path, svg_markup, is_downloaded, tags_json,
+          created_at, updated_at, version, sync_status, cloud_file_id, cloud_revision
+        ) VALUES (?, ?, ?, ?, ?, ?, NULL, ?, ?, ?, ?, ?, ?, 'synced', ?, ?)`,
+        [
+          entityId,
+          String(p.name || p.title || 'Poster Asset'),
+          String(p.assetCategory || 'clipart'),
+          String(p.mimeType || 'image/png'),
+          String(p.fileName || `${entityId}.png`),
+          Number(p.fileSizeBytes || 0),
+          svgMarkup,
+          svgMarkup ? 1 : 0,
+          JSON.stringify(tags),
+          String(p.createdAt || nowIso()),
+          String(p.updatedAt || updatedAt),
+          Number(p.version || 1),
+          resolvedCloudId,
+          cloudRevision,
+        ]
+      );
+      return 'downloaded';
+    }
+
     return 'skipped';
   }
 
@@ -1239,6 +1297,7 @@ class SyncEngine {
       { folderKey: 'database.performanceLists', entityType: 'performance_list' },
       { folderKey: 'database.events', entityType: 'event_booking' },
       { folderKey: 'database.taalKit', entityType: 'taal_kit_item' },
+      { folderKey: 'posters.assets', entityType: 'poster_asset' },
     ];
 
     for (const target of jsonTargets) {
@@ -1294,7 +1353,7 @@ class SyncEngine {
     // Discover media binaries uploaded directly into Google Drive's structured folders & parent/root folders
     const mediaFolderTargets: {
       folderKey: string;
-      entityType: 'pdf_book' | 'music_track' | 'taal_kit_item' | 'auto';
+      entityType: 'pdf_book' | 'music_track' | 'taal_kit_item' | 'poster_asset' | 'auto';
       subLabel: string;
     }[] = [
       { folderKey: 'pdfBooks.bhajanBooks', entityType: 'pdf_book', subLabel: 'Bhajan Books' },
@@ -1311,6 +1370,7 @@ class SyncEngine {
       { folderKey: 'taalKit.audio', entityType: 'taal_kit_item', subLabel: 'audio' },
       { folderKey: 'taalKit.video', entityType: 'taal_kit_item', subLabel: 'video' },
       { folderKey: 'taalKit', entityType: 'taal_kit_item', subLabel: 'audio' },
+      { folderKey: 'posters.assets', entityType: 'poster_asset', subLabel: 'clipart' },
       { folderKey: 'root', entityType: 'auto', subLabel: 'Drive Root' },
     ];
 
@@ -1331,7 +1391,7 @@ class SyncEngine {
         const lowerName = f.name.toLowerCase();
         const lowerMime = (f.mimeType || '').toLowerCase();
 
-        let resolvedType: 'pdf_book' | 'music_track' | 'taal_kit_item';
+        let resolvedType: 'pdf_book' | 'music_track' | 'taal_kit_item' | 'poster_asset';
         let resolvedSubLabel = target.subLabel;
 
         if (target.entityType === 'auto') {
@@ -1386,16 +1446,35 @@ class SyncEngine {
                   isDrmProtected: f.appProperties?.isDrmProtected === 'true',
                   categoryId: catId,
                 }
-              : {
-                  title: cleanTitle,
-                  taalName: f.appProperties?.taalName || 'Keherva',
-                  mediaType: resolvedSubLabel === 'video' ? 'video' : 'audio',
-                  mimeType: f.mimeType || (resolvedSubLabel === 'video' ? 'video/mp4' : 'audio/mpeg'),
-                  fileName: f.name,
-                  fileSizeBytes: Number(f.size || 0),
-                  isDrmProtected: true,
-                  categoryId: catId,
-                };
+              : resolvedType === 'poster_asset'
+                ? {
+                    name: cleanTitle,
+                    assetCategory:
+                      (f.appProperties?.assetCategory as string) ||
+                      (/frame|border/i.test(lowerName)
+                        ? 'frame'
+                        : /calli|font|title|guj/i.test(lowerName)
+                          ? 'calligraphy'
+                          : /bg|back|mandala/i.test(lowerName)
+                            ? 'background'
+                            : /yt|insta|fb|social|whatsapp|live/i.test(lowerName)
+                              ? 'social'
+                              : 'clipart'),
+                    mimeType: f.mimeType || (lowerName.endsWith('.svg') ? 'image/svg+xml' : 'image/png'),
+                    fileName: f.name,
+                    fileSizeBytes: Number(f.size || 0),
+                    tags: ['drive', resolvedSubLabel],
+                  }
+                : {
+                    title: cleanTitle,
+                    taalName: f.appProperties?.taalName || 'Keherva',
+                    mediaType: resolvedSubLabel === 'video' ? 'video' : 'audio',
+                    mimeType: f.mimeType || (resolvedSubLabel === 'video' ? 'video/mp4' : 'audio/mpeg'),
+                    fileName: f.name,
+                    fileSizeBytes: Number(f.size || 0),
+                    isDrmProtected: true,
+                    categoryId: catId,
+                  };
 
         const outcome = await this.applyPulledEntityRecord(
           resolvedType,
@@ -1518,6 +1597,7 @@ class SyncEngine {
       'performance_list',
       'performance_list_item',
       'event_booking',
+      'poster_asset',
     ];
     const readableTypes = entityTypes.filter((entityType) => canUserSyncEntity(entityType, 'read'));
     const fetched = await Promise.all(

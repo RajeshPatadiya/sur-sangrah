@@ -1,8 +1,8 @@
 import React, { useState } from 'react';
-import { Animated, Image, Pressable, StyleSheet, Text, View } from 'react-native';
+import { Animated, Image, Platform, Pressable, StyleSheet, Text, View } from 'react-native';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import { Ionicons } from '@expo/vector-icons';
-import Svg, { Polygon } from 'react-native-svg';
+import Svg, { Polygon, SvgXml } from 'react-native-svg';
 import {
   PosterMotifSvg,
   PosterQrStickerSvg,
@@ -35,6 +35,22 @@ function getFilterOverlay(filter?: PosterLayer['photoFilter']): string | null {
       return 'rgba(15, 23, 42, 0.45)';
     default:
       return null;
+  }
+}
+
+function extractInlineSvgXml(uri: string): string | null {
+  if (!uri.startsWith('data:image/svg+xml')) return null;
+  const commaIdx = uri.indexOf(',');
+  if (commaIdx < 0) return null;
+  const header = uri.slice(0, commaIdx);
+  const body = uri.slice(commaIdx + 1);
+  if (header.includes(';base64')) {
+    return null;
+  }
+  try {
+    return decodeURIComponent(body);
+  } catch {
+    return body;
   }
 }
 
@@ -288,15 +304,24 @@ export function InteractivePosterLayer({
                   : null,
               ]}
             >
-              <Image
-                source={{ uri: layer.imageUri }}
-                style={{
-                  width: '100%',
-                  height: '100%',
-                  resizeMode: layer.cropMode === 'contain' ? 'contain' : 'cover',
-                  borderRadius: layer.cropMode === 'polaroid' ? 4 : undefined,
-                }}
-              />
+              {Platform.OS !== 'web' && extractInlineSvgXml(layer.imageUri) ? (
+                <SvgXml
+                  xml={extractInlineSvgXml(layer.imageUri)!}
+                  width="100%"
+                  height="100%"
+                  preserveAspectRatio={layer.cropMode === 'cover' ? 'xMidYMid slice' : 'xMidYMid meet'}
+                />
+              ) : (
+                <Image
+                  source={{ uri: layer.imageUri }}
+                  style={{
+                    width: '100%',
+                    height: '100%',
+                    resizeMode: layer.cropMode === 'contain' ? 'contain' : 'cover',
+                    borderRadius: layer.cropMode === 'polaroid' ? 4 : undefined,
+                  }}
+                />
+              )}
               {filterTint ? (
                 <View
                   pointerEvents="none"

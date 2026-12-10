@@ -220,6 +220,7 @@ export const googleDriveApi: DriveClient = {
       ['posters.templates', config.posters.templates],
       ['posters.drafts', config.posters.drafts],
       ['posters.exportedPosters', config.posters.exportedPosters],
+      ['posters.assets', config.posters.assets || 'Poster Assets'],
     ];
     for (const [key, name] of posterSubs) {
       await saveMapping(key, name, 'posters', await ensureFolder(name, postersId));

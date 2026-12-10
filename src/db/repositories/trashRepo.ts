@@ -20,6 +20,7 @@ export type TrashEntityType =
   | 'event_booking'
   | 'taal_kit_item'
   | 'saakhi_item'
+  | 'poster_asset'
   | 'riyaz_routine'
   | 'riyaz_session'
   | 'practice_recording'
@@ -62,6 +63,7 @@ const TRASH_SPECS: TrashTableSpec[] = [
   { entityType: 'event_booking', table: 'event_bookings', moduleLabel: 'Program / Event', titleCol: 'title', subtitleCol: 'event_date', driveFolderKey: 'database.events' },
   { entityType: 'taal_kit_item', table: 'taal_kit_items', moduleLabel: 'Taal Kit', titleCol: 'title', subtitleCol: 'taal_name', fileCol: 'local_path', driveFolderKey: 'taalKit.audio' },
   { entityType: 'saakhi_item', table: 'saakhi_items', moduleLabel: 'Saakhi / Doha / Chhaand', titleCol: 'title', subtitleCol: 'verse_type', driveFolderKey: 'database.bhajans' },
+  { entityType: 'poster_asset', table: 'poster_assets', moduleLabel: 'Poster Studio Asset', titleCol: 'name', subtitleCol: 'asset_category', fileCol: 'local_path', driveFolderKey: 'posters.assets' },
   { entityType: 'riyaz_routine', table: 'riyaz_routines', moduleLabel: 'Riyaz Routine', titleCol: 'title', subtitleCol: 'focus_type', driveFolderKey: 'database.settings' },
   { entityType: 'riyaz_session', table: 'riyaz_sessions', moduleLabel: 'Riyaz Session', titleCol: 'title', subtitleCol: 'focus_type', driveFolderKey: 'database.settings' },
   { entityType: 'practice_recording', table: 'practice_recordings', moduleLabel: 'Practice Recording', titleCol: 'title', subtitleCol: 'raag_name', fileCol: 'local_path', driveFolderKey: 'musicLibrary.audio' },

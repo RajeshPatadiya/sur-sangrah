@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
+  Image,
   Linking,
   Modal,
   Platform,
@@ -10,6 +11,7 @@ import {
   StyleSheet,
   Text,
   TextInput,
+  useWindowDimensions,
   View,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
@@ -19,27 +21,51 @@ import { LinearGradient } from 'expo-linear-gradient';
 import * as MediaLibrary from 'expo-media-library';
 import * as Sharing from 'expo-sharing';
 import { router, useLocalSearchParams } from 'expo-router';
+import { CompactDropdown } from '@/components/CompactDropdown';
 import { InteractivePosterLayer } from '@/components/poster/InteractivePosterLayer';
 import { PosterMotifSvg, PosterQrStickerSvg } from '@/components/poster/PosterMotifSvg';
 import { Chip, PrimaryButton } from '@/components/ui';
 import { activityRepo } from '@/db/repositories/activityRepo';
+import { posterAssetRepo } from '@/db/repositories/posterAssetRepo';
 import { posterRepo } from '@/db/repositories/posterRepo';
+import { syncRepo } from '@/db/repositories/syncRepo';
+import { googleDriveApi } from '@/services/googleDriveApi';
 import { getGujaratiPanchangForYmd } from '@/services/gujaratiPanchang';
 import {
+  AI_ENGINE_OPTIONS,
+  applyAiEnhancementToExistingLayers,
   buildDevotionalPrompt,
   buildThemedPosterPreset,
   DEVOTIONAL_AI_PROMPTS,
+  generateAiGujaratiPosterCopy,
   generatePosterBackdropWithAi,
+  POSTER_MOOD_OPTIONS,
+  type AiPosterEngineId,
+  type PosterMoodId,
   type PosterThemePresetId,
 } from '@/services/posterAiService';
 import { secureBackendCredentials } from '@/services/storageBackends/secureBackendCredentials';
+import { syncEngine } from '@/services/syncEngine';
 import { useAppStore } from '@/stores/useAppStore';
 import { useTheme } from '@/theme/ThemeProvider';
-import type { PosterEventFields, PosterFormatId, PosterLayer } from '@/types/models';
+import type {
+  PosterAsset,
+  PosterAssetCategory,
+  PosterEventFields,
+  PosterFormatId,
+  PosterLayer,
+  PosterTemplate,
+} from '@/types/models';
 import { confirmAction } from '@/utils/confirmDialog';
 import { safeJsonParse } from '@/utils/format';
 import { generateUUID } from '@/utils/id';
-import { copyPickedFileToAppStorage } from '@/utils/platformFile';
+import {
+  copyPickedFileToAppStorage,
+  copyTextToClipboardOrShare,
+  getDocumentFileUri,
+  localFileExists,
+  readFileTextCrossPlatform,
+} from '@/utils/platformFile';
 import { capturePosterSnapshot } from '@/utils/posterCapture';
 import {
   alignPosterLayer,
@@ -52,7 +78,16 @@ import {
 } from '@/utils/posterHistory';
 
 type StudioTab = 'design' | 'bg' | 'text' | 'art' | 'photo' | 'controls';
-type ArtCategory = 'devotional' | 'shapes' | 'social';
+type ArtSourceFilter =
+  | 'drive_all'
+  | 'drive_clipart'
+  | 'drive_social'
+  | 'drive_calligraphy'
+  | 'drive_background'
+  | 'drive_frame'
+  | 'devotional'
+  | 'shapes'
+  | 'social';
 
 const POSTER_FORMATS: Record<
   PosterFormatId,
@@ -151,7 +186,10 @@ const DEFAULT_EVENT_FIELDS: PosterEventFields = {
 
 export default function PosterEditorScreen() {
   const { templateId, posterId } = useLocalSearchParams<{ templateId?: string; posterId?: string }>();
+  const { width, height } = useWindowDimensions();
+  const isCompactPhone = width < 430;
   const { colors } = useTheme();
+  const dataRevision = useAppStore((s) => s.dataRevision);
   const bumpRevision = useAppStore((s) => s.bumpRevision);
   const canvasRef = useRef<React.ComponentRef<typeof View>>(null);
 
@@ -172,7 +210,12 @@ export default function PosterEditorScreen() {
   const [eventFields, setEventFields] = useState<PosterEventFields>(DEFAULT_EVENT_FIELDS);
 
   const [activeTab, setActiveTab] = useState<StudioTab>('design');
-  const [artCat, setArtCat] = useState<ArtCategory>('devotional');
+  const [selectedDesignKey, setSelectedDesignKey] = useState<string>('preset:ramapir_santvani');
+  const [artSource, setArtSource] = useState<ArtSourceFilter>('drive_all');
+  const [driveAssets, setDriveAssets] = useState<PosterAsset[]>([]);
+  const [savedTemplates, setSavedTemplates] = useState<PosterTemplate[]>([]);
+  const [syncingAssets, setSyncingAssets] = useState(false);
+  const [downloadingAssetId, setDownloadingAssetId] = useState<string | null>(null);
   const [showGrid, setShowGrid] = useState(false);
   const [exportingSnapshot, setExportingSnapshot] = useState(false);
   const [canvasLayout, setCanvasLayout] = useState({ width: 320, height: 400 });
@@ -182,11 +225,15 @@ export default function PosterEditorScreen() {
   const [layersModal, setLayersModal] = useState(false);
   const [exportModal, setExportModal] = useState(false);
 
+  const [aiMode, setAiMode] = useState<'new' | 'enhance'>('enhance');
+  const [aiEngine, setAiEngine] = useState<AiPosterEngineId>('inhouse');
+  const [aiMoodId, setAiMoodId] = useState<PosterMoodId>('saffron_royale');
   const [aiPresetId, setAiPresetId] = useState<PosterThemePresetId>('ramapir_santvani');
   const [aiPrompt, setAiPrompt] = useState('');
   const [aiBusy, setAiBusy] = useState(false);
   const [inspireIdx, setInspireIdx] = useState(0);
   const [openAiKey, setOpenAiKey] = useState('');
+  const [geminiKey, setGeminiKey] = useState('');
 
   const commitState = useCallback(
     (updater: (prev: PosterHistoryState['present']) => PosterHistoryState['present']) => {
@@ -219,8 +266,22 @@ export default function PosterEditorScreen() {
     return () => window.removeEventListener('keydown', onKey);
   }, [handleUndo, handleRedo]);
 
+  const refreshAssetsAndTemplates = useCallback(async () => {
+    const [assets, tpls] = await Promise.all([
+      posterAssetRepo.listAssets().catch(() => [] as PosterAsset[]),
+      posterRepo.listTemplates().catch(() => [] as PosterTemplate[]),
+    ]);
+    setDriveAssets(assets);
+    setSavedTemplates(tpls);
+  }, []);
+
+  useEffect(() => {
+    void Promise.resolve().then(refreshAssetsAndTemplates);
+  }, [refreshAssetsAndTemplates, dataRevision]);
+
   useEffect(() => {
     secureBackendCredentials.getOpenAiApiKey().then(setOpenAiKey).catch(() => undefined);
+    secureBackendCredentials.getGeminiApiKey().then(setGeminiKey).catch(() => undefined);
     (async () => {
       if (posterId) {
         const existing = await posterRepo.getPosterById(posterId);
@@ -524,28 +585,203 @@ export default function PosterEditorScreen() {
     setTitle(`${built.updatedFields.posterThemeName || 'Devotional'} Poster`);
   };
 
-  const handleGenerateAiPoster = async (useOpenAiApi: boolean) => {
+  const applySavedTemplateByKey = (designKey: string) => {
+    setSelectedDesignKey(designKey);
+    if (designKey.startsWith('preset:')) {
+      const pid = designKey.replace('preset:', '') as PosterThemePresetId;
+      setAiPresetId(pid);
+      applyThemePreset(pid);
+      return;
+    }
+    if (designKey.startsWith('tpl:')) {
+      const tid = designKey.replace('tpl:', '');
+      const tpl = savedTemplates.find((t) => t.id === tid);
+      if (!tpl) return;
+      commitState(() => ({
+        formatId: tpl.formatId,
+        gradient: tpl.gradientColors,
+        layers: safeJsonParse<PosterLayer[]>(tpl.layersJson, []),
+      }));
+      setEventFields(safeJsonParse<PosterEventFields>(tpl.defaultEventFieldsJson, DEFAULT_EVENT_FIELDS));
+      setTitle(tpl.name);
+      setCategory(tpl.category);
+    }
+  };
+
+  const addDriveAssetToCanvas = async (asset: PosterAsset) => {
+    let resolvedUri: string | null = null;
+    try {
+      if (asset.svgMarkup) {
+        resolvedUri = `data:image/svg+xml;utf8,${encodeURIComponent(asset.svgMarkup)}`;
+      } else if (asset.localPath && (Platform.OS === 'web' || localFileExists(asset.localPath))) {
+        if (asset.mimeType.includes('svg') || asset.fileName.toLowerCase().endsWith('.svg')) {
+          const xml = await readFileTextCrossPlatform(asset.localPath).catch(() => null);
+          resolvedUri = xml && xml.includes('<svg') ? `data:image/svg+xml;utf8,${encodeURIComponent(xml)}` : asset.localPath;
+        } else {
+          resolvedUri = asset.localPath;
+        }
+      } else if (asset.cloudFileId) {
+        setDownloadingAssetId(asset.id);
+        const destUri = getDocumentFileUri('poster_assets', asset.fileName);
+        const dlPath = await googleDriveApi.downloadFileToLocal(asset.cloudFileId, destUri);
+        await posterAssetRepo.markDownloaded(asset.id, dlPath);
+        setDriveAssets((prev) =>
+          prev.map((a) => (a.id === asset.id ? { ...a, localPath: dlPath, isDownloaded: true } : a))
+        );
+        if (asset.mimeType.includes('svg') || asset.fileName.toLowerCase().endsWith('.svg')) {
+          const xml = await readFileTextCrossPlatform(dlPath).catch(() => null);
+          resolvedUri = xml && xml.includes('<svg') ? `data:image/svg+xml;utf8,${encodeURIComponent(xml)}` : dlPath;
+        } else {
+          resolvedUri = dlPath;
+        }
+      }
+    } catch (err) {
+      Alert.alert(
+        'Drive Asset Unavailable',
+        err instanceof Error ? err.message : 'Unable to download asset from Google Drive.'
+      );
+      return;
+    } finally {
+      setDownloadingAssetId(null);
+    }
+
+    if (!resolvedUri) {
+      Alert.alert('Missing File', 'Asset file is not cached offline and has no Drive file ID.');
+      return;
+    }
+
+    const isBg = asset.assetCategory === 'background';
+    const isFrame = asset.assetCategory === 'frame';
+    const isBanner = asset.assetCategory === 'calligraphy' || asset.assetCategory === 'social';
+    const id = generateUUID();
+    commitState((prev) => ({
+      ...prev,
+      layers: [
+        ...prev.layers,
+        {
+          id,
+          type: 'image',
+          name: asset.name,
+          x: isBg ? 0 : isFrame ? 2 : isBanner ? 14 : 32,
+          y: isBg ? 0 : isFrame ? 2 : isBanner ? 16 : 36,
+          width: isBg ? 100 : isFrame ? 96 : isBanner ? 72 : 34,
+          height: isBg ? 100 : isFrame ? 96 : isBanner ? 16 : 24,
+          rotation: 0,
+          opacity: isBg ? 0.85 : 1,
+          visible: true,
+          zIndex: isBg ? 0 : nextZ(),
+          imageUri: resolvedUri!,
+          cropMode: isBg ? 'cover' : 'contain',
+        },
+      ],
+    }));
+    setSelectedLayerId(id);
+  };
+
+  const handleSyncAssetsFromDrive = async () => {
+    if (!(await syncRepo.getDriveAccount())) {
+      Alert.alert('Connect Google Drive', 'Connect Google Drive in Cloud Storage & Sync to sync Posters/Poster Assets.');
+      return;
+    }
+    setSyncingAssets(true);
+    try {
+      await syncEngine.runSyncNow({ bypassNetworkCheck: true });
+      await refreshAssetsAndTemplates();
+    } catch (err) {
+      Alert.alert('Sync Failed', err instanceof Error ? err.message : 'Unable to sync Poster Assets.');
+    } finally {
+      setSyncingAssets(false);
+    }
+  };
+
+  const handleRunAiStudioAction = async (
+    action: 'create_new' | 'enhance_backdrop' | 'enhance_copy' | 'enhance_full'
+  ) => {
+    if (aiEngine === 'canva') {
+      const promptBrief = buildDevotionalPrompt(aiPresetId, eventFields, aiPrompt);
+      const briefText = `${promptBrief}\nTitle: ${eventFields.programTitle}\nArtist: ${eventFields.artistName}\nDate: ${eventFields.eventDate} (${eventFields.tithi || eventFields.gujaratiDate})\nVenue: ${eventFields.venue}`;
+      await copyTextToClipboardOrShare(briefText, 'Canva AI Poster Brief');
+      await Linking.openURL('https://www.canva.com/create/posters/');
+      return;
+    }
+
     setAiBusy(true);
     try {
-      if (useOpenAiApi && openAiKey.trim()) {
+      if (aiEngine === 'chatgpt' && openAiKey.trim()) {
         await secureBackendCredentials.saveOpenAiApiKey(openAiKey.trim());
       }
-      const res = await generatePosterBackdropWithAi({
+      if (aiEngine === 'gemini' && geminiKey.trim()) {
+        await secureBackendCredentials.saveGeminiApiKey(geminiKey.trim());
+      }
+
+      if (action === 'create_new') {
+        const res = await generatePosterBackdropWithAi({
+          presetId: aiPresetId,
+          customPrompt: aiPrompt,
+          fields: eventFields,
+          engine: aiEngine,
+          moodId: aiMoodId,
+        });
+        applyThemePreset(aiPresetId, res.imageUri);
+        commitState((prev) => ({ ...prev, gradient: res.gradient }));
+        setAiModal(false);
+        Alert.alert(
+          'AI Poster Created',
+          `Generated fresh "${aiEngine.toUpperCase()}" layout & backdrop.`
+        );
+        return;
+      }
+
+      const [backdropRes, copyRes] = await Promise.all([
+        action === 'enhance_backdrop' || action === 'enhance_full'
+          ? generatePosterBackdropWithAi({
+              presetId: aiPresetId,
+              customPrompt: aiPrompt,
+              fields: eventFields,
+              engine: aiEngine,
+              moodId: aiMoodId,
+            })
+          : Promise.resolve(null),
+        action === 'enhance_copy' || action === 'enhance_full'
+          ? generateAiGujaratiPosterCopy({
+              presetId: aiPresetId,
+              fields: eventFields,
+              customPrompt: aiPrompt,
+              engine: aiEngine,
+            })
+          : Promise.resolve(null),
+      ]);
+
+      const enhanced = applyAiEnhancementToExistingLayers(layers, {
         presetId: aiPresetId,
-        customPrompt: aiPrompt,
-        fields: eventFields,
-        useOpenAiApi,
+        moodId: aiMoodId,
+        backdropUri: backdropRes?.imageUri,
+        copy: copyRes ?? undefined,
+        harmonizeColors: true,
       });
-      applyThemePreset(aiPresetId, res.imageUri);
+
+      commitState((prev) => ({
+        ...prev,
+        gradient: enhanced.gradient,
+        layers: enhanced.layers,
+      }));
+      if (copyRes) {
+        setEventFields((prev) => ({
+          ...prev,
+          heading: copyRes.heading,
+          programTitle: copyRes.programTitle,
+          subtitle: copyRes.subtitle,
+        }));
+      }
       setAiModal(false);
       Alert.alert(
-        res.usedOpenAi ? 'ChatGPT / DALL-E Art Ready' : 'In-House AI Theme Applied',
-        res.usedOpenAi
-          ? 'Generated HD AI artwork with OpenAI Image API and arranged devotional layers.'
-          : 'Generated devotional mandala backdrop with editable studio layers.'
+        'Existing Poster Enhanced',
+        copyRes?.socialCaption
+          ? `Your photos/logos were preserved!\n\nSuggested Share Caption:\n${copyRes.socialCaption}`
+          : 'Backdrop and devotional color accents were upgraded while keeping all existing layers intact.'
       );
     } catch (err) {
-      Alert.alert('AI Image Error', err instanceof Error ? err.message : 'Unable to generate AI image.');
+      Alert.alert('AI Studio Error', err instanceof Error ? err.message : 'Unable to run AI enhancement.');
     } finally {
       setAiBusy(false);
     }
@@ -729,73 +965,159 @@ export default function PosterEditorScreen() {
   };
 
   const fmt = POSTER_FORMATS[formatId];
+  const availCanvasW = Math.max(210, width - (isCompactPhone ? 20 : 40));
+  const maxStageH = Math.max(200, Math.min(height * (isCompactPhone ? 0.38 : 0.5), 540));
+  const responsiveCanvasW = Math.min(
+    availCanvasW,
+    maxStageH * fmt.ratio,
+    formatId === 'fb_landscape' ? 460 : 380
+  );
+
+  const designOptions = [
+    ...DEVOTIONAL_AI_PROMPTS.map((p) => ({
+      value: `preset:${p.id}`,
+      label: p.label,
+      subtitle: p.gujTitle,
+      icon: 'sparkles-outline' as const,
+    })),
+    ...savedTemplates.map((tpl) => ({
+      value: `tpl:${tpl.id}`,
+      label: tpl.name,
+      subtitle: `${POSTER_FORMATS[tpl.formatId]?.short || tpl.formatId} • Saved Template`,
+      icon: 'albums-outline' as const,
+    })),
+  ];
+
+  const formatOptions = (Object.keys(POSTER_FORMATS) as PosterFormatId[]).map((fid) => ({
+    value: fid,
+    label: POSTER_FORMATS[fid].short,
+    subtitle: POSTER_FORMATS[fid].label,
+    icon: 'resize-outline' as const,
+  }));
+
+  const filteredDriveAssets =
+    artSource === 'drive_all'
+      ? driveAssets
+      : artSource.startsWith('drive_')
+        ? driveAssets.filter((a) => a.assetCategory === (artSource.replace('drive_', '') as PosterAssetCategory))
+        : [];
 
   return (
     <SafeAreaView style={{ flex: 1, backgroundColor: '#0A0B14' }} edges={['top', 'bottom']}>
-      {/* Top Studio Bar matching Canva / Adobe Express / PosterMaker */}
-      <View style={styles.topBar}>
-        <Pressable
-          onPress={() => {
-            if (router.canGoBack()) router.back();
-            else router.replace('/poster');
-          }}
-          style={styles.topIconBtn}
-        >
-          <Ionicons name="arrow-back" size={20} color="#F8FAFC" />
-        </Pressable>
+      {/* Responsive Top Studio Bar — never overflows on compact phones (e.g. iPhone 12 390px) */}
+      <View style={styles.topBarWrapper}>
+        <View style={styles.topBar}>
+          <Pressable
+            onPress={() => {
+              if (router.canGoBack()) router.back();
+              else router.replace('/poster');
+            }}
+            style={[styles.topIconBtn, isCompactPhone && styles.topIconBtnCompact]}
+          >
+            <Ionicons name="arrow-back" size={isCompactPhone ? 18 : 20} color="#F8FAFC" />
+          </Pressable>
 
-        <View style={{ flex: 1, marginHorizontal: 6 }}>
-          <TextInput
-            value={title}
-            onChangeText={setTitle}
-            placeholder="Poster Name"
-            placeholderTextColor="#64748B"
-            style={styles.titleInputInline}
-          />
-          <Text style={styles.topSubText}>
-            {fmt.short} • {layers.length} layers
-          </Text>
+          <View style={{ flex: 1, minWidth: 0, marginHorizontal: 4 }}>
+            <TextInput
+              value={title}
+              onChangeText={setTitle}
+              placeholder="Poster Name"
+              placeholderTextColor="#64748B"
+              style={styles.titleInputInline}
+            />
+            <Text numberOfLines={1} style={styles.topSubText}>
+              {fmt.short} • {layers.length} layers
+            </Text>
+          </View>
+
+          {!isCompactPhone ? (
+            <>
+              <Pressable
+                onPress={handleUndo}
+                disabled={history.past.length === 0}
+                style={[styles.topIconBtn, history.past.length === 0 && { opacity: 0.35 }]}
+              >
+                <Ionicons name="arrow-undo" size={18} color="#F8FAFC" />
+              </Pressable>
+              <Pressable
+                onPress={handleRedo}
+                disabled={history.future.length === 0}
+                style={[styles.topIconBtn, history.future.length === 0 && { opacity: 0.35 }]}
+              >
+                <Ionicons name="arrow-redo" size={18} color="#F8FAFC" />
+              </Pressable>
+              <Pressable
+                onPress={() => setShowGrid((g) => !g)}
+                style={[styles.topIconBtn, showGrid && { backgroundColor: '#4338CA' }]}
+              >
+                <Ionicons name="grid-outline" size={17} color={showGrid ? '#FCD34D' : '#CBD5E1'} />
+              </Pressable>
+              <Pressable onPress={() => setLayersModal(true)} style={styles.topIconBtn}>
+                <Ionicons name="layers-outline" size={18} color="#F8FAFC" />
+              </Pressable>
+            </>
+          ) : (
+            <Pressable
+              onPress={() => {
+                setAiMode(layers.length > 0 ? 'enhance' : 'new');
+                setAiModal(true);
+              }}
+              style={[styles.topIconBtn, styles.topIconBtnCompact, { backgroundColor: '#6D28D9' }]}
+            >
+              <Ionicons name="sparkles" size={15} color="#FDE047" />
+            </Pressable>
+          )}
+
+          <Pressable onPress={handleSaveDraft} style={[styles.savePill, isCompactPhone && styles.savePillCompact, { backgroundColor: '#1E293B' }]}>
+            <Ionicons name="save-outline" size={14} color="#FDE68A" />
+            <Text style={styles.savePillText}>Save</Text>
+          </Pressable>
+
+          <Pressable onPress={() => setExportModal(true)} style={[styles.savePill, isCompactPhone && styles.savePillCompact, { backgroundColor: '#7C3AED' }]}>
+            <Ionicons name="share-social" size={14} color="#FFFFFF" />
+            <Text style={styles.savePillText}>Share</Text>
+          </Pressable>
         </View>
 
-        <Pressable
-          onPress={handleUndo}
-          disabled={history.past.length === 0}
-          style={[styles.topIconBtn, history.past.length === 0 && { opacity: 0.35 }]}
-        >
-          <Ionicons name="arrow-undo" size={18} color="#F8FAFC" />
-        </Pressable>
-        <Pressable
-          onPress={handleRedo}
-          disabled={history.future.length === 0}
-          style={[styles.topIconBtn, history.future.length === 0 && { opacity: 0.35 }]}
-        >
-          <Ionicons name="arrow-redo" size={18} color="#F8FAFC" />
-        </Pressable>
-
-        <Pressable
-          onPress={() => setShowGrid((g) => !g)}
-          style={[styles.topIconBtn, showGrid && { backgroundColor: '#4338CA' }]}
-        >
-          <Ionicons name="grid-outline" size={17} color={showGrid ? '#FCD34D' : '#CBD5E1'} />
-        </Pressable>
-
-        <Pressable onPress={() => setLayersModal(true)} style={styles.topIconBtn}>
-          <Ionicons name="layers-outline" size={18} color="#F8FAFC" />
-        </Pressable>
-
-        <Pressable onPress={handleSaveDraft} style={[styles.savePill, { backgroundColor: '#1E293B' }]}>
-          <Ionicons name="save-outline" size={14} color="#FDE68A" />
-          <Text style={styles.savePillText}>Save</Text>
-        </Pressable>
-
-        <Pressable onPress={() => setExportModal(true)} style={[styles.savePill, { backgroundColor: '#7C3AED' }]}>
-          <Ionicons name="share-social" size={14} color="#FFFFFF" />
-          <Text style={styles.savePillText}>Share</Text>
-        </Pressable>
+        {isCompactPhone ? (
+          <View style={styles.compactToolStrip}>
+            <Pressable
+              onPress={handleUndo}
+              disabled={history.past.length === 0}
+              style={[styles.compactToolBtn, history.past.length === 0 && { opacity: 0.35 }]}
+            >
+              <Ionicons name="arrow-undo" size={15} color="#E2E8F0" />
+              <Text style={styles.compactToolTxt}>Undo</Text>
+            </Pressable>
+            <Pressable
+              onPress={handleRedo}
+              disabled={history.future.length === 0}
+              style={[styles.compactToolBtn, history.future.length === 0 && { opacity: 0.35 }]}
+            >
+              <Ionicons name="arrow-redo" size={15} color="#E2E8F0" />
+              <Text style={styles.compactToolTxt}>Redo</Text>
+            </Pressable>
+            <Pressable
+              onPress={() => setShowGrid((g) => !g)}
+              style={[styles.compactToolBtn, showGrid && { backgroundColor: '#312E81' }]}
+            >
+              <Ionicons name="grid-outline" size={14} color={showGrid ? '#FCD34D' : '#CBD5E1'} />
+              <Text style={[styles.compactToolTxt, showGrid && { color: '#FCD34D' }]}>Grid</Text>
+            </Pressable>
+            <Pressable onPress={() => setLayersModal(true)} style={styles.compactToolBtn}>
+              <Ionicons name="layers-outline" size={14} color="#E2E8F0" />
+              <Text style={styles.compactToolTxt}>Layers</Text>
+            </Pressable>
+            <Pressable onPress={() => setEventModal(true)} style={styles.compactToolBtn}>
+              <Ionicons name="calendar-outline" size={14} color="#FDE68A" />
+              <Text style={[styles.compactToolTxt, { color: '#FDE68A' }]}>Tithi</Text>
+            </Pressable>
+          </View>
+        ) : null}
       </View>
 
       {/* Main Interactive Studio Canvas Viewport */}
-      <View style={styles.stageViewport}>
+      <View style={[styles.stageViewport, isCompactPhone && { padding: 8 }]}>
         <Pressable
           onPress={() => setSelectedLayerId(null)}
           style={{ width: '100%', alignItems: 'center', justifyContent: 'center' }}
@@ -812,8 +1134,8 @@ export default function PosterEditorScreen() {
             style={[
               styles.canvas,
               {
+                width: responsiveCanvasW,
                 aspectRatio: fmt.ratio,
-                maxWidth: formatId === 'ig_story' ? 245 : formatId === 'fb_landscape' ? 400 : 335,
               },
             ]}
           >
@@ -898,27 +1220,42 @@ export default function PosterEditorScreen() {
       )}
 
       {/* Contextual Inspector Tray above Bottom Dock */}
-      <View style={styles.inspectorTray}>
+      <View style={[styles.inspectorTray, { maxHeight: isCompactPhone ? 185 : 210 }]}>
         <ScrollView horizontal={false} nestedScrollEnabled contentContainerStyle={{ paddingHorizontal: 12, paddingVertical: 8 }}>
           {activeTab === 'design' ? (
             <View style={{ gap: 8 }}>
-              <View style={{ flexDirection: 'row', gap: 6, flexWrap: 'wrap' }}>
-                {DEVOTIONAL_AI_PROMPTS.map((p) => (
-                  <Chip key={p.id} label={p.label} selected={false} onPress={() => applyThemePreset(p.id)} />
-                ))}
+              <View style={{ flexDirection: 'row', gap: 8 }}>
+                <View style={{ flex: 1.35, minWidth: 0 }}>
+                  <CompactDropdown
+                    label="Template / Theme"
+                    modalTitle="Choose Devotional Template"
+                    selectedValue={selectedDesignKey}
+                    options={designOptions}
+                    onSelect={applySavedTemplateByKey}
+                  />
+                </View>
+                <View style={{ flex: 1, minWidth: 0 }}>
+                  <CompactDropdown
+                    label="Size"
+                    modalTitle="Poster Canvas Ratio"
+                    selectedValue={formatId}
+                    options={formatOptions}
+                    onSelect={(fid) => commitState((prev) => ({ ...prev, formatId: fid as PosterFormatId }))}
+                  />
+                </View>
               </View>
               <ScrollView horizontal showsHorizontalScrollIndicator={false}>
                 <View style={{ flexDirection: 'row', gap: 6 }}>
-                  {(Object.keys(POSTER_FORMATS) as PosterFormatId[]).map((fid) => (
-                    <Chip
-                      key={fid}
-                      label={POSTER_FORMATS[fid].short}
-                      selected={formatId === fid}
-                      onPress={() => commitState((prev) => ({ ...prev, formatId: fid }))}
-                    />
-                  ))}
                   <Chip label="Event Panchang Card" selected={false} onPress={() => setEventModal(true)} />
-                  <Chip label="AI Studio" selected={false} onPress={() => setAiModal(true)} />
+                  <Chip
+                    label="AI Studio ✨"
+                    selected={false}
+                    color="#7C3AED"
+                    onPress={() => {
+                      setAiMode(layers.length > 0 ? 'enhance' : 'new');
+                      setAiModal(true);
+                    }}
+                  />
                 </View>
               </ScrollView>
             </View>
@@ -1018,26 +1355,20 @@ export default function PosterEditorScreen() {
                     placeholderTextColor="#64748B"
                     style={styles.darkInput}
                   />
-                  <ScrollView horizontal showsHorizontalScrollIndicator={false}>
-                    <View style={{ flexDirection: 'row', gap: 6, alignItems: 'center' }}>
-                      {(
-                        [
-                          ['Guj Sans', 'noto_sans_gujarati'],
-                          ['Guj Serif', 'noto_serif_gujarati'],
-                          ['Guj Callig', 'gujarati_calligraphy'],
-                          ['Eng Callig', 'english_calligraphy'],
-                          ['Devanagari', 'devanagari'],
-                        ] as [string, PosterLayer['fontFamily']][]
-                      ).map(([label, fam]) => (
-                        <Chip
-                          key={label}
-                          label={label}
-                          selected={selectedLayer.fontFamily === fam}
-                          onPress={() => updateSelected({ fontFamily: fam })}
-                        />
-                      ))}
-                    </View>
-                  </ScrollView>
+                  <CompactDropdown
+                    label="Calligraphy & Script Font"
+                    modalTitle="Select Poster Font"
+                    selectedValue={selectedLayer.fontFamily || 'noto_sans_gujarati'}
+                    options={[
+                      { value: 'gujarati_calligraphy', label: 'Gujarati Calligraphy', subtitle: 'Traditional bold calligraphic stroke', icon: 'brush-outline' },
+                      { value: 'noto_serif_gujarati', label: 'Gujarati Serif', subtitle: 'Classical temple & book serif', icon: 'book-outline' },
+                      { value: 'noto_sans_gujarati', label: 'Gujarati Sans', subtitle: 'Modern clean sans-serif', icon: 'text-outline' },
+                      { value: 'english_calligraphy', label: 'English Calligraphy', subtitle: 'Elegant italic artist name script', icon: 'sparkles-outline' },
+                      { value: 'devanagari', label: 'Devanagari / Hindi', subtitle: 'Bhajan & mantra script', icon: 'musical-note-outline' },
+                      { value: 'system_bold', label: 'System Bold', subtitle: 'High-contrast venue/date label', icon: 'shield-checkmark-outline' },
+                    ]}
+                    onSelect={(fam) => updateSelected({ fontFamily: fam as PosterLayer['fontFamily'] })}
+                  />
                   <ScrollView horizontal showsHorizontalScrollIndicator={false}>
                     <View style={{ flexDirection: 'row', gap: 6, alignItems: 'center' }}>
                       <Chip
@@ -1102,13 +1433,101 @@ export default function PosterEditorScreen() {
 
           {activeTab === 'art' ? (
             <View style={{ gap: 8 }}>
-              <View style={{ flexDirection: 'row', gap: 6 }}>
-                <Chip label="DEVOTIONAL" selected={artCat === 'devotional'} onPress={() => setArtCat('devotional')} />
-                <Chip label="SHAPES & FRAMES" selected={artCat === 'shapes'} onPress={() => setArtCat('shapes')} />
-                <Chip label="SOCIAL & QR" selected={artCat === 'social'} onPress={() => setArtCat('social')} />
+              <View style={{ flexDirection: 'row', gap: 8, alignItems: 'center' }}>
+                <View style={{ flex: 1, minWidth: 0 }}>
+                  <CompactDropdown
+                    label="Art, Drive & Calligraphy Source"
+                    modalTitle="Select Asset Category"
+                    selectedValue={artSource}
+                    options={[
+                      { value: 'drive_all', label: `All Drive Assets (${driveAssets.length})`, subtitle: 'Posters/Poster Assets synced from Admin & Drive', icon: 'logo-google' },
+                      { value: 'drive_clipart', label: 'Drive Clip Art', subtitle: 'Lamps, instruments & devotional stickers', icon: 'sparkles-outline' },
+                      { value: 'drive_calligraphy', label: 'Drive Calligraphy Titles', subtitle: 'Gujarati & Hindi calligraphic titles', icon: 'brush-outline' },
+                      { value: 'drive_social', label: 'Drive Social & Live Badges', subtitle: 'YouTube, Instagram, WhatsApp stickers', icon: 'share-social-outline' },
+                      { value: 'drive_frame', label: 'Drive Frames & Borders', subtitle: 'Decorative arches & corner borders', icon: 'scan-outline' },
+                      { value: 'drive_background', label: 'Drive Backgrounds', subtitle: 'Full-bleed devotional backdrops', icon: 'image-outline' },
+                      { value: 'devotional', label: 'Built-in SVG Motifs', subtitle: 'Harmonium, Tabla, Ramapir, 33 Jyot', icon: 'flame-outline' },
+                      { value: 'shapes', label: 'Shapes & Ribbons', subtitle: 'Cards, starbursts, arches', icon: 'shapes-outline' },
+                      { value: 'social', label: 'Social Badges & QR', subtitle: 'Instant handle badges & scannable QR', icon: 'qr-code-outline' },
+                    ]}
+                    onSelect={(val) => setArtSource(val as ArtSourceFilter)}
+                  />
+                </View>
+                <Pressable
+                  onPress={handleSyncAssetsFromDrive}
+                  disabled={syncingAssets}
+                  style={styles.refreshAssetsBtn}
+                >
+                  {syncingAssets ? (
+                    <ActivityIndicator size="small" color="#FCD34D" />
+                  ) : (
+                    <>
+                      <Ionicons name="cloud-download-outline" size={16} color="#FCD34D" />
+                      <Text style={{ color: '#FDE68A', fontSize: 10, fontWeight: '700' }}>Sync</Text>
+                    </>
+                  )}
+                </Pressable>
               </View>
 
-              {artCat === 'devotional' ? (
+              {artSource.startsWith('drive_') ? (
+                filteredDriveAssets.length > 0 ? (
+                  <ScrollView horizontal showsHorizontalScrollIndicator={false}>
+                    <View style={{ flexDirection: 'row', gap: 8 }}>
+                      {filteredDriveAssets.map((asset) => {
+                        const previewUri = asset.svgMarkup
+                          ? `data:image/svg+xml;utf8,${encodeURIComponent(asset.svgMarkup)}`
+                          : asset.localPath;
+                        const isBusy = downloadingAssetId === asset.id;
+                        return (
+                          <Pressable
+                            key={asset.id}
+                            onPress={() => addDriveAssetToCanvas(asset)}
+                            style={styles.artTile}
+                          >
+                            {isBusy ? (
+                              <ActivityIndicator size="small" color="#FCD34D" />
+                            ) : previewUri && (Platform.OS === 'web' || !asset.svgMarkup) ? (
+                              <Image
+                                source={{ uri: previewUri }}
+                                style={{ width: 32, height: 32, borderRadius: 6, resizeMode: 'contain' }}
+                              />
+                            ) : (
+                              <Ionicons
+                                name={
+                                  asset.assetCategory === 'calligraphy'
+                                    ? 'brush'
+                                    : asset.assetCategory === 'frame'
+                                      ? 'scan'
+                                      : asset.assetCategory === 'social'
+                                        ? 'share-social'
+                                        : 'sparkles'
+                                }
+                                size={22}
+                                color="#FCD34D"
+                              />
+                            )}
+                            <Text numberOfLines={1} style={styles.artTileText}>
+                              {asset.name}
+                            </Text>
+                            {!asset.isDownloaded && !asset.svgMarkup && asset.cloudFileId ? (
+                              <Ionicons
+                                name="cloud-outline"
+                                size={10}
+                                color="#38BDF8"
+                                style={{ position: 'absolute', top: 3, right: 4 }}
+                              />
+                            ) : null}
+                          </Pressable>
+                        );
+                      })}
+                    </View>
+                  </ScrollView>
+                ) : (
+                  <Text style={styles.trayHint}>
+                    No assets in this Drive folder category yet. Admin can upload files into Posters/Poster Assets.
+                  </Text>
+                )
+              ) : artSource === 'devotional' ? (
                 <ScrollView horizontal showsHorizontalScrollIndicator={false}>
                   <View style={{ flexDirection: 'row', gap: 8 }}>
                     {MOTIFS.map((m) => (
@@ -1121,7 +1540,7 @@ export default function PosterEditorScreen() {
                     ))}
                   </View>
                 </ScrollView>
-              ) : artCat === 'shapes' ? (
+              ) : artSource === 'shapes' ? (
                 <ScrollView horizontal showsHorizontalScrollIndicator={false}>
                   <View style={{ flexDirection: 'row', gap: 6 }}>
                     <Chip label="+ Card Box" selected={false} onPress={() => addShapeLayer('rounded')} />
@@ -1178,37 +1597,44 @@ export default function PosterEditorScreen() {
               </View>
               {selectedLayer?.type === 'image' ? (
                 <View style={{ gap: 6 }}>
-                  <ScrollView horizontal showsHorizontalScrollIndicator={false}>
-                    <View style={{ flexDirection: 'row', gap: 6 }}>
-                      {(['cutout_glow', 'circle', 'arch', 'rounded', 'polaroid', 'cover'] as const).map((cm) => (
-                        <Chip
-                          key={cm}
-                          label={cm.replace('_', ' ')}
-                          selected={selectedLayer.cropMode === cm}
-                          onPress={() => updateSelected({ cropMode: cm })}
-                        />
-                      ))}
+                  <View style={{ flexDirection: 'row', gap: 8 }}>
+                    <View style={{ flex: 1, minWidth: 0 }}>
+                      <CompactDropdown
+                        label="Mask / Cutout"
+                        modalTitle="Photo Crop & Cutout"
+                        selectedValue={selectedLayer.cropMode || 'cutout_glow'}
+                        options={[
+                          { value: 'cutout_glow', label: 'Cutout + Glow' },
+                          { value: 'circle', label: 'Circle Avatar' },
+                          { value: 'arch', label: 'Temple Arch' },
+                          { value: 'rounded', label: 'Rounded Card' },
+                          { value: 'polaroid', label: 'Polaroid Frame' },
+                          { value: 'cover', label: 'Full Cover' },
+                          { value: 'contain', label: 'Contain / Logo' },
+                        ]}
+                        onSelect={(cm) => updateSelected({ cropMode: cm as PosterLayer['cropMode'] })}
+                      />
                     </View>
-                  </ScrollView>
+                    <View style={{ flex: 1, minWidth: 0 }}>
+                      <CompactDropdown
+                        label="Color Filter"
+                        modalTitle="Photo Color Grade"
+                        selectedValue={selectedLayer.photoFilter || 'original'}
+                        options={[
+                          { value: 'original', label: 'Original' },
+                          { value: 'warm_gold', label: 'Warm Gold' },
+                          { value: 'devotional_glow', label: 'Devotional Glow' },
+                          { value: 'vibrant_stage', label: 'Stage Vibrant' },
+                          { value: 'sepia', label: 'Classic Sepia' },
+                          { value: 'bw_tribute', label: 'B&W Tribute' },
+                        ]}
+                        onSelect={(flt) => updateSelected({ photoFilter: flt as PosterLayer['photoFilter'] })}
+                      />
+                    </View>
+                  </View>
                   <ScrollView horizontal showsHorizontalScrollIndicator={false}>
                     <View style={{ flexDirection: 'row', gap: 6, alignItems: 'center' }}>
-                      {(
-                        [
-                          ['Original', 'original'],
-                          ['Warm Gold', 'warm_gold'],
-                          ['Glow Tint', 'devotional_glow'],
-                          ['Stage', 'vibrant_stage'],
-                          ['Sepia', 'sepia'],
-                          ['B&W', 'bw_tribute'],
-                        ] as [string, PosterLayer['photoFilter']][]
-                      ).map(([lbl, flt]) => (
-                        <Chip
-                          key={lbl}
-                          label={lbl}
-                          selected={(selectedLayer.photoFilter || 'original') === flt}
-                          onPress={() => updateSelected({ photoFilter: flt })}
-                        />
-                      ))}
+                      <Text style={styles.trayMicroLabel}>Glow Aura:</Text>
                       {GLOW_SWATCHES.map((sw) => (
                         <Pressable
                           key={`glow_${sw}`}
@@ -1290,25 +1716,77 @@ export default function PosterEditorScreen() {
         })}
       </View>
 
-      {/* AI Poster Studio Modal ("Describe your idea" + "Inspire me" + Style selector + DALL-E 3 / Canva) */}
+      {/* Deep Multi-Model AI Poster Studio Modal (Create New OR Enhance Existing Canvas) */}
       <Modal visible={aiModal} transparent animationType="slide">
         <View style={styles.modalOverlay}>
           <View style={[styles.modalCard, { backgroundColor: colors.surface }]}>
             <ScrollView showsVerticalScrollIndicator={false}>
-              <Text style={[styles.modalTitle, { color: colors.text }]}>AI Poster Generator</Text>
+              <Text style={[styles.modalTitle, { color: colors.text }]}>AI Poster Studio</Text>
               <Text style={{ color: colors.textSecondary, fontSize: 12, marginBottom: 10 }}>
-                Choose a devotional style, describe your event poster idea, or let ChatGPT Image API render an HD backdrop.
+                Enhance your current poster (preserving uploaded artist photos & logos) or generate a brand-new devotional design using your chosen AI model.
               </Text>
 
-              <Text style={{ color: colors.text, fontWeight: '700', marginBottom: 6 }}>1. Style Preset</Text>
-              <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6, marginBottom: 12 }}>
-                {DEVOTIONAL_AI_PROMPTS.map((p) => (
-                  <Chip key={p.id} label={p.label} selected={aiPresetId === p.id} onPress={() => setAiPresetId(p.id)} />
-                ))}
+              {/* Mode Switcher: Enhance Existing vs Create New */}
+              <View style={{ flexDirection: 'row', gap: 8, marginBottom: 12 }}>
+                <Chip
+                  label="Enhance Current Poster"
+                  selected={aiMode === 'enhance'}
+                  onPress={() => setAiMode('enhance')}
+                />
+                <Chip
+                  label="Create New Poster"
+                  selected={aiMode === 'new'}
+                  onPress={() => setAiMode('new')}
+                />
+              </View>
+
+              <View style={{ gap: 8, marginBottom: 10 }}>
+                <CompactDropdown
+                  label="AI Model / Engine"
+                  modalTitle="Choose AI Poster Model"
+                  selectedValue={aiEngine}
+                  options={AI_ENGINE_OPTIONS.map((opt) => ({
+                    value: opt.id,
+                    label: `${opt.label} (${opt.badge})`,
+                    subtitle: opt.description,
+                    icon: opt.id === 'chatgpt' ? 'planet-outline' : opt.id === 'gemini' ? 'sparkles' : opt.id === 'canva' ? 'open-outline' : 'color-wand-outline',
+                  }))}
+                  onSelect={(val) => setAiEngine(val as AiPosterEngineId)}
+                  fullWidth
+                />
+
+                <View style={{ flexDirection: 'row', gap: 8 }}>
+                  <View style={{ flex: 1, minWidth: 0 }}>
+                    <CompactDropdown
+                      label="Devotional Theme"
+                      modalTitle="Choose Event Theme"
+                      selectedValue={aiPresetId}
+                      options={DEVOTIONAL_AI_PROMPTS.map((p) => ({
+                        value: p.id,
+                        label: p.label,
+                        subtitle: p.gujTitle,
+                      }))}
+                      onSelect={(val) => setAiPresetId(val as PosterThemePresetId)}
+                    />
+                  </View>
+                  <View style={{ flex: 1, minWidth: 0 }}>
+                    <CompactDropdown
+                      label="Mood Palette"
+                      modalTitle="Choose Color Atmosphere"
+                      selectedValue={aiMoodId}
+                      options={POSTER_MOOD_OPTIONS.map((m) => ({
+                        value: m.id,
+                        label: m.label,
+                        subtitle: `${m.gradient[0]} → ${m.gradient[1]}`,
+                      }))}
+                      onSelect={(val) => setAiMoodId(val as PosterMoodId)}
+                    />
+                  </View>
+                </View>
               </View>
 
               <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 6 }}>
-                <Text style={{ color: colors.text, fontWeight: '700' }}>2. Describe Your Idea</Text>
+                <Text style={{ color: colors.text, fontWeight: '700' }}>Prompt / Custom Styling Idea</Text>
                 <Pressable
                   onPress={() => {
                     const nextIdea = INSPIRE_IDEAS[inspireIdx % INSPIRE_IDEAS.length];
@@ -1327,43 +1805,79 @@ export default function PosterEditorScreen() {
                 multiline
                 placeholder={buildDevotionalPrompt(aiPresetId, eventFields)}
                 placeholderTextColor={colors.textMuted}
-                style={[styles.input, { color: colors.text, borderColor: colors.border, minHeight: 84, textAlignVertical: 'top' }]}
+                style={[styles.input, { color: colors.text, borderColor: colors.border, minHeight: 76, textAlignVertical: 'top' }]}
               />
 
-              <Text style={{ color: colors.text, fontWeight: '700', marginBottom: 4 }}>
-                3. ChatGPT / OpenAI Image API Key (Optional HD Render)
-              </Text>
-              <TextInput
-                value={openAiKey}
-                onChangeText={setOpenAiKey}
-                secureTextEntry
-                placeholder="sk-... (stored in encrypted device vault)"
-                placeholderTextColor={colors.textMuted}
-                style={[styles.input, { color: colors.text, borderColor: colors.border }]}
-              />
+              {aiEngine === 'chatgpt' ? (
+                <>
+                  <Text style={{ color: colors.text, fontWeight: '700', marginBottom: 4 }}>
+                    ChatGPT / OpenAI API Key (Encrypted Vault)
+                  </Text>
+                  <TextInput
+                    value={openAiKey}
+                    onChangeText={setOpenAiKey}
+                    secureTextEntry
+                    placeholder="sk-... (stored in device vault)"
+                    placeholderTextColor={colors.textMuted}
+                    style={[styles.input, { color: colors.text, borderColor: colors.border }]}
+                  />
+                </>
+              ) : null}
+
+              {aiEngine === 'gemini' ? (
+                <>
+                  <Text style={{ color: colors.text, fontWeight: '700', marginBottom: 4 }}>
+                    Google Gemini API Key (Encrypted Vault)
+                  </Text>
+                  <TextInput
+                    value={geminiKey}
+                    onChangeText={setGeminiKey}
+                    secureTextEntry
+                    placeholder="AIza... (stored in device vault)"
+                    placeholderTextColor={colors.textMuted}
+                    style={[styles.input, { color: colors.text, borderColor: colors.border }]}
+                  />
+                </>
+              ) : null}
 
               {aiBusy ? <ActivityIndicator size="small" color={colors.primary} style={{ marginVertical: 10 }} /> : null}
 
               <View style={{ gap: 8, marginTop: 4 }}>
-                <PrimaryButton
-                  title="Generate Free Devotional AI Layout"
-                  icon="sparkles"
-                  disabled={aiBusy}
-                  onPress={() => handleGenerateAiPoster(false)}
-                />
-                <PrimaryButton
-                  title="Generate HD Artwork via ChatGPT / DALL-E 3"
-                  icon="planet-outline"
-                  variant="secondary"
-                  disabled={aiBusy || !openAiKey.trim()}
-                  onPress={() => handleGenerateAiPoster(true)}
-                />
-                <PrimaryButton
-                  title="Open in Canva External Editor"
-                  icon="open-outline"
-                  variant="outline"
-                  onPress={() => Linking.openURL('https://www.canva.com/create/posters/')}
-                />
+                {aiMode === 'enhance' ? (
+                  <>
+                    <PrimaryButton
+                      title="AI Enhance Backdrop (Keep My Photos & Text)"
+                      icon="image"
+                      disabled={aiBusy}
+                      onPress={() => handleRunAiStudioAction('enhance_backdrop')}
+                    />
+                    <PrimaryButton
+                      title="AI Write Gujarati Headings & Harmonize Colors"
+                      icon="brush"
+                      variant="secondary"
+                      disabled={aiBusy}
+                      onPress={() => handleRunAiStudioAction('enhance_copy')}
+                    />
+                    <PrimaryButton
+                      title="Full AI Upgrade (Backdrop + Gujarati Copy + Glow)"
+                      icon="sparkles"
+                      variant="outline"
+                      disabled={aiBusy}
+                      onPress={() => handleRunAiStudioAction('enhance_full')}
+                    />
+                  </>
+                ) : (
+                  <PrimaryButton
+                    title={
+                      aiEngine === 'canva'
+                        ? 'Copy Brief & Open Canva Studio'
+                        : `Generate New Poster (${AI_ENGINE_OPTIONS.find((e) => e.id === aiEngine)?.label || 'AI'})`
+                    }
+                    icon="sparkles"
+                    disabled={aiBusy}
+                    onPress={() => handleRunAiStudioAction('create_new')}
+                  />
+                )}
                 <PrimaryButton title="Close" variant="outline" onPress={() => setAiModal(false)} />
               </View>
             </ScrollView>
@@ -1468,14 +1982,16 @@ export default function PosterEditorScreen() {
 }
 
 const styles = StyleSheet.create({
+  topBarWrapper: {
+    backgroundColor: '#111322',
+    borderBottomWidth: 1,
+    borderBottomColor: '#1E293B',
+  },
   topBar: {
     flexDirection: 'row',
     alignItems: 'center',
     paddingHorizontal: 8,
     paddingVertical: 6,
-    backgroundColor: '#111322',
-    borderBottomWidth: 1,
-    borderBottomColor: '#1E293B',
     gap: 4,
   },
   topIconBtn: {
@@ -1485,6 +2001,35 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     backgroundColor: '#1E293B',
+  },
+  topIconBtnCompact: {
+    width: 30,
+    height: 30,
+    borderRadius: 8,
+  },
+  compactToolStrip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-around',
+    paddingHorizontal: 8,
+    paddingBottom: 6,
+    paddingTop: 2,
+    gap: 6,
+  },
+  compactToolBtn: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 4,
+    paddingVertical: 5,
+    borderRadius: 8,
+    backgroundColor: '#1E293B',
+  },
+  compactToolTxt: {
+    color: '#E2E8F0',
+    fontSize: 10.5,
+    fontWeight: '700',
   },
   titleInputInline: {
     color: '#F8FAFC',
@@ -1504,6 +2049,22 @@ const styles = StyleSheet.create({
     paddingHorizontal: 9,
     paddingVertical: 7,
     borderRadius: 9,
+  },
+  savePillCompact: {
+    paddingHorizontal: 8,
+    paddingVertical: 6,
+  },
+  refreshAssetsBtn: {
+    backgroundColor: '#1E293B',
+    borderWidth: 1,
+    borderColor: '#334155',
+    borderRadius: 10,
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 2,
+    minHeight: 40,
   },
   savePillText: {
     color: '#FFFFFF',

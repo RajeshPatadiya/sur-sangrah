@@ -29,21 +29,35 @@ export default function LibraryScreen() {
   const [categories, setCategories] = useState<Category[]>([]);
   const [selectedCatId, setSelectedCatId] = useState<string | null>(null);
   const [favOnly, setFavOnly] = useState(false);
+  const [entryFilterOverride, setEntryFilterOverride] = useState<'all' | 'bhajan_santvani' | 'song' | null>(null);
   const [items, setItems] = useState<Bhajan[]>([]);
+
+  const activeEntryFilter: 'all' | 'bhajan_santvani' | 'song' =
+    entryFilterOverride !== null
+      ? entryFilterOverride
+      : params.type === 'song'
+        ? 'song'
+        : params.type === 'santvani'
+          ? 'bhajan_santvani'
+          : 'all';
 
   const loadData = useCallback(async () => {
     const [cats, bhajans] = await Promise.all([
       categoryRepo.listCategories('bhajan'),
       bhajanRepo.list({
         categoryId: selectedCatId,
-        entryType: params.type === 'santvani' ? 'santvani' : undefined,
+        entryType: activeEntryFilter === 'song' ? 'song' : undefined,
         favoritesOnly: favOnly,
         search,
       }),
     ]);
+    const filteredEntry =
+      activeEntryFilter === 'bhajan_santvani'
+        ? bhajans.filter((b) => b.entryType === 'bhajan' || b.entryType === 'santvani')
+        : bhajans;
     setCategories(cats.filter((c) => isCategoryAccessible(cloudUser, perms, c.id)));
-    setItems(bhajans.filter((b) => isCategoryAccessible(cloudUser, perms, b.categoryId)));
-  }, [selectedCatId, favOnly, search, params.type, cloudUser, perms]);
+    setItems(filteredEntry.filter((b) => isCategoryAccessible(cloudUser, perms, b.categoryId)));
+  }, [selectedCatId, favOnly, search, activeEntryFilter, cloudUser, perms]);
 
   const canCreateEdit = canPerformCapability(cloudUser, perms, 'canCreateEdit');
   const canCategories = hasModuleAccess(cloudUser, perms, 'categories');
@@ -55,7 +69,7 @@ export default function LibraryScreen() {
   return (
     <SafeAreaView style={{ flex: 1, backgroundColor: colors.background }} edges={['top']}>
       <AppHeader
-        title="Bhajan & Santvani Library"
+        title={activeEntryFilter === 'song' ? 'Songs Library (Hindi Lyrics)' : 'Bhajan & Santvani Library'}
         subtitle={`${items.length} compositions • Offline ready`}
         rightAction={
           <View style={{ flexDirection: 'row', gap: 8 }}>
@@ -89,7 +103,9 @@ export default function LibraryScreen() {
         />
 
         <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ marginTop: 10 }}>
-          <Chip label="All" selected={!selectedCatId && !favOnly} onPress={() => { setSelectedCatId(null); setFavOnly(false); }} />
+          <Chip label="All" selected={!selectedCatId && !favOnly && activeEntryFilter === 'all'} onPress={() => { setSelectedCatId(null); setFavOnly(false); setEntryFilterOverride('all'); }} />
+          <Chip label="Bhajan / Santvani" selected={activeEntryFilter === 'bhajan_santvani'} onPress={() => setEntryFilterOverride(activeEntryFilter === 'bhajan_santvani' ? 'all' : 'bhajan_santvani')} color="#D97706" />
+          <Chip label="Hindi Songs" selected={activeEntryFilter === 'song'} onPress={() => setEntryFilterOverride(activeEntryFilter === 'song' ? 'all' : 'song')} color="#E11D48" />
           <Chip label="Favorites" selected={favOnly} onPress={() => setFavOnly((v) => !v)} color="#E11D48" />
           {categories.map((cat) => (
             <Chip

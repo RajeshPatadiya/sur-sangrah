@@ -5,12 +5,14 @@ export interface BackendCredentials {
   mysqlAuthToken: string;
   postgresAuthToken: string;
   openaiApiKey?: string;
+  geminiApiKey?: string;
 }
 
 const KEY_MONGO = 'sur_sangrah_mongo_secret';
 const KEY_MYSQL = 'sur_sangrah_mysql_secret';
 const KEY_POSTGRES = 'sur_sangrah_postgres_secret';
 const KEY_OPENAI = 'sur_sangrah_openai_secret';
+const KEY_GEMINI = 'sur_sangrah_gemini_secret';
 
 async function readSecret(key: string): Promise<string> {
   return (await getSecureItem(key, 'session')) || '';
@@ -53,5 +55,13 @@ export const secureBackendCredentials = {
 
   async saveOpenAiApiKey(key: string): Promise<void> {
     await writeSecret(KEY_OPENAI, key);
+  },
+
+  async getGeminiApiKey(): Promise<string> {
+    return readSecret(KEY_GEMINI);
+  },
+
+  async saveGeminiApiKey(key: string): Promise<void> {
+    await writeSecret(KEY_GEMINI, key);
   },
 };
