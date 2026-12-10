@@ -728,6 +728,7 @@ export type AppModuleKey =
   | 'backup_export'
   | 'trash_bin'
   | 'activity_logs'
+  | 'notion_workspace'
   | 'settings';
 
 export interface PackageCapabilities {

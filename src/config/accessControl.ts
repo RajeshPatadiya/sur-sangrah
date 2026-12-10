@@ -136,6 +136,13 @@ export const MODULE_CATALOG: ModuleCatalogItem[] = [
     tab: 'more',
   },
   {
+    key: 'notion_workspace',
+    label: 'Notion Workspace & Sync',
+    description: 'Browse Notion pages & databases, import/export & 2-way sync',
+    routes: ['/notion', '/settings/integrations/notion'],
+    tab: 'more',
+  },
+  {
     key: 'settings',
     label: 'Settings & Storage Config',
     description: 'Theme, Gujarati font, App Lock & backend preferences',

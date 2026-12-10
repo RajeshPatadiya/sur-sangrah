@@ -166,3 +166,36 @@ export function generateId(prefix = ''): string {
       : `${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 12)}`;
   return prefix ? `${prefix}_${uuid}` : uuid;
 }
+
+async function deriveAesGcmKey(secretKey: string): Promise<CryptoKey> {
+  const digest = await getSubtle().digest('SHA-256', new TextEncoder().encode(secretKey));
+  return getSubtle().importKey('raw', digest, { name: 'AES-GCM' }, false, ['encrypt', 'decrypt']);
+}
+
+export async function encryptSecret(plaintext: string, secretKey: string): Promise<string> {
+  const iv = new Uint8Array(12);
+  globalThis.crypto.getRandomValues(iv);
+  const key = await deriveAesGcmKey(secretKey);
+  const cipher = await getSubtle().encrypt(
+    { name: 'AES-GCM', iv },
+    key,
+    new TextEncoder().encode(plaintext)
+  );
+  return `v1:${base64UrlEncode(iv)}:${base64UrlEncode(new Uint8Array(cipher))}`;
+}
+
+export async function decryptSecret(ciphertext: string, secretKey: string): Promise<string> {
+  const parts = ciphertext.split(':');
+  if (parts.length !== 3 || parts[0] !== 'v1') {
+    throw new Error('Malformed encrypted token envelope.');
+  }
+  const iv = base64UrlDecode(parts[1]);
+  const encrypted = base64UrlDecode(parts[2]);
+  const key = await deriveAesGcmKey(secretKey);
+  const plainBuf = await getSubtle().decrypt(
+    { name: 'AES-GCM', iv: iv as BufferSource },
+    key,
+    encrypted as BufferSource
+  );
+  return new TextDecoder().decode(plainBuf);
+}

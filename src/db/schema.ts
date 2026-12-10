@@ -753,3 +753,193 @@ CREATE TABLE IF NOT EXISTS search_history (
   searched_at TEXT NOT NULL
 );
 ` + EVENT_BOOKINGS_TABLE_SQL + TAAL_KIT_TABLE_SQL;
+
+export const NOTION_ECOSYSTEM_TABLES_SQL = `
+CREATE TABLE IF NOT EXISTS notion_connections (
+  id TEXT PRIMARY KEY,
+  user_id TEXT NOT NULL,
+  auth_type TEXT NOT NULL DEFAULT 'internal',
+  workspace_id TEXT NOT NULL,
+  workspace_name TEXT NOT NULL,
+  workspace_icon TEXT,
+  bot_id TEXT,
+  owner_label TEXT NOT NULL DEFAULT '',
+  scopes_json TEXT NOT NULL DEFAULT '[]',
+  status TEXT NOT NULL DEFAULT 'active',
+  last_validated_at TEXT,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS notion_workspaces (
+  id TEXT PRIMARY KEY,
+  connection_id TEXT NOT NULL,
+  workspace_id TEXT NOT NULL,
+  name TEXT NOT NULL,
+  icon TEXT,
+  api_version TEXT NOT NULL DEFAULT '2025-09-03',
+  page_count INTEGER NOT NULL DEFAULT 0,
+  database_count INTEGER NOT NULL DEFAULT 0,
+  last_discovered_at TEXT,
+  updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS notion_page_mappings (
+  id TEXT PRIMARY KEY,
+  connection_id TEXT NOT NULL,
+  workspace_id TEXT NOT NULL,
+  sur_entity_type TEXT NOT NULL,
+  sur_record_id TEXT NOT NULL,
+  notion_page_id TEXT NOT NULL,
+  notion_database_id TEXT,
+  notion_data_source_id TEXT,
+  notion_url TEXT NOT NULL DEFAULT '',
+  parent_notion_page_id TEXT,
+  parent_sur_record_id TEXT,
+  category_id TEXT,
+  source_provider TEXT NOT NULL DEFAULT 'notion',
+  title TEXT NOT NULL DEFAULT '',
+  local_updated_at TEXT,
+  remote_updated_at TEXT,
+  last_synced_at TEXT,
+  checksum TEXT,
+  sync_status TEXT NOT NULL DEFAULT 'synced',
+  conflict_status TEXT NOT NULL DEFAULT 'none',
+  last_error TEXT,
+  metadata_json TEXT NOT NULL DEFAULT '{}',
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  UNIQUE(notion_page_id, sur_entity_type)
+);
+CREATE INDEX IF NOT EXISTS idx_notion_page_map_sur ON notion_page_mappings(sur_entity_type, sur_record_id);
+
+CREATE TABLE IF NOT EXISTS notion_database_mappings (
+  id TEXT PRIMARY KEY,
+  connection_id TEXT NOT NULL,
+  workspace_id TEXT NOT NULL,
+  notion_database_id TEXT NOT NULL,
+  notion_data_source_id TEXT NOT NULL UNIQUE,
+  title TEXT NOT NULL,
+  notion_url TEXT NOT NULL DEFAULT '',
+  target_entity_type TEXT NOT NULL DEFAULT 'bhajan',
+  target_category_id TEXT,
+  property_map_json TEXT NOT NULL DEFAULT '{}',
+  enabled INTEGER NOT NULL DEFAULT 1,
+  last_synced_at TEXT,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS notion_category_mappings (
+  id TEXT PRIMARY KEY,
+  connection_id TEXT NOT NULL,
+  workspace_id TEXT NOT NULL,
+  notion_source_id TEXT NOT NULL UNIQUE,
+  notion_source_type TEXT NOT NULL DEFAULT 'page',
+  notion_source_name TEXT NOT NULL,
+  sur_category_id TEXT NOT NULL,
+  sur_category_name TEXT NOT NULL,
+  target_entity_type TEXT NOT NULL DEFAULT 'bhajan',
+  auto_import_children INTEGER NOT NULL DEFAULT 1,
+  sync_enabled INTEGER NOT NULL DEFAULT 1,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS notion_sync_configs (
+  id TEXT PRIMARY KEY,
+  enabled INTEGER NOT NULL DEFAULT 1,
+  connection_id TEXT,
+  workspace_id TEXT,
+  selected_category_ids_json TEXT NOT NULL DEFAULT '[]',
+  selected_database_ids_json TEXT NOT NULL DEFAULT '[]',
+  direction TEXT NOT NULL DEFAULT 'two_way',
+  auto_sync_enabled INTEGER NOT NULL DEFAULT 0,
+  sync_frequency_minutes INTEGER NOT NULL DEFAULT 30,
+  sync_only_changed INTEGER NOT NULL DEFAULT 1,
+  conflict_policy TEXT NOT NULL DEFAULT 'manual',
+  delete_behavior TEXT NOT NULL DEFAULT 'preserve',
+  sync_attachments INTEGER NOT NULL DEFAULT 1,
+  bridge_drive_and_notion INTEGER NOT NULL DEFAULT 1,
+  last_run_at TEXT,
+  updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS notion_sync_logs (
+  id TEXT PRIMARY KEY,
+  connection_id TEXT,
+  direction TEXT NOT NULL,
+  entity_type TEXT NOT NULL,
+  entity_id TEXT,
+  notion_page_id TEXT,
+  status TEXT NOT NULL,
+  message TEXT NOT NULL,
+  details_json TEXT NOT NULL DEFAULT '{}',
+  created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_notion_sync_logs_ts ON notion_sync_logs(created_at DESC);
+
+CREATE TABLE IF NOT EXISTS notion_sync_queue (
+  id TEXT PRIMARY KEY,
+  connection_id TEXT,
+  operation_type TEXT NOT NULL,
+  sur_entity_type TEXT NOT NULL,
+  sur_record_id TEXT NOT NULL,
+  notion_page_id TEXT,
+  notion_data_source_id TEXT,
+  payload_json TEXT NOT NULL DEFAULT '{}',
+  status TEXT NOT NULL DEFAULT 'queued',
+  retry_count INTEGER NOT NULL DEFAULT 0,
+  last_error TEXT,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_notion_sync_queue_status ON notion_sync_queue(status, created_at);
+
+CREATE TABLE IF NOT EXISTS notion_conflicts (
+  id TEXT PRIMARY KEY,
+  mapping_id TEXT NOT NULL,
+  sur_entity_type TEXT NOT NULL,
+  sur_record_id TEXT NOT NULL,
+  notion_page_id TEXT NOT NULL,
+  title TEXT NOT NULL,
+  local_snapshot_json TEXT NOT NULL,
+  notion_snapshot_json TEXT NOT NULL,
+  local_updated_at TEXT NOT NULL,
+  notion_updated_at TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'open',
+  resolution TEXT,
+  resolved_at TEXT,
+  created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS notion_migrations (
+  id TEXT PRIMARY KEY,
+  migration_key TEXT NOT NULL,
+  schema_version INTEGER NOT NULL,
+  migration_version TEXT NOT NULL,
+  seeder_name TEXT NOT NULL,
+  status TEXT NOT NULL,
+  records_processed INTEGER NOT NULL DEFAULT 0,
+  records_created INTEGER NOT NULL DEFAULT 0,
+  records_updated INTEGER NOT NULL DEFAULT 0,
+  records_skipped INTEGER NOT NULL DEFAULT 0,
+  errors_json TEXT NOT NULL DEFAULT '[]',
+  executed_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS notion_backups (
+  id TEXT PRIMARY KEY,
+  file_name TEXT NOT NULL,
+  backup_scope TEXT NOT NULL,
+  schema_version INTEGER NOT NULL,
+  migration_version TEXT NOT NULL,
+  size_bytes INTEGER NOT NULL DEFAULT 0,
+  record_count INTEGER NOT NULL DEFAULT 0,
+  attachment_count INTEGER NOT NULL DEFAULT 0,
+  local_path TEXT,
+  checksum TEXT NOT NULL,
+  manifest_json TEXT NOT NULL DEFAULT '{}',
+  created_at TEXT NOT NULL
+);
+`;

@@ -22,4 +22,8 @@ export interface WorkerEnv {
   ADMIN_BOOTSTRAP_USERNAME?: string;
   ADMIN_BOOTSTRAP_PASSWORD?: string;
   AUTH_TOKEN_SECRET?: string;
+  NOTION_CLIENT_ID?: string;
+  NOTION_CLIENT_SECRET?: string;
+  NOTION_REDIRECT_URI?: string;
+  NOTION_WEBHOOK_SECRET?: string;
 }

@@ -69,6 +69,46 @@ const SCHEMA_STATEMENTS = [
   )`,
   `CREATE INDEX IF NOT EXISTS idx_cloud_records_entity_updated ON cloud_records(entity_type, updated_at)`,
   `CREATE INDEX IF NOT EXISTS idx_cloud_users_status ON cloud_users(status)`,
+  `CREATE TABLE IF NOT EXISTS cloud_notion_connections (
+    id TEXT PRIMARY KEY,
+    user_id TEXT NOT NULL,
+    auth_type TEXT NOT NULL DEFAULT 'internal',
+    workspace_id TEXT NOT NULL,
+    workspace_name TEXT NOT NULL,
+    workspace_icon TEXT,
+    bot_id TEXT,
+    owner_label TEXT NOT NULL DEFAULT '',
+    scopes_json TEXT NOT NULL DEFAULT '[]',
+    encrypted_token TEXT NOT NULL,
+    encrypted_refresh_token TEXT,
+    status TEXT NOT NULL DEFAULT 'active',
+    last_validated_at TEXT,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+  )`,
+  `CREATE TABLE IF NOT EXISTS cloud_notion_workspaces (
+    id TEXT PRIMARY KEY,
+    connection_id TEXT NOT NULL,
+    workspace_id TEXT NOT NULL,
+    name TEXT NOT NULL,
+    icon TEXT,
+    api_version TEXT NOT NULL DEFAULT '2025-09-03',
+    page_count INTEGER NOT NULL DEFAULT 0,
+    database_count INTEGER NOT NULL DEFAULT 0,
+    last_discovered_at TEXT,
+    updated_at TEXT NOT NULL
+  )`,
+  `CREATE TABLE IF NOT EXISTS cloud_notion_webhook_events (
+    id TEXT PRIMARY KEY,
+    workspace_id TEXT NOT NULL,
+    event_type TEXT NOT NULL,
+    entity_id TEXT,
+    api_version TEXT NOT NULL DEFAULT '2025-09-03',
+    payload_json TEXT NOT NULL DEFAULT '{}',
+    verified INTEGER NOT NULL DEFAULT 0,
+    processed INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL
+  )`,
 ];
 
 let schemaBootstrapped = false;

@@ -126,13 +126,18 @@ export default function SettingsScreen() {
           <Text style={{ color: colors.text, fontWeight: '700' }}>Google Drive & Sync Settings</Text>
           <Text style={{ color: colors.textSecondary, fontSize: 12 }}>Account, Wi-Fi only, auto-sync & conflicts</Text>
         </Card>
+        <Card onPress={() => router.push('/settings/integrations/notion' as never)}>
+          <Text style={{ color: colors.primary, fontWeight: '800', fontSize: 11 }}>INTEGRATIONS</Text>
+          <Text style={{ color: colors.text, fontWeight: '700', marginTop: 2 }}>Notion Workspace, Import & Sync</Text>
+          <Text style={{ color: colors.textSecondary, fontSize: 12 }}>OAuth / internal token, Import Center, category mapping & 2-way sync</Text>
+        </Card>
         <Card onPress={() => router.push('/raag/timetable')}>
           <Text style={{ color: colors.text, fontWeight: '700' }}>Raag & Prahar Timetable</Text>
           <Text style={{ color: colors.textSecondary, fontSize: 12 }}>Timezone ({settings?.timezone}) & 8-Prahar windows</Text>
         </Card>
         <Card onPress={() => router.push('/settings/backup')}>
-          <Text style={{ color: colors.text, fontWeight: '700' }}>Export, Import, Backup & Restore</Text>
-          <Text style={{ color: colors.textSecondary, fontSize: 12 }}>JSON, CSV, TXT, PDF, ZIP & validated restore</Text>
+          <Text style={{ color: colors.text, fontWeight: '700' }}>Backup & Migration</Text>
+          <Text style={{ color: colors.textSecondary, fontSize: 12 }}>JSON, CSV, TXT, PDF, ZIP, Notion backup & idempotent seeders</Text>
         </Card>
         <Card onPress={() => router.push('/settings/logs')}>
           <Text style={{ color: colors.text, fontWeight: '700' }}>Access Logs & Analytics</Text>

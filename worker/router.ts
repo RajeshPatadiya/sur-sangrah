@@ -11,6 +11,7 @@ import type {
   RecordEntityType,
 } from '../src/types/models';
 import { generateId, hashPassword, signAuthToken, verifyAuthToken, verifyPassword } from './crypto';
+import { handleNotionRequest } from './notion';
 import { ensureBootstrapAdmin, ensureCloudSchema } from './schema';
 import type { D1DatabaseLike, WorkerEnv } from './types';
 
@@ -327,6 +328,19 @@ export async function handleApiRequest(request: Request, env: WorkerEnv): Promis
       hasAdminBootstrapped: hasAdmin,
       globalSettings,
     });
+  }
+
+  // Official Notion API Integration Endpoints (OAuth, Internal Token, Discovery, Blocks, Data Sources, Webhooks)
+  if (path.startsWith('/api/notion')) {
+    const notionResponse = await handleNotionRequest({
+      request,
+      env,
+      db,
+      path,
+      signingSecret: resolveSigningSecret(env),
+      authenticate: () => authenticateRequest(request, db, env),
+    });
+    if (notionResponse) return notionResponse;
   }
 
   // User Registration

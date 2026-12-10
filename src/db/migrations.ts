@@ -1,6 +1,6 @@
 import { getDatabase, type DatabaseAdapter } from './client';
 import { seedExtendedRaagCatalog } from './raagCatalog';
-import { EVENT_BOOKINGS_TABLE_SQL, SCHEMA_V1_SQL, TAAL_KIT_TABLE_SQL } from './schema';
+import { EVENT_BOOKINGS_TABLE_SQL, NOTION_ECOSYSTEM_TABLES_SQL, SCHEMA_V1_SQL, TAAL_KIT_TABLE_SQL } from './schema';
 import { seedInitialData } from './seed';
 
 interface Migration {
@@ -88,6 +88,13 @@ const MIGRATIONS: Migration[] = [
       if (!names.has('hidden_shortcuts_json')) {
         await db.execAsync("ALTER TABLE app_settings ADD COLUMN hidden_shortcuts_json TEXT NOT NULL DEFAULT '[]';");
       }
+    },
+  },
+  {
+    version: 7,
+    name: 'add_notion_ecosystem_tables',
+    up: async (db) => {
+      await db.execAsync(NOTION_ECOSYSTEM_TABLES_SQL);
     },
   },
 ];
