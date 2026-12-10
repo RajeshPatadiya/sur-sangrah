@@ -98,13 +98,15 @@ export function getGoogleOAuthRuntimeConfig(): {
       : AuthSession.makeRedirectUri({ scheme: 'sursangrah' }));
 
   const configured = Boolean(nativeClientId && !nativeClientId.startsWith('your-'));
+  const missingKey =
+    Platform.OS === 'ios' ? 'EXPO_PUBLIC_GOOGLE_IOS_CLIENT_ID' : 'EXPO_PUBLIC_GOOGLE_ANDROID_CLIENT_ID';
   return {
     clientId: nativeClientId,
     redirectUri,
     canUseBrowserOAuth: configured,
     blockReason: configured
       ? null
-      : 'Google OAuth Client ID is not configured in .env / build secrets.',
+      : `Add ${missingKey} in GitHub Secrets/Variables (or .env) and rebuild the app, or use Token Connect right now.`,
   };
 }
 

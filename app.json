@@ -84,7 +84,8 @@
       "expo-background-task",
       "expo-localization",
       "expo-asset",
-      "./plugins/withAndroidStability"
+      "./plugins/withAndroidStability",
+      "./plugins/withGoogleOAuthSchemes"
     ],
     "experiments": {
       "typedRoutes": true,
