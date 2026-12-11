@@ -1,10 +1,13 @@
 import React, { useMemo, useState } from 'react';
 import { Modal, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
+import { router } from 'expo-router';
 import {
+  ANISETTE_SERVER_PRESETS,
   DEFAULT_ABOUT_DEVELOPER_CONFIG,
   DEFAULT_IOS_DISTRIBUTION_CONFIG,
 } from '@/config/aboutDeveloperConfig';
+import { cloudApi } from '@/services/cloudApi';
 import { useTheme } from '@/theme/ThemeProvider';
 import type {
   AdminAboutDeveloperConfig,
@@ -45,23 +48,41 @@ export function BuildActionModal({
     scope: string;
     note: string | null;
     androidTriedIos: boolean;
-  }>({ scope: '', note: null, androidTriedIos: false });
+    selectedAnisette: string | null;
+    anisetteProbe: string | null;
+  }>({ scope: '', note: null, androidTriedIos: false, selectedAnisette: null, anisetteProbe: null });
 
   const deviceOs = useMemo(() => detectClientDeviceOs(), []);
   const urls = useMemo(() => buildReleaseActionUrls(baseUrl, release), [baseUrl, release]);
   const iosCfg = iosDistribution || DEFAULT_IOS_DISTRIBUTION_CONFIG;
   const aboutCfg = aboutApp || DEFAULT_ABOUT_DEVELOPER_CONFIG;
-  const anisetteUrl = iosCfg.anisetteServerUrl || DEFAULT_IOS_DISTRIBUTION_CONFIG.anisetteServerUrl;
+  const primaryAnisette = iosCfg.anisetteServerUrl || DEFAULT_IOS_DISTRIBUTION_CONFIG.anisetteServerUrl;
+
+  const anisetteChoices = useMemo(() => {
+    const list = [
+      primaryAnisette,
+      ...(iosCfg.backupAnisetteUrls || []),
+      ...ANISETTE_SERVER_PRESETS.map((p) => p.url),
+    ]
+      .map((u) => u.trim())
+      .filter(Boolean);
+    return Array.from(new Set(list));
+  }, [primaryAnisette, iosCfg.backupAnisetteUrls]);
 
   const currentScope = `${visible ? 'open' : 'closed'}:${platform}:${release?.id || 'latest'}`;
   const statusNote = statusState.scope === currentScope ? statusState.note : null;
   const androidTriedIos = statusState.scope === currentScope ? statusState.androidTriedIos : false;
+  const anisetteUrl =
+    (statusState.scope === currentScope && statusState.selectedAnisette) || primaryAnisette;
+  const anisetteProbe = statusState.scope === currentScope ? statusState.anisetteProbe : null;
 
   const setStatusNote = (note: string | null) =>
     setStatusState((prev) => ({
       scope: currentScope,
       note,
       androidTriedIos: prev.scope === currentScope ? prev.androidTriedIos : false,
+      selectedAnisette: prev.scope === currentScope ? prev.selectedAnisette : null,
+      anisetteProbe: prev.scope === currentScope ? prev.anisetteProbe : null,
     }));
 
   const setAndroidTriedIos = (val: boolean) =>
@@ -69,6 +90,8 @@ export function BuildActionModal({
       scope: currentScope,
       note: prev.scope === currentScope ? prev.note : null,
       androidTriedIos: val,
+      selectedAnisette: prev.scope === currentScope ? prev.selectedAnisette : null,
+      anisetteProbe: prev.scope === currentScope ? prev.anisetteProbe : null,
     }));
 
   const versionLabel = release ? `v${release.version} • Build #${release.buildNumber}` : 'Latest Release';
@@ -82,7 +105,75 @@ export function BuildActionModal({
       ? aboutCfg.developerName
       : null;
 
-  const handleInstallPress = async () => {
+  const guardIosDevice = (actionLabel: string): boolean => {
+    if (deviceOs === 'android') {
+      setAndroidTriedIos(true);
+      setStatusNote(
+        `${actionLabel} runs on iPhone/iPad (iOS). You are currently on Android — tap "Install Android APK Instead" below or copy the link for an iPhone.`
+      );
+      return false;
+    }
+    return true;
+  };
+
+  const handleSideStoreInstall = async () => {
+    setStatusNote(null);
+    if (!guardIosDevice('SideStore (Anisette)')) return;
+    try {
+      await triggerIosOtaInstall(urls.sideStoreInstallUrl);
+      setStatusNote(
+        `Opening SideStore with Anisette (${anisetteUrl}). Tip: Pair SideStore with LiveContainer or StikJIT to keep apps auto-refreshed on-device with zero 7-day PC expiry!`
+      );
+    } catch {
+      setStatusNote(
+        `Could not open sidestore:// here. First install SideStore on iPhone (Settings -> Anisette Server -> ${anisetteUrl}), or tap Copy SideStore Source / Download .ipa.`
+      );
+    }
+  };
+
+  const handleTrollStoreInstall = async () => {
+    setStatusNote(null);
+    if (!guardIosDevice('TrollStore Permasign')) return;
+    try {
+      await triggerIosOtaInstall(urls.trollStoreInstallUrl);
+      setStatusNote(
+        'Opening TrollStore (apple-magnifier://install). On supported iOS 14.0–17.0 devices, TrollStore installs Sur Sangrah permanently with ZERO expiry!'
+      );
+    } catch {
+      setStatusNote(
+        'TrollStore (apple-magnifier://) is only available if TrollStore is installed on iOS 14.0–17.0. Otherwise use SideStore + Anisette or Add to Home Screen.'
+      );
+    }
+  };
+
+  const handlePermanentWebApp = () => {
+    onClose();
+    router.replace('/');
+  };
+
+  const handleScarletInstall = async () => {
+    setStatusNote(null);
+    if (!guardIosDevice('Scarlet')) return;
+    try {
+      await triggerIosOtaInstall(urls.scarletInstallUrl);
+      setStatusNote('Opening Scarlet direct IPA installer on iPhone.');
+    } catch {
+      setStatusNote('Could not launch scarlet:// here. Download the .ipa file to import into Scarlet / Feather / ESign.');
+    }
+  };
+
+  const handleAltStoreInstall = async () => {
+    setStatusNote(null);
+    if (!guardIosDevice('AltStore')) return;
+    try {
+      await triggerIosOtaInstall(urls.altStoreInstallUrl);
+      setStatusNote('Opening AltStore to sign and install the .ipa.');
+    } catch {
+      setStatusNote('Could not open altstore:// here. Use Download .ipa and import into AltStore.');
+    }
+  };
+
+  const handleDirectOtaOrAndroidInstall = async () => {
     setStatusNote(null);
     if (platform === 'android') {
       try {
@@ -93,62 +184,21 @@ export function BuildActionModal({
             : 'APK downloaded. Transfer it to an Android device (or open /download directly on your Android phone) to install.'
         );
       } catch {
-        setStatusNote('Unable to start APK download automatically. Use Copy Direct Link below.');
+        setStatusNote('Unable to start APK download automatically. Use Copy APK URL below.');
       }
       return;
     }
 
-    if (deviceOs === 'android') {
-      setAndroidTriedIos(true);
-      setStatusNote(
-        'You are viewing from an Android device. Apple .ipa packages only install on iPhone/iPad — tap "Install Android APK Instead" below, or copy the SideStore / Ad-Hoc link for your iPhone.'
-      );
-      return;
-    }
-
+    if (!guardIosDevice('Direct Ad-Hoc OTA')) return;
     try {
       await triggerIosOtaInstall(urls.iosItmsInstallUrl);
       setStatusNote(
         deviceOs === 'ios'
-          ? 'Apple Ad-Hoc OTA installer triggered. Note: if iOS says "Integrity could not be verified", your device UDID requires an Ad-Hoc signed profile — use "Install via SideStore (Anisette)" below instead!'
-          : 'Sent itms-services:// install request. Open /download on iPhone Safari, or use SideStore + Anisette below for free Apple ID signing.'
+          ? 'Apple Ad-Hoc OTA triggered. If iOS shows "Integrity could not be verified", use TrollStore, SideStore + Anisette, or Add to Home Screen instead.'
+          : 'Sent itms-services:// request. Requires Ad-Hoc / Enterprise signed IPA.'
       );
     } catch {
-      setStatusNote('Direct OTA scheme could not be launched on this browser. Try SideStore (Anisette) or Download .ipa.');
-    }
-  };
-
-  const handleSideStoreInstall = async () => {
-    setStatusNote(null);
-    if (deviceOs === 'android') {
-      setAndroidTriedIos(true);
-      setStatusNote('SideStore (Anisette) runs on iPhone/iPad. Open /download in iPhone Safari or install the Android APK below.');
-      return;
-    }
-    try {
-      await triggerIosOtaInstall(urls.sideStoreInstallUrl);
-      setStatusNote(
-        `Opening SideStore to sign & install directly with Anisette (${anisetteUrl}). Make sure SideStore is installed and uses Anisette Server: ${anisetteUrl}.`
-      );
-    } catch {
-      setStatusNote(
-        `Could not open sidestore:// directly here. Download the .ipa or add Source URL inside SideStore on iPhone (Anisette: ${anisetteUrl}).`
-      );
-    }
-  };
-
-  const handleAltStoreInstall = async () => {
-    setStatusNote(null);
-    if (deviceOs === 'android') {
-      setAndroidTriedIos(true);
-      setStatusNote('AltStore runs on iPhone/iPad.');
-      return;
-    }
-    try {
-      await triggerIosOtaInstall(urls.altStoreInstallUrl);
-      setStatusNote('Opening AltStore to sign and install the .ipa.');
-    } catch {
-      setStatusNote('Could not open altstore:// directly here. Use Download .ipa and import into AltStore.');
+      setStatusNote('Direct OTA scheme could not be launched on this browser.');
     }
   };
 
@@ -158,13 +208,43 @@ export function BuildActionModal({
       const target = release?.id ? urls.iosDownloadUrl : urls.iosRawUrl;
       await triggerBinaryDownload(target, `SurSangrah-v${cleanVer}.ipa`);
       setStatusNote(
-        `Downloading .ipa file. Open it in SideStore (Anisette: ${anisetteUrl}), AltStore, or Sideloadly to sign with your Apple ID and install cleanly without "Integrity not verified".`
+        `Downloading .ipa file. Import into SideStore (Anisette: ${anisetteUrl}), Feather, ESign, TrollStore, or Sideloadly.`
       );
       return;
     }
     const target = release?.id ? urls.androidDirectUrl : urls.androidRawUrl;
     await triggerBinaryDownload(target, `SurSangrah-v${cleanVer}.apk`);
     setStatusNote('Downloading .apk package. Open the downloaded file on Android to install.');
+  };
+
+  const handleTestAnisette = async () => {
+    setStatusState((prev) => ({
+      scope: currentScope,
+      note: prev.scope === currentScope ? prev.note : null,
+      androidTriedIos: prev.scope === currentScope ? prev.androidTriedIos : false,
+      selectedAnisette: anisetteUrl,
+      anisetteProbe: `Checking ${anisetteUrl}...`,
+    }));
+    try {
+      const res = await cloudApi.checkAnisetteServer(anisetteUrl);
+      setStatusState((prev) => ({
+        scope: currentScope,
+        note: prev.scope === currentScope ? prev.note : null,
+        androidTriedIos: prev.scope === currentScope ? prev.androidTriedIos : false,
+        selectedAnisette: anisetteUrl,
+        anisetteProbe: res.reachable
+          ? `Online • HTTP ${res.status || 200} (${res.latencyMs ?? 0}ms)`
+          : `Unreachable (${res.error || `HTTP ${res.status || 0}`}) — switch to another Anisette mirror above`,
+      }));
+    } catch (err) {
+      setStatusState((prev) => ({
+        scope: currentScope,
+        note: prev.scope === currentScope ? prev.note : null,
+        androidTriedIos: prev.scope === currentScope ? prev.androidTriedIos : false,
+        selectedAnisette: anisetteUrl,
+        anisetteProbe: err instanceof Error ? err.message : 'Unable to test Anisette server.',
+      }));
+    }
   };
 
   const handleCopyAnisetteUrl = async () => {
@@ -180,7 +260,7 @@ export function BuildActionModal({
     const mode = await copyTextToClipboardOrShare(urls.altStoreSourceUrl, 'SideStore / AltStore Source URL');
     setStatusNote(
       mode === 'copied'
-        ? 'SideStore / AltStore Source URL copied! Add it under Sources in SideStore/AltStore.'
+        ? 'SideStore / AltStore Source URL copied! Add under Sources in SideStore/AltStore/Feather/ESign.'
         : 'Share sheet opened.'
     );
   };
@@ -225,7 +305,7 @@ export function BuildActionModal({
             </Pressable>
           </View>
 
-          <ScrollView style={{ maxHeight: 460 }} showsVerticalScrollIndicator={false}>
+          <ScrollView style={{ maxHeight: 500 }} showsVerticalScrollIndicator={false}>
             {platform === 'ios' ? (
               <View
                 style={[
@@ -236,31 +316,25 @@ export function BuildActionModal({
                 ]}
               >
                 <Ionicons
-                  name={urls.isUnsignedIpa ? 'warning-outline' : 'shield-checkmark-outline'}
+                  name={urls.isUnsignedIpa ? 'information-circle-outline' : 'shield-checkmark-outline'}
                   size={16}
                   color={urls.isUnsignedIpa ? '#B45309' : '#15803D'}
                 />
                 <Text
                   style={{
                     flex: 1,
-                    fontSize: 11.8,
+                    fontSize: 11.5,
                     fontWeight: '700',
-                    lineHeight: 17,
+                    lineHeight: 16.5,
                     color: urls.isUnsignedIpa ? '#92400E' : '#166534',
                   }}
                 >
                   {urls.isUnsignedIpa
-                    ? 'Why "Integrity Not Verified" happens: Free/Unsigned IPAs cannot install via itms-services:// without a Paid Apple Developer UDID Ad-Hoc certificate. Use SideStore (Anisette) below to sign & install directly on iPhone using a free Apple ID!'
-                    : 'Signed IPA: Supports direct Ad-Hoc OTA on UDID-registered iPhones, or SideStore (Anisette) for any personal Apple ID.'}
+                    ? 'No-Expiry / Permanent iOS Options: Use SideStore + Anisette (auto-refreshes free Apple ID on Wi-Fi), TrollStore (iOS 14–17.0 permanent), Feather/ESign (1-yr cert), or Safari Add to Home Screen (never expires).'
+                    : 'Signed IPA: Supports direct Ad-Hoc OTA on UDID-registered iPhones, or SideStore (Anisette) / TrollStore / Permanent Web App.'}
                 </Text>
               </View>
             ) : null}
-
-            <Text style={[styles.promptDesc, { color: colors.textSecondary }]}>
-              {platform === 'ios'
-                ? `Anisette Server: ${anisetteUrl}`
-                : 'Choose Direct Install to open and install the .apk package on an Android device, or Download .apk to save the installer file.'}
-            </Text>
 
             {!hasBinary ? (
               <Text style={[styles.noteBox, { color: '#B45309', backgroundColor: '#FEF3C7', borderColor: '#F59E0B' }]}>
@@ -270,36 +344,133 @@ export function BuildActionModal({
 
             {statusNote ? (
               <View style={[styles.noteBox, { backgroundColor: colors.surfaceMuted, borderColor: colors.border }]}>
-                <Text style={{ color: colors.text, fontSize: 12.5, lineHeight: 18 }}>{statusNote}</Text>
+                <Text style={{ color: colors.text, fontSize: 12.2, lineHeight: 18 }}>{statusNote}</Text>
               </View>
             ) : null}
 
-            <View style={{ gap: 10, marginTop: 12 }}>
+            <View style={{ gap: 9, marginTop: 10 }}>
               {platform === 'ios' ? (
                 <>
+                  {/* Active Anisette v3 Mirror Selector & Live Tester */}
+                  <View style={[styles.anisetteBox, { backgroundColor: colors.surfaceMuted, borderColor: colors.border }]}>
+                    <View style={styles.rowBetween}>
+                      <Text style={{ color: colors.text, fontSize: 12, fontWeight: '800' }}>
+                        Anisette v3 Server (for SideStore / AltStore)
+                      </Text>
+                      <Pressable onPress={() => void handleTestAnisette()}>
+                        <Text style={{ color: colors.primary, fontSize: 11.5, fontWeight: '800' }}>
+                          Test Online
+                        </Text>
+                      </Pressable>
+                    </View>
+                    <View style={styles.presetWrap}>
+                      {anisetteChoices.map((u) => {
+                        const selected = u === anisetteUrl;
+                        return (
+                          <Pressable
+                            key={u}
+                            onPress={() =>
+                              setStatusState((prev) => ({
+                                scope: currentScope,
+                                note: prev.scope === currentScope ? prev.note : null,
+                                androidTriedIos: prev.scope === currentScope ? prev.androidTriedIos : false,
+                                selectedAnisette: u,
+                                anisetteProbe: null,
+                              }))
+                            }
+                            style={[
+                              styles.presetChip,
+                              {
+                                backgroundColor: selected ? colors.primary : colors.surface,
+                                borderColor: selected ? colors.primary : colors.border,
+                              },
+                            ]}
+                          >
+                            <Text
+                              style={{
+                                color: selected ? '#FFFFFF' : colors.textSecondary,
+                                fontSize: 11,
+                                fontWeight: '700',
+                              }}
+                            >
+                              {u.replace(/^https?:\/\//, '')}
+                            </Text>
+                          </Pressable>
+                        );
+                      })}
+                    </View>
+                    {anisetteProbe ? (
+                      <Text
+                        style={{
+                          fontSize: 11,
+                          fontWeight: '700',
+                          color: anisetteProbe.startsWith('Online') ? '#15803D' : '#B45309',
+                        }}
+                      >
+                        {anisetteProbe}
+                      </Text>
+                    ) : null}
+                  </View>
+
+                  <Text style={[styles.groupHdr, { color: colors.textMuted }]}>
+                    PERMANENT &amp; AUTO-REFRESH OPTIONS (NO 7-DAY PC EXPIRY)
+                  </Text>
+
                   <Pressable
                     onPress={() => void handleSideStoreInstall()}
                     style={[styles.primaryBtn, { backgroundColor: '#4F46E5' }]}
                   >
                     <Ionicons name="sparkles-outline" size={18} color="#FFFFFF" />
                     <View style={{ flex: 1 }}>
-                      <Text style={styles.primaryBtnText}>Install via SideStore (Anisette)</Text>
+                      <Text style={styles.primaryBtnText}>Install via SideStore (Anisette v3)</Text>
                       <Text style={styles.primaryBtnSub}>
-                        Signs .ipa on-device with your free Apple ID via Anisette (fixes Integrity Not Verified)
+                        iOS 14–18+ • Free Apple ID • Auto-refreshes over Wi-Fi (+ LiveContainer support)
                       </Text>
                     </View>
                     <Ionicons name="arrow-forward" size={18} color="#FFFFFF" />
                   </Pressable>
 
                   <Pressable
-                    onPress={() => void handleInstallPress()}
+                    onPress={() => void handleTrollStoreInstall()}
+                    style={[styles.primaryBtn, { backgroundColor: '#0F766E' }]}
+                  >
+                    <Ionicons name="infinite-outline" size={18} color="#FFFFFF" />
+                    <View style={{ flex: 1 }}>
+                      <Text style={styles.primaryBtnText}>Install Permanently via TrollStore</Text>
+                      <Text style={styles.primaryBtnSub}>
+                        iOS 14.0–17.0 • 100% Permanent (Zero expiry, zero Apple ID required)
+                      </Text>
+                    </View>
+                    <Ionicons name="arrow-forward" size={18} color="#FFFFFF" />
+                  </Pressable>
+
+                  <Pressable
+                    onPress={handlePermanentWebApp}
+                    style={[styles.primaryBtn, { backgroundColor: '#B45309' }]}
+                  >
+                    <Ionicons name="add-circle-outline" size={18} color="#FFFFFF" />
+                    <View style={{ flex: 1 }}>
+                      <Text style={styles.primaryBtnText}>Permanent iPhone Home Screen App</Text>
+                      <Text style={styles.primaryBtnSub}>
+                        All iOS versions • Safari Share → Add to Home Screen (Never expires!)
+                      </Text>
+                    </View>
+                    <Ionicons name="arrow-forward" size={18} color="#FFFFFF" />
+                  </Pressable>
+
+                  <Text style={[styles.groupHdr, { color: colors.textMuted, marginTop: 4 }]}>
+                    CUSTOM CERT / ENTERPRISE / SIDELOAD OPTIONS
+                  </Text>
+
+                  <Pressable
+                    onPress={() => void handleDirectOtaOrAndroidInstall()}
                     style={[styles.primaryBtn, { backgroundColor: '#0F172A' }]}
                   >
                     <Ionicons name="phone-portrait-outline" size={18} color="#FFFFFF" />
                     <View style={{ flex: 1 }}>
-                      <Text style={styles.primaryBtnText}>Direct Ad-Hoc OTA (itms-services)</Text>
+                      <Text style={styles.primaryBtnText}>Direct Ad-Hoc / Enterprise OTA</Text>
                       <Text style={styles.primaryBtnSub}>
-                        Works only when IPA is Ad-Hoc signed with your iPhone UDID
+                        itms-services:// (Requires Paid Developer UDID or Enterprise cert — 1 year)
                       </Text>
                     </View>
                     <Ionicons name="arrow-forward" size={18} color="#FFFFFF" />
@@ -327,9 +498,9 @@ export function BuildActionModal({
                   >
                     <Ionicons name="cloud-download-outline" size={18} color={colors.primary} />
                     <View style={{ flex: 1 }}>
-                      <Text style={[styles.secondaryBtnText, { color: colors.text }]}>Download .ipa File</Text>
+                      <Text style={[styles.secondaryBtnText, { color: colors.text }]}>Download Raw .ipa File</Text>
                       <Text style={{ color: colors.textSecondary, fontSize: 11.5 }}>
-                        Open manually in SideStore, AltStore, or Sideloadly
+                        For Feather / ESign (custom 1-yr cert), Sideloadly, SideStore, or TrollStore
                       </Text>
                     </View>
                   </Pressable>
@@ -352,10 +523,20 @@ export function BuildActionModal({
                       >
                         <Ionicons name="albums-outline" size={14} color={colors.primary} />
                         <Text style={{ color: colors.primary, fontSize: 11.5, fontWeight: '700' }}>
-                          Copy SideStore Source
+                          Copy Repo Source
                         </Text>
                       </Pressable>
                     ) : null}
+
+                    <Pressable
+                      onPress={() => void handleScarletInstall()}
+                      style={[styles.utilityBtn, { borderColor: colors.border }]}
+                    >
+                      <Ionicons name="flame-outline" size={14} color={colors.textSecondary} />
+                      <Text style={{ color: colors.textSecondary, fontSize: 11.5, fontWeight: '700' }}>
+                        Scarlet
+                      </Text>
+                    </Pressable>
 
                     <Pressable
                       onPress={() => void handleAltStoreInstall()}
@@ -381,14 +562,14 @@ export function BuildActionModal({
               ) : (
                 <>
                   <Pressable
-                    onPress={() => void handleInstallPress()}
+                    onPress={() => void handleDirectOtaOrAndroidInstall()}
                     style={[styles.primaryBtn, { backgroundColor: '#15803D' }]}
                   >
                     <Ionicons name="phone-portrait-outline" size={18} color="#FFFFFF" />
                     <View style={{ flex: 1 }}>
                       <Text style={styles.primaryBtnText}>Install Directly on Android</Text>
                       <Text style={styles.primaryBtnSub}>
-                        Downloads &amp; launches Android APK package installer
+                        Downloads &amp; launches Android APK package installer (never expires)
                       </Text>
                     </View>
                     <Ionicons name="arrow-forward" size={18} color="#FFFFFF" />
@@ -436,7 +617,7 @@ const styles = StyleSheet.create({
   },
   card: {
     width: '100%',
-    maxWidth: 490,
+    maxWidth: 500,
     borderRadius: 18,
     borderWidth: 1,
     padding: 18,
@@ -446,6 +627,12 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: 10,
     marginBottom: 12,
+  },
+  rowBetween: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 8,
   },
   iconBadge: {
     width: 44,
@@ -463,11 +650,33 @@ const styles = StyleSheet.create({
     padding: 10,
     borderRadius: 10,
     borderWidth: 1,
-    marginBottom: 10,
+    marginBottom: 8,
   },
-  promptDesc: { fontSize: 12.5, lineHeight: 18 },
+  anisetteBox: {
+    padding: 10,
+    borderRadius: 11,
+    borderWidth: 1,
+    gap: 6,
+  },
+  presetWrap: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 6,
+  },
+  presetChip: {
+    paddingHorizontal: 9,
+    paddingVertical: 5,
+    borderRadius: 8,
+    borderWidth: 1,
+  },
+  groupHdr: {
+    fontSize: 10,
+    fontWeight: '800',
+    letterSpacing: 0.6,
+    marginTop: 2,
+  },
   noteBox: {
-    marginTop: 10,
+    marginTop: 8,
     padding: 10,
     borderRadius: 10,
     borderWidth: 1,
@@ -477,28 +686,28 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: 10,
     paddingHorizontal: 14,
-    paddingVertical: 12,
+    paddingVertical: 11,
     borderRadius: 12,
   },
-  primaryBtnText: { color: '#FFFFFF', fontSize: 14, fontWeight: '800' },
-  primaryBtnSub: { color: 'rgba(255,255,255,0.82)', fontSize: 11.5, marginTop: 2 },
+  primaryBtnText: { color: '#FFFFFF', fontSize: 13.5, fontWeight: '800' },
+  primaryBtnSub: { color: 'rgba(255,255,255,0.82)', fontSize: 11, marginTop: 2, lineHeight: 15 },
   secondaryBtn: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 10,
     paddingHorizontal: 14,
-    paddingVertical: 12,
+    paddingVertical: 11,
     borderRadius: 12,
     borderWidth: 1,
   },
-  secondaryBtnText: { fontSize: 14, fontWeight: '800' },
-  utilityRow: { flexDirection: 'row', gap: 8, flexWrap: 'wrap', marginTop: 2 },
+  secondaryBtnText: { fontSize: 13.5, fontWeight: '800' },
+  utilityRow: { flexDirection: 'row', gap: 7, flexWrap: 'wrap', marginTop: 2 },
   utilityBtn: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 6,
-    paddingHorizontal: 10,
-    paddingVertical: 8,
+    gap: 5,
+    paddingHorizontal: 9,
+    paddingVertical: 7,
     borderRadius: 9,
     borderWidth: 1,
   },

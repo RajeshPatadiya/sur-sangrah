@@ -154,10 +154,12 @@ export default function PublicAppDownloadScreen() {
               </View>
 
               <View style={[styles.guideBox, { backgroundColor: colors.surfaceMuted, borderColor: colors.border }]}>
-                <Text style={[styles.guideTitle, { color: colors.text }]}>Quick Installation Guide (Android &amp; iPhone Anisette)</Text>
+                <Text style={[styles.guideTitle, { color: colors.text }]}>Permanent &amp; Easy Installation Guide</Text>
                 <Text style={[styles.guideText, { color: colors.textSecondary }]}>
-                  • <Text style={{ fontWeight: '700' }}>Android:</Text> Tap Android APK above → Choose Direct Install (or download `.apk`) and allow &ldquo;Install from this source&rdquo; if prompted.{'\n'}
-                  • <Text style={{ fontWeight: '700' }}>iPhone / iPad (SideStore + Anisette):</Text> Tap iOS IPA → Choose <Text style={{ fontWeight: '700' }}>Install via SideStore (Anisette)</Text> to sign with your free Apple ID without &ldquo;Integrity Not Verified&rdquo;. Anisette Server: <Text selectable style={{ fontWeight: '700', color: colors.primary }}>{iosDistribution.anisetteServerUrl}</Text>
+                  • <Text style={{ fontWeight: '700' }}>Android:</Text> Tap Android APK above → Direct Install (permanent, never expires).{'\n'}
+                  • <Text style={{ fontWeight: '700' }}>iPhone / iPad (SideStore + Anisette):</Text> Auto-refreshes free Apple ID over Wi-Fi (works on iOS 14–18+, zero PC after setup). Server: <Text selectable style={{ fontWeight: '700', color: colors.primary }}>{iosDistribution.anisetteServerUrl}</Text>{'\n'}
+                  • <Text style={{ fontWeight: '700' }}>iPhone (TrollStore iOS 14.0–17.0):</Text> 1-tap permanent installation with zero expiry.{'\n'}
+                  • <Text style={{ fontWeight: '700' }}>All iOS Versions (Zero Expiry Forever):</Text> Open Web App in Safari → Share → <Text style={{ fontWeight: '700' }}>Add to Home Screen</Text>.
                 </Text>
                 <View style={{ flexDirection: 'row', gap: 8, marginTop: 8, flexWrap: 'wrap' }}>
                   <Pressable
@@ -203,8 +205,8 @@ export default function PublicAppDownloadScreen() {
                   onPress={() => router.replace('/')}
                   style={[styles.linkPill, { borderColor: colors.border }]}
                 >
-                  <Ionicons name="globe-outline" size={15} color={colors.primary} />
-                  <Text style={{ color: colors.primary, fontWeight: '700', fontSize: 12.5 }}>Open Web App</Text>
+                  <Ionicons name="add-circle-outline" size={15} color={colors.primary} />
+                  <Text style={{ color: colors.primary, fontWeight: '700', fontSize: 12.5 }}>Open / Add to Home Screen (0 Expiry)</Text>
                 </Pressable>
                 <Pressable
                   onPress={() => router.push('/about' as never)}

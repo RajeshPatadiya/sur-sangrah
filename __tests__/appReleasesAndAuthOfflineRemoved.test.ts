@@ -405,9 +405,22 @@ describe('Login Screen Offline Mode Removed, Release Registry & Public /download
     expect(pubAfterJson.aboutApp.donateUpiId).toBe('7359061343@apl');
     expect(pubAfterJson.iosDistribution.anisetteServerUrl).toBe('https://custom-anisette.example.com');
     expect(pubAfterJson.altStoreSourceUrl).toBe('https://sur-sangrah.example/api/releases/altstore-source.json');
+
+    // Anisette health check blocks private SSRF IPs and probes public HTTPS Anisette servers
+    const ssrfRes = await callWorker('/api/releases/anisette-check?url=https%3A%2F%2F192.168.1.10', 'GET');
+    expect(ssrfRes.status).toBe(400);
+
+    globalThis.fetch = jest.fn(async () => {
+      return new Response('{"X-Apple-I-MD":"abc"}', { status: 200 });
+    }) as typeof fetch;
+    const aniRes = await callWorker('/api/releases/anisette-check?url=https%3A%2F%2Fani.sidestore.io', 'GET');
+    expect(aniRes.status).toBe(200);
+    const aniJson = (await aniRes.json()) as { reachable: boolean; status: number };
+    expect(aniJson.reachable).toBe(true);
+    expect(aniJson.status).toBe(200);
   }, 30000);
 
-  test('BuildActionModal prompts Install or Download with Anisette SideStore & Ad-Hoc OTA options', () => {
+  test('BuildActionModal prompts Install or Download with Anisette SideStore, TrollStore & Ad-Hoc OTA options', () => {
     const urls = buildReleaseActionUrls('https://sur-sangrah.patadiya-rajesh2013.workers.dev', {
       id: 'rel_110',
       iosUrl: 'https://github.com/RajeshPatadiya/sur-sangrah/releases/download/v1.1.0/SurSangrah-v1.1.0-b2-iOS-Unsigned.ipa',
@@ -421,6 +434,12 @@ describe('Login Screen Offline Mode Removed, Release Registry & Public /download
     );
     expect(urls.sideStoreInstallUrl).toBe(
       'sidestore://install?url=https%3A%2F%2Fsur-sangrah.patadiya-rajesh2013.workers.dev%2Fapi%2Freleases%2Frel_110%2Fios.ipa'
+    );
+    expect(urls.trollStoreInstallUrl).toBe(
+      'apple-magnifier://install?url=https%3A%2F%2Fsur-sangrah.patadiya-rajesh2013.workers.dev%2Fapi%2Freleases%2Frel_110%2Fios.ipa'
+    );
+    expect(urls.scarletInstallUrl).toBe(
+      'scarlet://install=https%3A%2F%2Fsur-sangrah.patadiya-rajesh2013.workers.dev%2Fapi%2Freleases%2Frel_110%2Fios.ipa'
     );
     expect(isUnsignedIpaUrl(urls.iosRawUrl)).toBe(true);
 
@@ -454,11 +473,12 @@ describe('Login Screen Offline Mode Removed, Release Registry & Public /download
       })
     );
     expect(iosModalHtml).toContain('iOS Build — Install or Download?');
-    expect(iosModalHtml).toContain('Install via SideStore (Anisette)');
-    expect(iosModalHtml).toContain('Direct Ad-Hoc OTA (itms-services)');
-    expect(iosModalHtml).toContain('Download .ipa File');
-    expect(iosModalHtml).toContain('Integrity Not Verified');
-    expect(iosModalHtml).toContain('https://ani.sidestore.io');
+    expect(iosModalHtml).toContain('Install via SideStore (Anisette v3)');
+    expect(iosModalHtml).toContain('Install Permanently via TrollStore');
+    expect(iosModalHtml).toContain('Permanent iPhone Home Screen App');
+    expect(iosModalHtml).toContain('Direct Ad-Hoc / Enterprise OTA');
+    expect(iosModalHtml).toContain('Download Raw .ipa File');
+    expect(iosModalHtml).toContain('ani.sidestore.io');
     expect(iosModalHtml).toContain('RAJESH PATADIYA');
 
     const androidModalHtml = renderToString(

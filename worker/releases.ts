@@ -385,12 +385,77 @@ export async function handleReleaseRequest(args: {
           developerName: devCredit,
           subtitle: 'Bhajan, Santvani, Raag, Tuner & Poster Studio',
           localizedDescription: cfg.aboutApp.masterDescription,
+          iconURL: `${reqUrl.origin}/apple-touch-icon.png`,
           tintColor: '#D97706',
           category: 'music',
           versions: iosVersions,
         },
       ],
     });
+  }
+
+  if (request.method === 'GET' && path === '/api/releases/anisette-check') {
+    const rawTarget = (reqUrl.searchParams.get('url') || '').trim();
+    let parsedTarget: URL;
+    try {
+      parsedTarget = new URL(rawTarget);
+    } catch {
+      return json({ ok: true, reachable: false, error: 'Invalid Anisette server URL.' }, 400);
+    }
+    const host = parsedTarget.hostname.toLowerCase();
+    const isPrivateOrLocal =
+      parsedTarget.protocol !== 'https:' ||
+      host === 'localhost' ||
+      host.endsWith('.local') ||
+      host.endsWith('.internal') ||
+      host === '::1' ||
+      host.startsWith('[') ||
+      /^127\.|^10\.|^192\.168\.|^169\.254\.|^0\.|^172\.(1[6-9]|2\d|3[01])\./.test(host);
+
+    if (isPrivateOrLocal) {
+      return json(
+        {
+          ok: true,
+          reachable: false,
+          url: rawTarget,
+          error: 'Only public HTTPS Anisette servers can be probed from Cloud Worker.',
+        },
+        400
+      );
+    }
+
+    const started = Date.now();
+    const ctrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
+    const timer = ctrl ? setTimeout(() => ctrl.abort(), 4500) : null;
+    try {
+      const upstream = await fetch(parsedTarget.toString(), {
+        method: 'GET',
+        headers: { 'User-Agent': 'Sur-Sangrah-Anisette-Check/1.1' },
+        signal: ctrl?.signal,
+      });
+      if (timer) clearTimeout(timer);
+      const latencyMs = Date.now() - started;
+      const bodyPreview = await upstream.text().catch(() => '');
+      const hasProvisioningHeaders =
+        /X-Apple-I-MD|anisette|adi|Provisioning|sidestore/i.test(bodyPreview) || upstream.ok;
+      return json({
+        ok: true,
+        reachable: upstream.ok && hasProvisioningHeaders,
+        status: upstream.status,
+        latencyMs,
+        url: parsedTarget.toString(),
+      });
+    } catch (err) {
+      if (timer) clearTimeout(timer);
+      return json({
+        ok: true,
+        reachable: false,
+        status: 0,
+        latencyMs: Date.now() - started,
+        url: parsedTarget.toString(),
+        error: err instanceof Error ? err.message : 'Connection timed out or unreachable.',
+      });
+    }
   }
 
   if (request.method === 'GET' && path === '/api/releases/latest/android') {

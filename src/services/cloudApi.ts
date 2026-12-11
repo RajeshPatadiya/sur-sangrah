@@ -321,6 +321,19 @@ export const cloudApi = {
     return requestJson(`/api/releases${refresh ? '?refresh=1' : ''}`);
   },
 
+  checkAnisetteServer(url: string): Promise<{
+    ok: boolean;
+    reachable: boolean;
+    status?: number;
+    latencyMs?: number;
+    url?: string;
+    error?: string;
+  }> {
+    return requestJson(`/api/releases/anisette-check?url=${encodeURIComponent(url)}`, {
+      token: null,
+    });
+  },
+
   adminListReleases(): Promise<{
     ok: boolean;
     githubRepo: string;

@@ -14,6 +14,9 @@ export interface ReleaseActionUrls {
   altStoreInstallUrl: string;
   sideStoreSourceUrl: string;
   altStoreAddSourceUrl: string;
+  trollStoreInstallUrl: string;
+  scarletInstallUrl: string;
+  pwaInstallUrl: string;
   androidDirectUrl: string;
   androidRawUrl: string;
   isUnsignedIpa: boolean;
@@ -67,6 +70,9 @@ export function buildReleaseActionUrls(
   const altStoreInstallUrl = `altstore://install?url=${encodeURIComponent(iosDownloadUrl)}`;
   const sideStoreSourceUrl = `sidestore://source?url=${encodeURIComponent(altStoreSourceUrl)}`;
   const altStoreAddSourceUrl = `altstore://source?url=${encodeURIComponent(altStoreSourceUrl)}`;
+  const trollStoreInstallUrl = `apple-magnifier://install?url=${encodeURIComponent(iosDownloadUrl)}`;
+  const scarletInstallUrl = `scarlet://install=${encodeURIComponent(iosDownloadUrl)}`;
+  const pwaInstallUrl = `${cleanBase}/`;
   const androidDirectUrl = `${cleanBase}/api/releases/${releaseKey}/android.apk`;
   const androidRawUrl = release?.androidUrl || `${cleanBase}/api/releases/latest/android`;
 
@@ -80,6 +86,9 @@ export function buildReleaseActionUrls(
     altStoreInstallUrl,
     sideStoreSourceUrl,
     altStoreAddSourceUrl,
+    trollStoreInstallUrl,
+    scarletInstallUrl,
+    pwaInstallUrl,
     androidDirectUrl,
     androidRawUrl,
     isUnsignedIpa: isUnsignedIpaUrl(release?.iosUrl),

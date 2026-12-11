@@ -93,6 +93,7 @@ export interface AdminAboutDeveloperConfig {
 
 export interface AdminIosDistributionConfig {
   anisetteServerUrl: string;
+  backupAnisetteUrls?: string[];
   altStoreSourceEnabled: boolean;
   preferredSideloadApp: 'sidestore' | 'altstore';
   directOtaHint: string;

@@ -18,12 +18,22 @@ export const DEFAULT_ABOUT_DEVELOPER_CONFIG: AdminAboutDeveloperConfig = {
   donateNote: 'Scan QR or tap Pay with UPI (GPay, PhonePe, Paytm, BHIM, Amazon Pay)',
 };
 
+export const ANISETTE_SERVER_PRESETS: { label: string; url: string }[] = [
+  { label: 'SideStore Official (ani.sidestore.io)', url: 'https://ani.sidestore.io' },
+  { label: 'Anisette v3 Mirror (ani.845.network)', url: 'https://ani.845.network' },
+  { label: 'Public Anisette (anisette.000.pe)', url: 'https://anisette.000.pe' },
+];
+
+export const SELF_HOSTED_ANISETTE_DOCKER_CMD =
+  'docker run -d --restart=always -p 6969:6969 --name anisette-v3 ghcr.io/dadoum/anisette-v3-server';
+
 export const DEFAULT_IOS_DISTRIBUTION_CONFIG: AdminIosDistributionConfig = {
   anisetteServerUrl: 'https://ani.sidestore.io',
+  backupAnisetteUrls: ['https://ani.845.network', 'https://anisette.000.pe'],
   altStoreSourceEnabled: true,
   preferredSideloadApp: 'sidestore',
   directOtaHint:
-    'Apple Ad-Hoc OTA (itms-services) requires a paid Apple Developer Ad-Hoc certificate with your device UDID registered. For free personal Apple ID installation without "Integrity Not Verified", use SideStore or AltStore with the Anisette Server URL above.',
+    'For permanent zero-expiry iPhone usage: use TrollStore (iOS 14–17.0), SideStore + LiveContainer with Anisette v3 (auto-refreshes over Wi-Fi with free Apple ID), or Safari "Add to Home Screen" (works on all iOS versions with zero expiry).',
 };
 
 export interface PublicAboutAndIosPayload {
@@ -83,6 +93,9 @@ export function parseAboutAndIosFromDeveloperJson(
       anisetteServerUrl:
         (iosIn.anisetteServerUrl ?? DEFAULT_IOS_DISTRIBUTION_CONFIG.anisetteServerUrl).trim() ||
         DEFAULT_IOS_DISTRIBUTION_CONFIG.anisetteServerUrl,
+      backupAnisetteUrls: Array.isArray(iosIn.backupAnisetteUrls) && iosIn.backupAnisetteUrls.length > 0
+        ? iosIn.backupAnisetteUrls.map((u) => String(u || '').trim()).filter(Boolean)
+        : DEFAULT_IOS_DISTRIBUTION_CONFIG.backupAnisetteUrls,
       altStoreSourceEnabled:
         iosIn.altStoreSourceEnabled ?? DEFAULT_IOS_DISTRIBUTION_CONFIG.altStoreSourceEnabled,
       preferredSideloadApp:

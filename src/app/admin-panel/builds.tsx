@@ -15,9 +15,11 @@ import { router } from 'expo-router';
 import { ADMIN_THEME, AdminDashboardShell } from '@/components/admin/AdminDashboardShell';
 import { BuildActionModal, type BuildTargetPlatform } from '@/components/BuildActionModal';
 import {
+  ANISETTE_SERVER_PRESETS,
   DEFAULT_ABOUT_DEVELOPER_CONFIG,
   DEFAULT_IOS_DISTRIBUTION_CONFIG,
   parseAboutAndIosFromDeveloperJson,
+  SELF_HOSTED_ANISETTE_DOCKER_CMD,
 } from '@/config/aboutDeveloperConfig';
 import { parseAdminDeveloperConfig } from '@/db/repositories/settingsRepo';
 import { cloudApi, resolveCloudApiBaseUrl } from '@/services/cloudApi';
@@ -214,14 +216,33 @@ export default function AdminPanelBuildsScreen() {
         </Text>
       </View>
 
-      {/* iOS Anisette & SideStore / AltStore Configuration */}
+      {/* iOS Anisette & Permanent Installation Configuration */}
       <View style={styles.card}>
-        <Text style={styles.cardTitle}>iOS Direct Install (Anisette &amp; SideStore / AltStore)</Text>
+        <Text style={styles.cardTitle}>iOS Permanent Install, Anisette v3 &amp; SideStore / TrollStore</Text>
         <Text style={styles.cardSub}>
-          Unsigned or free-account IPAs trigger &ldquo;Integrity Not Verified&rdquo; in Apple&apos;s itms-services:// OTA. SideStore + Anisette signs IPAs with a user&apos;s free Apple ID directly on iPhone (uses Developer credits from Admin Settings).
+          Configure the primary Anisette v3 server for SideStore/LiveContainer auto-refreshing, or host your own permanent Anisette v3 instance via Docker (Developer credits come from Admin Settings).
         </Text>
 
-        <Text style={styles.lbl}>Anisette v3 Server URL</Text>
+        <Text style={styles.lbl}>Quick Public Anisette v3 Presets</Text>
+        <View style={styles.btnRow}>
+          {ANISETTE_SERVER_PRESETS.map((preset) => (
+            <Pressable
+              key={preset.url}
+              onPress={() => setIosDist((p) => ({ ...p, anisetteServerUrl: preset.url }))}
+              style={[
+                styles.smallBtn,
+                iosDist.anisetteServerUrl === preset.url && {
+                  backgroundColor: ADMIN_THEME.accentSoft,
+                  borderColor: ADMIN_THEME.accent,
+                },
+              ]}
+            >
+              <Text style={styles.smallBtnText}>{preset.label}</Text>
+            </Pressable>
+          ))}
+        </View>
+
+        <Text style={styles.lbl}>Active Anisette v3 Server URL</Text>
         <TextInput
           value={iosDist.anisetteServerUrl}
           onChangeText={(v) => setIosDist((p) => ({ ...p, anisetteServerUrl: v }))}
@@ -254,13 +275,51 @@ export default function AdminPanelBuildsScreen() {
           </Pressable>
           <Pressable
             onPress={async () => {
+              setBusyMsg(`Testing Anisette server (${iosDist.anisetteServerUrl})...`);
+              try {
+                const probe = await cloudApi.checkAnisetteServer(iosDist.anisetteServerUrl);
+                setBanner(
+                  probe.reachable
+                    ? `Anisette Online: ${probe.url} (HTTP ${probe.status || 200}, ${probe.latencyMs ?? 0}ms)`
+                    : `Anisette Unreachable: ${probe.error || `HTTP ${probe.status || 0}`} — try another preset!`
+                );
+              } catch (err) {
+                setBanner(err instanceof Error ? err.message : 'Anisette check failed.');
+              } finally {
+                setBusyMsg(null);
+              }
+            }}
+            style={styles.btn}
+          >
+            <Ionicons name="pulse-outline" size={15} color={ADMIN_THEME.accent} />
+            <Text style={styles.btnText}>Test Anisette Server</Text>
+          </Pressable>
+          <Pressable
+            onPress={async () => {
               const mode = await copyTextToClipboardOrShare(altStoreSourceUrl, 'SideStore Source URL');
               setBanner(mode === 'copied' ? 'SideStore / AltStore Source URL copied!' : 'Share sheet opened.');
             }}
             style={styles.btn}
           >
             <Ionicons name="copy-outline" size={15} color={ADMIN_THEME.accent} />
-            <Text style={styles.btnText}>Copy Source JSON URL</Text>
+            <Text style={styles.btnText}>Copy Source JSON</Text>
+          </Pressable>
+          <Pressable
+            onPress={async () => {
+              const mode = await copyTextToClipboardOrShare(
+                SELF_HOSTED_ANISETTE_DOCKER_CMD,
+                'Self-Hosted Anisette v3 Docker Command'
+              );
+              setBanner(
+                mode === 'copied'
+                  ? 'Self-hosted Anisette v3 Docker command copied!'
+                  : 'Share sheet opened.'
+              );
+            }}
+            style={styles.btn}
+          >
+            <Ionicons name="terminal-outline" size={15} color={ADMIN_THEME.accent} />
+            <Text style={styles.btnText}>Copy Docker Anisette Cmd</Text>
           </Pressable>
           <Pressable onPress={() => router.push('/admin-panel/settings' as never)} style={styles.btn}>
             <Ionicons name="person-outline" size={15} color={ADMIN_THEME.accent} />
