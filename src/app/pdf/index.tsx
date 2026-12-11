@@ -27,6 +27,7 @@ import { confirmMoveToTrash, showNotice } from '@/utils/confirmDialog';
 import { pdfRepo } from '@/db/repositories/pdfRepo';
 import { syncRepo } from '@/db/repositories/syncRepo';
 import { googleDriveApi, type DriveFileMeta } from '@/services/googleDriveApi';
+import { canUseCloudMasterDriveRelay } from '@/services/googleDriveAuth';
 import { syncEngine } from '@/services/syncEngine';
 import { useAppStore } from '@/stores/useAppStore';
 import { canPerformCapability, useAuthStore } from '@/stores/useAuthStore';
@@ -111,15 +112,56 @@ export default function PdfBooksLibraryScreen() {
     setDriveLoading(true);
     setDriveError(null);
     try {
-      const account = await syncRepo.getDriveAccount();
-      setDriveConnected(Boolean(account));
-      if (!account) {
+      const [account, relayReady] = await Promise.all([
+        syncRepo.getDriveAccount(),
+        canUseCloudMasterDriveRelay().catch(() => false),
+      ]);
+      const connected = Boolean(account || relayReady);
+      setDriveConnected(connected);
+      if (!connected) {
         setDrivePdfs([]);
         setDriveError('Google Drive is not connected yet. Connect your Drive account first to sync and browse PDFs.');
         return;
       }
-      const files = await googleDriveApi.searchFiles('.pdf');
-      setDrivePdfs(files.filter((f) => f.mimeType === 'application/pdf' || f.name.toLowerCase().endsWith('.pdf')));
+
+      const isPdfFile = (f: DriveFileMeta) =>
+        f.mimeType === 'application/pdf' || f.name.toLowerCase().endsWith('.pdf');
+
+      let files: DriveFileMeta[] = [];
+      let searchErr: unknown = null;
+      try {
+        files = await googleDriveApi.searchFiles('.pdf');
+      } catch (err) {
+        searchErr = err;
+      }
+
+      if (files.length === 0) {
+        try {
+          const folders = await syncRepo.listDriveFolders();
+          const pdfFolderIds = folders
+            .filter((fld) => fld.logicalKey.startsWith('pdfBooks') || fld.logicalKey === 'root')
+            .map((fld) => fld.cloudFolderId)
+            .filter(Boolean);
+          const uniqueIds = Array.from(new Set(pdfFolderIds));
+          if (uniqueIds.length > 0) {
+            const perFolder = await Promise.all(
+              uniqueIds.map((fid) => googleDriveApi.listFilesInFolder(fid).catch(() => []))
+            );
+            const merged = new Map<string, DriveFileMeta>();
+            for (const item of perFolder.flat()) {
+              if (isPdfFile(item)) merged.set(item.id, item);
+            }
+            files = Array.from(merged.values());
+          }
+        } catch {
+          // Keep original search error if folder scan fails
+        }
+      }
+
+      if (files.length === 0 && searchErr) {
+        throw searchErr;
+      }
+      setDrivePdfs(files.filter(isPdfFile));
     } catch (err) {
       setDrivePdfs([]);
       setDriveError(

@@ -683,12 +683,19 @@ export const googleDriveApi: DriveClient = {
       return data.files ?? [];
     }
     const headers = await authHeaders();
-    const q = `'${folderId}' in parents and trashed = false`;
-    const res = await fetch(
-      `${DRIVE_API}/files?q=${encodeURIComponent(q)}&fields=files(id,name,mimeType,size,modifiedTime,headRevisionId,parents,appProperties)&pageSize=200`,
-      { headers }
-    );
-    if (!res.ok) throw new Error(`Failed to list Drive folder (${res.status})`);
+    const params = new URLSearchParams({
+      q: `'${folderId.replace(/'/g, "\\'")}' in parents and trashed = false`,
+      spaces: 'drive',
+      supportsAllDrives: 'true',
+      includeItemsFromAllDrives: 'true',
+      fields: 'files(id,name,mimeType,size,modifiedTime,headRevisionId,parents,appProperties)',
+      pageSize: '200',
+    });
+    const res = await fetch(`${DRIVE_API}/files?${params.toString()}`, { headers });
+    if (!res.ok) {
+      const errBody = (await res.json().catch(() => ({}))) as { error?: { message?: string } };
+      throw new Error(errBody?.error?.message || `Failed to list Drive folder (${res.status})`);
+    }
     const data = (await res.json()) as { files?: DriveFileMeta[] };
     return data.files ?? [];
   },
@@ -720,13 +727,36 @@ export const googleDriveApi: DriveClient = {
       q = `name contains '${safe}' and trashed = false`;
     }
 
-    const res = await fetch(
-      `${DRIVE_API}/files?q=${encodeURIComponent(q)}&orderBy=modifiedTime desc&fields=files(id,name,mimeType,size,modifiedTime,headRevisionId,parents,appProperties)&pageSize=100`,
-      { headers }
-    );
-    if (!res.ok) throw new Error(`Drive search failed (${res.status})`);
+    const baseParams = {
+      q,
+      spaces: 'drive',
+      supportsAllDrives: 'true',
+      includeItemsFromAllDrives: 'true',
+      fields: 'files(id,name,mimeType,size,modifiedTime,headRevisionId,parents,appProperties)',
+      pageSize: '100',
+    };
+
+    const withOrderParams = new URLSearchParams({
+      ...baseParams,
+      orderBy: 'modifiedTime desc',
+    });
+    let res = await fetch(`${DRIVE_API}/files?${withOrderParams.toString()}`, { headers });
+
+    // On strict iOS NSURLSession or restricted Drive corpora, retry without orderBy if HTTP 400 occurs
+    if (!res.ok && res.status === 400) {
+      const fallbackParams = new URLSearchParams(baseParams);
+      res = await fetch(`${DRIVE_API}/files?${fallbackParams.toString()}`, { headers });
+    }
+
+    if (!res.ok) {
+      const errBody = (await res.json().catch(() => ({}))) as { error?: { message?: string } };
+      throw new Error(errBody?.error?.message || `Drive search failed (${res.status})`);
+    }
     const data = (await res.json()) as { files?: DriveFileMeta[] };
-    return data.files ?? [];
+    const list = data.files ?? [];
+    return [...list].sort((a, b) =>
+      String(b.modifiedTime || '').localeCompare(String(a.modifiedTime || ''))
+    );
   },
 
   async renameOrMoveFile(fileId, opts) {

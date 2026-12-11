@@ -2,14 +2,14 @@
   "expo": {
     "name": "Sur Sangrah",
     "slug": "sur-sangrah",
-    "version": "1.1.4",
+    "version": "1.1.5",
     "orientation": "default",
     "icon": "./assets/images/icon.png",
     "scheme": "sursangrah",
     "userInterfaceStyle": "automatic",
     "ios": {
       "supportsTablet": true,
-      "buildNumber": "6",
+      "buildNumber": "7",
       "bundleIdentifier": "com.sursangrah.app",
       "infoPlist": {
         "UIBackgroundModes": [
@@ -20,7 +20,7 @@
     },
     "android": {
       "package": "com.sursangrah.app",
-      "versionCode": 6,
+      "versionCode": 7,
       "softwareKeyboardLayoutMode": "pan",
       "adaptiveIcon": {
         "backgroundColor": "#1E1B4B",

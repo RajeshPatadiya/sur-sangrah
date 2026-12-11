@@ -233,7 +233,8 @@ describe('Cloud-Wide Master Google Drive Connection & Relay', () => {
           env
         );
       }
-      // Assert Worker sent the decrypted Admin Google token to googleapis.com
+      // Assert Worker sent the decrypted Admin Google token to googleapis.com & URL has zero raw spaces (iOS safe)
+      expect(urlStr).not.toMatch(/\s/);
       const hdrs = (init?.headers || {}) as Record<string, string>;
       expect(hdrs.Authorization).toBe('Bearer ya29.secret_google_access_token_xyz');
       if (urlStr.includes('/drive/v3/files?q=')) {
@@ -258,6 +259,32 @@ describe('Cloud-Wide Master Google Drive Connection & Relay', () => {
     const foundFiles = await googleDriveApi.searchFiles('Bhajanyog');
     expect(foundFiles.length).toBe(1);
     expect(foundFiles[0].id).toBe('drv_bhajanyog_1');
+
+    // Verify .pdf search encodes URL cleanly and retries without orderBy if Drive returns HTTP 400
+    let seenPdfOrderBy400 = false;
+    const prevFetch = globalThis.fetch;
+    globalThis.fetch = jest.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const u = typeof input === 'string' ? input : input.toString();
+      expect(u).not.toMatch(/\s/);
+      if (u.includes('/drive/v3/files') && u.includes('orderBy=')) {
+        seenPdfOrderBy400 = true;
+        return new Response(JSON.stringify({ error: { message: 'Invalid orderBy field' } }), { status: 400 });
+      }
+      if (u.includes('/drive/v3/files') && !u.includes('orderBy=')) {
+        return new Response(
+          JSON.stringify({
+            files: [{ id: 'drv_pdf_2', name: 'Santvani.pdf', mimeType: 'application/pdf', modifiedTime: '2026-12-10T10:00:00Z' }],
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } }
+        );
+      }
+      return prevFetch(input, init);
+    }) as typeof fetch;
+
+    const pdfFallbackRes = await googleDriveApi.searchFiles('.pdf');
+    expect(seenPdfOrderBy400).toBe(true);
+    expect(pdfFallbackRes[0].id).toBe('drv_pdf_2');
+    globalThis.fetch = prevFetch;
 
     const folderMap = await googleDriveApi.ensureFolderStructure();
     expect(folderMap.pdfBooks).toBe('fld_pdf_001');

@@ -824,13 +824,20 @@ export async function handleDriveRequest(args: {
   if (request.method === 'GET' && path === '/api/cloud/drive/folder-files') {
     const folderId = (reqUrl.searchParams.get('folderId') || '').trim();
     if (!folderId) return json({ error: 'folderId is required.' }, 400);
-    const q = `'${folderId.replace(/'/g, "\\'")}' in parents and trashed = false`;
-    const res = await fetch(
-      `${DRIVE_API}/files?q=${encodeURIComponent(q)}&fields=files(id,name,mimeType,size,modifiedTime,headRevisionId,parents,appProperties)&pageSize=200`,
-      { headers: { Authorization: `Bearer ${token}` } }
-    );
+    const params = new URLSearchParams({
+      q: `'${folderId.replace(/'/g, "\\'")}' in parents and trashed = false`,
+      spaces: 'drive',
+      supportsAllDrives: 'true',
+      includeItemsFromAllDrives: 'true',
+      fields: 'files(id,name,mimeType,size,modifiedTime,headRevisionId,parents,appProperties)',
+      pageSize: '200',
+    });
+    const res = await fetch(`${DRIVE_API}/files?${params.toString()}`, {
+      headers: { Authorization: `Bearer ${token}` },
+    });
     if (!res.ok) {
-      return json({ error: `Failed to list Drive folder (${res.status})` }, res.status);
+      const errBody = (await res.json().catch(() => ({}))) as { error?: { message?: string } };
+      return json({ error: errBody?.error?.message || `Failed to list Drive folder (${res.status})` }, res.status);
     }
     const data = (await res.json()) as { files?: unknown[] };
     return json({ ok: true, files: data.files ?? [] });
@@ -850,13 +857,34 @@ export async function handleDriveRequest(args: {
     } else {
       q = `name contains '${safe}' and trashed = false`;
     }
-    const res = await fetch(
-      `${DRIVE_API}/files?q=${encodeURIComponent(q)}&orderBy=modifiedTime desc&fields=files(id,name,mimeType,size,modifiedTime,headRevisionId,parents,appProperties)&pageSize=100`,
-      { headers: { Authorization: `Bearer ${token}` } }
-    );
-    if (!res.ok) return json({ error: `Drive search failed (${res.status})` }, res.status);
-    const data = (await res.json()) as { files?: unknown[] };
-    return json({ ok: true, files: data.files ?? [] });
+    const baseParams = {
+      q,
+      spaces: 'drive',
+      supportsAllDrives: 'true',
+      includeItemsFromAllDrives: 'true',
+      fields: 'files(id,name,mimeType,size,modifiedTime,headRevisionId,parents,appProperties)',
+      pageSize: '100',
+    };
+    const withOrder = new URLSearchParams({
+      ...baseParams,
+      orderBy: 'modifiedTime desc',
+    });
+    let res = await fetch(`${DRIVE_API}/files?${withOrder.toString()}`, {
+      headers: { Authorization: `Bearer ${token}` },
+    });
+    if (!res.ok && res.status === 400) {
+      res = await fetch(`${DRIVE_API}/files?${new URLSearchParams(baseParams).toString()}`, {
+        headers: { Authorization: `Bearer ${token}` },
+      });
+    }
+    if (!res.ok) {
+      const errBody = (await res.json().catch(() => ({}))) as { error?: { message?: string } };
+      return json({ error: errBody?.error?.message || `Drive search failed (${res.status})` }, res.status);
+    }
+    const data = (await res.json()) as { files?: { modifiedTime?: string }[] };
+    const list = data.files ?? [];
+    list.sort((a, b) => String(b.modifiedTime || '').localeCompare(String(a.modifiedTime || '')));
+    return json({ ok: true, files: list });
   }
 
   const metaMatch = path.match(/^\/api\/cloud\/drive\/files\/([^/]+)\/meta$/);
