@@ -19,7 +19,7 @@ const DEFAULT_SYNC_CONFIG_ID = 'default-notion-sync';
 
 export const notionRepo = {
   // Connections (sanitized metadata only — tokens stay exclusively on backend Worker)
-  async listConnections(): Promise<NotionConnection[]> {
+  async listConnections(scope: 'all' | 'master' | 'personal' = 'all'): Promise<NotionConnection[]> {
     const db = await getDatabase();
     const rows = await db.getAllAsync<{
       id: string;
@@ -37,7 +37,7 @@ export const notionRepo = {
       updated_at: string;
     }>('SELECT * FROM notion_connections ORDER BY updated_at DESC');
 
-    return rows.map((r) => ({
+    const mapped = rows.map((r) => ({
       id: r.id,
       userId: r.user_id,
       authType: r.auth_type,
@@ -52,6 +52,13 @@ export const notionRepo = {
       createdAt: r.created_at,
       updatedAt: r.updated_at,
     }));
+    if (scope === 'master') {
+      return mapped.filter((c) => c.ownerLabel.startsWith('Master Admin'));
+    }
+    if (scope === 'personal') {
+      return mapped.filter((c) => !c.ownerLabel.startsWith('Master Admin'));
+    }
+    return mapped;
   },
 
   async upsertConnection(conn: NotionConnection): Promise<void> {

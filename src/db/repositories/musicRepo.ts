@@ -154,7 +154,7 @@ export const musicRepo = {
       cloudFileId: input.cloudFileId ?? null,
       cloudRevision: null,
       checksum: null,
-      ownerUserId: getActiveUserId(),
+      ownerUserId: input.ownerUserId !== undefined ? input.ownerUserId : getActiveUserId(),
     };
 
     const folderKey =

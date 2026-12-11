@@ -107,6 +107,7 @@ export const pdfRepo = {
     localPath?: string | null;
     cloudFileId?: string | null;
     isDrmProtected?: boolean;
+    ownerUserId?: string | null;
   }): Promise<PDFBook> {
     const db = await getDatabase();
     const id = generateUUID();
@@ -136,7 +137,7 @@ export const pdfRepo = {
       cloudFileId: input.cloudFileId ?? null,
       cloudRevision: null,
       checksum: null,
-      ownerUserId: getActiveUserId(),
+      ownerUserId: input.ownerUserId !== undefined ? input.ownerUserId : getActiveUserId(),
     };
 
     const folderKey =

@@ -108,7 +108,7 @@ export default function AdminPanelOverviewScreen() {
             { label: 'App Theme Studio', desc: 'Customize Light & Dark hex colors & fonts globally', route: '/admin-panel/theme', icon: 'color-palette-outline' as const, color: '#7C3AED' },
             { label: 'Developer Options', desc: 'Migrations, seeders, data sources, integrations & logs', route: '/admin-panel/developer', icon: 'code-slash-outline' as const, color: '#2563EB' },
             { label: 'Users & Packages', desc: 'Approve users, override DRM/download/export rights', route: '/admin-panel/users', icon: 'people-outline' as const, color: '#059669' },
-            { label: 'Poster Drive Assets', desc: 'Manage & sync Clip Art / Calligraphy in Drive', route: '/admin-panel/raags', icon: 'images-outline' as const, color: '#EA580C' },
+            { label: 'Poster Drive Assets', desc: 'Manage & sync Clip Art / Calligraphy in Drive', route: '/admin-panel/poster-assets', icon: 'images-outline' as const, color: '#EA580C' },
           ].map((m) => (
             <Pressable
               key={m.route}

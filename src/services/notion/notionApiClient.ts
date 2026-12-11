@@ -78,8 +78,11 @@ export const notionApiClient = {
     return notionFetch<NotionCapabilities>('/api/notion/capabilities');
   },
 
-  getOAuthStartUrl(returnUrl: string): Promise<{ ok: boolean; authUrl: string; redirectUri: string }> {
-    const params = new URLSearchParams({ return_url: returnUrl });
+  getOAuthStartUrl(
+    returnUrl: string,
+    scope: 'master' | 'personal' = 'personal'
+  ): Promise<{ ok: boolean; authUrl: string; redirectUri: string }> {
+    const params = new URLSearchParams({ return_url: returnUrl, scope });
     return notionFetch<{ ok: boolean; authUrl: string; redirectUri: string }>(
       `/api/notion/oauth/start?${params.toString()}`
     );
@@ -87,7 +90,8 @@ export const notionApiClient = {
 
   async connectInternalToken(
     token: string,
-    workspaceName?: string
+    workspaceName?: string,
+    scope: 'master' | 'personal' = 'personal'
   ): Promise<{ connection: NotionConnection; workspace: NotionWorkspace }> {
     const res = await notionFetch<{
       ok: boolean;
@@ -95,22 +99,26 @@ export const notionApiClient = {
       workspace: NotionWorkspace;
     }>('/api/notion/connections/internal', {
       method: 'POST',
-      body: { token, workspaceName },
+      body: { token, workspaceName, scope },
     });
     if (res.connection) await notionRepo.upsertConnection(res.connection);
     if (res.workspace) await notionRepo.upsertWorkspace(res.workspace);
     return { connection: res.connection, workspace: res.workspace };
   },
 
-  async listConnections(syncToLocalDb = true): Promise<{
+  async listConnections(
+    syncToLocalDb = true,
+    scope: 'all' | 'master' | 'personal' = 'all'
+  ): Promise<{
     connections: NotionConnection[];
     workspaces: NotionWorkspace[];
   }> {
+    const query = scope === 'all' ? '' : `?scope=${encodeURIComponent(scope)}`;
     const res = await notionFetch<{
       ok: boolean;
       connections: NotionConnection[];
       workspaces: NotionWorkspace[];
-    }>('/api/notion/connections');
+    }>(`/api/notion/connections${query}`);
     if (syncToLocalDb) {
       for (const c of res.connections) await notionRepo.upsertConnection(c);
       for (const w of res.workspaces) await notionRepo.upsertWorkspace(w);

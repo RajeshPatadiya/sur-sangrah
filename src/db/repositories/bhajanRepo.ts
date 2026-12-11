@@ -211,7 +211,7 @@ export const bhajanRepo = {
       cloudFileId: null,
       cloudRevision: null,
       checksum: null,
-      ownerUserId: input.ownerUserId ?? getActiveUserId(),
+      ownerUserId: input.ownerUserId !== undefined ? input.ownerUserId : getActiveUserId(),
     };
 
     const folderKey = entity.entryType === 'song' ? 'database.songs' : 'database.bhajans';

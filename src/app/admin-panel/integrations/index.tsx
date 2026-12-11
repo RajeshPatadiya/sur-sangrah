@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Alert, Pressable, StyleSheet, Switch, Text, TextInput, View } from 'react-native';
+import { Pressable, StyleSheet, Switch, Text, TextInput, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { router } from 'expo-router';
 import { ADMIN_THEME, AdminDashboardShell } from '@/components/admin/AdminDashboardShell';
@@ -11,6 +11,7 @@ import { secureBackendCredentials } from '@/services/storageBackends/secureBacke
 import { useAppStore } from '@/stores/useAppStore';
 import { useAuthStore } from '@/stores/useAuthStore';
 import type { AdminDeveloperConfig } from '@/types/models';
+import { showNotice } from '@/utils/confirmDialog';
 
 export default function AdminIntegrationsScreen() {
   const settings = useAppStore((s) => s.settings);
@@ -19,7 +20,7 @@ export default function AdminIntegrationsScreen() {
   const user = useAuthStore((s) => s.user);
   const refreshSession = useAuthStore((s) => s.refreshSession);
 
-  const [notionConnCount, setNotionConnCount] = useState(0);
+  const [masterNotionConnCount, setMasterNotionConnCount] = useState(0);
   const [driveEmail, setDriveEmail] = useState<string | null>(null);
   const [openAiKey, setOpenAiKey] = useState('');
   const [geminiKey, setGeminiKey] = useState('');
@@ -43,12 +44,12 @@ export default function AdminIntegrationsScreen() {
       }
     });
     Promise.all([
-      notionRepo.listConnections().catch(() => []),
+      notionRepo.listConnections('master').catch(() => []),
       syncRepo.getDriveAccount().catch(() => null),
       secureBackendCredentials.getOpenAiApiKey().catch(() => ''),
       secureBackendCredentials.getGeminiApiKey().catch(() => ''),
     ]).then(([conns, acct, oai, gem]) => {
-      setNotionConnCount(conns.length);
+      setMasterNotionConnCount(conns.length);
       setDriveEmail(acct?.email ?? null);
       setOpenAiKey(oai);
       setGeminiKey(gem);
@@ -74,7 +75,7 @@ export default function AdminIntegrationsScreen() {
         .catch(() => undefined);
       await refreshSettings();
       await refreshSession().catch(() => undefined);
-      Alert.alert('Saved', 'Integrations, Cloud Access Policy & AI Keys updated.');
+      showNotice('Saved', 'Integrations, Cloud Access Policy & AI Keys updated.');
     } finally {
       setSaving(false);
     }
@@ -84,7 +85,7 @@ export default function AdminIntegrationsScreen() {
     <AdminDashboardShell
       activeKey="integrations"
       title="Integrations & Cloud Access"
-      subtitle="Manage Notion Ecosystem, Google Drive, AI API Keys & Cloud Registration Rules"
+      subtitle="Manage Master Notion Sync, Google Drive Origin, AI API Keys & Cloud Access Rules"
     >
       {/* Cloud Account & Access */}
       <View style={styles.card}>
@@ -112,13 +113,13 @@ export default function AdminIntegrationsScreen() {
         </View>
       </View>
 
-      {/* Notion Integration Hub */}
+      {/* Master Admin Notion Integration Hub */}
       <View style={styles.card}>
         <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
           <View style={{ flex: 1 }}>
-            <Text style={styles.sectionTitle}>Notion Workspace, Import & 2-Way Sync</Text>
+            <Text style={styles.sectionTitle}>Master Notion Workspace, Import & 2-Way Sync</Text>
             <Text style={styles.hint}>
-              OAuth / Internal Token, Category Mapping, Import Center & Two-Way Sync ({notionConnCount} connected workspace{notionConnCount === 1 ? '' : 's'}).
+              Admin Master Notion ({masterNotionConnCount} workspace{masterNotionConnCount === 1 ? '' : 's'}) pulls/syncs master catalog records into Sur Sangrah. Separate from end-users&apos; personal Notion workspaces.
             </Text>
           </View>
           <Switch
@@ -129,21 +130,21 @@ export default function AdminIntegrationsScreen() {
           />
         </View>
         <View style={styles.btnRow}>
-          <Pressable onPress={() => router.push('/settings/integrations/notion' as never)} style={styles.linkBtn}>
+          <Pressable onPress={() => router.push('/admin-panel/integrations/notion' as never)} style={styles.linkBtn}>
             <Ionicons name="key-outline" size={15} color={ADMIN_THEME.accent} />
-            <Text style={styles.linkBtnText}>Notion OAuth & Tokens</Text>
+            <Text style={styles.linkBtnText}>Master Notion Hub</Text>
           </Pressable>
-          <Pressable onPress={() => router.push('/settings/integrations/notion/import' as never)} style={styles.linkBtn}>
+          <Pressable onPress={() => router.push('/admin-panel/integrations/notion/import' as never)} style={styles.linkBtn}>
             <Ionicons name="download-outline" size={15} color={ADMIN_THEME.accent} />
             <Text style={styles.linkBtnText}>Import Center</Text>
           </Pressable>
-          <Pressable onPress={() => router.push('/settings/integrations/notion/sync' as never)} style={styles.linkBtn}>
+          <Pressable onPress={() => router.push('/admin-panel/integrations/notion/sync' as never)} style={styles.linkBtn}>
             <Ionicons name="sync-outline" size={15} color={ADMIN_THEME.accent} />
             <Text style={styles.linkBtnText}>2-Way Sync</Text>
           </Pressable>
-          <Pressable onPress={() => router.push('/notion' as never)} style={styles.linkBtn}>
+          <Pressable onPress={() => router.push('/admin-panel/integrations/notion/workspace' as never)} style={styles.linkBtn}>
             <Ionicons name="document-text-outline" size={15} color={ADMIN_THEME.accent} />
-            <Text style={styles.linkBtnText}>Open Workspace</Text>
+            <Text style={styles.linkBtnText}>Master Workspace</Text>
           </Pressable>
         </View>
       </View>
@@ -154,7 +155,7 @@ export default function AdminIntegrationsScreen() {
           <View style={{ flex: 1 }}>
             <Text style={styles.sectionTitle}>Google Drive Storage & Sync Engine</Text>
             <Text style={styles.hint}>
-              Account: {driveEmail || 'Not connected'} • Folder structure, Poster Assets, Taal Kit & PDF Books.
+              Account: {driveEmail || 'Not connected'} • Master Drive Folder Structure, Poster Assets, Taal Kit & PDF Books.
             </Text>
           </View>
           <Switch
@@ -165,7 +166,7 @@ export default function AdminIntegrationsScreen() {
           />
         </View>
         <View style={styles.btnRow}>
-          <Pressable onPress={() => router.push('/drive')} style={styles.linkBtn}>
+          <Pressable onPress={() => router.push('/admin-panel/drive' as never)} style={styles.linkBtn}>
             <Ionicons name="logo-google" size={15} color={ADMIN_THEME.accent} />
             <Text style={styles.linkBtnText}>Open Google Drive Sync Center</Text>
           </Pressable>

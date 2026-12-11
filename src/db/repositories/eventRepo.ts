@@ -118,6 +118,7 @@ export interface EventUpsertInput {
   reminderEnabled?: boolean;
   reminderMinutesBefore?: number;
   notes?: string;
+  ownerUserId?: string | null;
 }
 
 export interface UpcomingHighlightSummary {
@@ -267,7 +268,7 @@ export const eventRepo = {
         ]
       );
     } else {
-      const ownerUserId = getActiveUserId();
+      const ownerUserId = input.ownerUserId !== undefined ? input.ownerUserId : getActiveUserId();
       await db.runAsync(
         `INSERT INTO event_bookings (
           id, title, category, event_date, event_time, end_time,

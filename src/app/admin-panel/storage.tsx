@@ -228,13 +228,25 @@ export default function AdminStorageArchitectureScreen() {
 
       <View style={styles.card}>
         <Text style={styles.sectionTitle}>Granular Media & Structured Database Backends</Text>
-        <Text style={styles.lbl}>Media Storage (PDF Books, Audio, Posters, Taal Kit)</Text>
+        <Text style={styles.hint}>
+          Why does Google Drive appear twice below? Sur Sangrah separates heavy binary media files from structured text database records so sync stays fast and modular:
+        </Text>
+
+        <View style={styles.compareBox}>
+          <Text style={styles.compareTitle}>1. Media Files Backend (Heavy Files)</Text>
+          <Text style={styles.compareSub}>
+            • <Text style={{ fontWeight: '800' }}>Google Drive</Text>: Stores large binary assets — PDF Books, Master Music MP3/MP4, Taal Kit recordings & Poster Studio PNG/SVG assets.{'\n'}
+            • <Text style={{ fontWeight: '800' }}>Local Device Only</Text>: Keeps uploaded files only inside this device&apos;s storage without uploading binaries to Drive.
+          </Text>
+        </View>
+
+        <Text style={styles.lbl}>Select Media Storage (PDF Books, Audio, Posters, Taal Kit)</Text>
         <View style={styles.chipRow}>
           <Pressable
             onPress={() => setMediaBackend('google_drive')}
             style={[styles.chip, mediaBackend === 'google_drive' && styles.chipActive]}
           >
-            <Text style={[styles.chipText, mediaBackend === 'google_drive' && { color: '#FFF' }]}>Google Drive</Text>
+            <Text style={[styles.chipText, mediaBackend === 'google_drive' && { color: '#FFF' }]}>Google Drive (Recommended)</Text>
           </Pressable>
           <Pressable
             onPress={() => setMediaBackend('local_only')}
@@ -244,7 +256,17 @@ export default function AdminStorageArchitectureScreen() {
           </Pressable>
         </View>
 
-        <Text style={[styles.lbl, { marginTop: 12 }]}>Structured Database Backend</Text>
+        <View style={[styles.compareBox, { marginTop: 14 }]}>
+          <Text style={styles.compareTitle}>2. Structured Database Backend (Searchable Text & Metadata)</Text>
+          <Text style={styles.compareSub}>
+            • <Text style={{ fontWeight: '800' }}>Central Cloud (D1)</Text>: Best for multi-user SaaS, RBAC, logins & fast live sync.{'\n'}
+            • <Text style={{ fontWeight: '800' }}>Google Drive JSON</Text>: Mirrors Bhajans, Lyrics, Saakhi, Raags, Setlists & Events as JSON backup files inside your Google Drive (no external SQL/NoSQL server needed).{'\n'}
+            • <Text style={{ fontWeight: '800' }}>MongoDB / MySQL / PostgreSQL</Text>: Use your own self-hosted database server.{'\n'}
+            • <Text style={{ fontWeight: '800' }}>Local SQLite Only</Text>: 100% offline free mode inside device SQLite.
+          </Text>
+        </View>
+
+        <Text style={[styles.lbl, { marginTop: 10 }]}>Select Structured Database Backend</Text>
         <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ marginTop: 6 }}>
           {(
             [
@@ -267,10 +289,10 @@ export default function AdminStorageArchitectureScreen() {
         </ScrollView>
 
         {(mediaBackend === 'google_drive' || dbBackend === 'google_drive_json') ? (
-          <Pressable onPress={() => router.push('/drive')} style={styles.driveBanner}>
+          <Pressable onPress={() => router.push('/admin-panel/drive' as never)} style={styles.driveBanner}>
             <Ionicons name="logo-google" size={16} color={ADMIN_THEME.accent} />
             <Text style={{ color: ADMIN_THEME.textPrimary, fontWeight: '700', fontSize: 12, flex: 1 }}>
-              Drive Account: {driveEmail || 'Not Connected'} (Tap to open Drive Manager)
+              Google Drive Sync & Folder Engine ({driveEmail || 'Not Connected'}) — Open /admin-panel/drive
             </Text>
             <Ionicons name="chevron-forward" size={16} color={ADMIN_THEME.textMuted} />
           </Pressable>
@@ -376,6 +398,16 @@ const styles = StyleSheet.create({
   },
   sectionTitle: { fontSize: 15, fontWeight: '800', color: ADMIN_THEME.textPrimary },
   hint: { fontSize: 12, color: ADMIN_THEME.textSecondary, marginTop: 3, lineHeight: 17 },
+  compareBox: {
+    marginTop: 10,
+    padding: 10,
+    borderRadius: 10,
+    backgroundColor: '#F8FAFC',
+    borderWidth: 1,
+    borderColor: ADMIN_THEME.cardBorder,
+  },
+  compareTitle: { fontSize: 12.5, fontWeight: '800', color: ADMIN_THEME.textPrimary },
+  compareSub: { fontSize: 11.5, color: ADMIN_THEME.textSecondary, marginTop: 4, lineHeight: 17 },
   switchRow: { flexDirection: 'row', alignItems: 'center', gap: 10, marginTop: 10 },
   presetRow: {
     flexDirection: 'row',

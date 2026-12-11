@@ -75,6 +75,7 @@ class NotionImportEngine {
   }[] = [];
   private activeConnectionId = '';
   private activeWorkspaceId = '';
+  private importAsMasterData = false;
 
   subscribe(fn: ImportProgressListener): () => void {
     this.listeners.add(fn);
@@ -289,6 +290,7 @@ class NotionImportEngine {
   async startImport(args: {
     connectionId: string;
     workspaceId: string;
+    importAsMasterData?: boolean;
     items: {
       page: NotionPageSummary;
       targetEntityType: NotionSyncEntityKind;
@@ -299,6 +301,7 @@ class NotionImportEngine {
   }): Promise<NotionImportProgress> {
     this.activeConnectionId = args.connectionId;
     this.activeWorkspaceId = args.workspaceId;
+    this.importAsMasterData = Boolean(args.importAsMasterData);
     this.pendingItems = [...args.items];
     this.pauseRequested = false;
     this.cancelRequested = false;
@@ -458,6 +461,7 @@ class NotionImportEngine {
     const now = new Date().toISOString();
 
     let surRecordId = '';
+    const masterOwnerOverride = this.importAsMasterData ? { ownerUserId: null } : {};
 
     if (item.targetEntityType === 'raag') {
       const input = notionPageToRaagInput(fullPage, blocks);
@@ -471,6 +475,7 @@ class NotionImportEngine {
         bookCategory: input.bookCategory,
         description: input.description,
         author: input.author,
+        ...masterOwnerOverride,
       });
       surRecordId = created.id;
     } else if (item.targetEntityType === 'music_track') {
@@ -483,12 +488,14 @@ class NotionImportEngine {
         scaleSur: input.scaleSur,
         mimeType: input.mimeType,
         notes: input.notes,
+        ...masterOwnerOverride,
       });
       surRecordId = created.id;
     } else if (item.targetEntityType === 'performance_list') {
       const created = await performanceRepo.createList({
         title: fullPage.title || 'Notion Performance List',
         description: blocksToPlainLyrics(blocks) || `Imported from Notion (${fullPage.url})`,
+        ...masterOwnerOverride,
       });
       surRecordId = created.id;
     } else if (item.targetEntityType === 'event_booking') {
@@ -497,11 +504,15 @@ class NotionImportEngine {
         eventDate: now.slice(0, 10),
         notes: blocksToPlainLyrics(blocks) || `Imported from Notion (${fullPage.url})`,
         status: 'booked',
+        ...masterOwnerOverride,
       });
       surRecordId = created.id;
     } else {
       const input = notionPageToBhajanInput(fullPage, blocks, item.targetCategoryId);
-      const created = await bhajanRepo.create(input);
+      const created = await bhajanRepo.create({
+        ...input,
+        ...masterOwnerOverride,
+      });
       surRecordId = created.id;
     }
 

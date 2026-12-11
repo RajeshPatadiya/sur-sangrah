@@ -1,14 +1,15 @@
 import React, { useEffect, useState } from 'react';
 import { ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
+import { Ionicons } from '@expo/vector-icons';
 import { AppHeader, Card, Chip, PrimaryButton } from '@/components/ui';
 import { raagRepo } from '@/db/repositories/raagRepo';
 import { settingsRepo } from '@/db/repositories/settingsRepo';
+import { getPraharDetailMeta } from '@/services/praharEngine';
 import { useAppStore } from '@/stores/useAppStore';
 import { useTheme } from '@/theme/ThemeProvider';
 import type { Prahar } from '@/types/models';
 import { showNotice } from '@/utils/confirmDialog';
-import { formatClockRange } from '@/utils/format';
 
 const TIMEZONES = ['Asia/Kolkata', 'America/New_York', 'Europe/London', 'Asia/Dubai', 'Australia/Sydney'];
 
@@ -82,17 +83,59 @@ export default function PraharTimetableScreen() {
           </Text>
         </Card>
 
-        {prahars.map((p, idx) => (
+        {prahars.map((p, idx) => {
+          const meta = getPraharDetailMeta(p, timeFormat);
+          const isDay = meta.periodType === 'day';
+          return (
           <Card key={p.id}>
-            <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
+            <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
               <Text style={{ color: colors.text, fontWeight: '700', fontFamily: gujaratiFontBold, flex: 1 }}>
                 {p.indexNumber}. {p.gujaratiName}
               </Text>
               <Text style={{ color: colors.primary, fontSize: 12, fontWeight: '800' }}>
-                {formatClockRange(p.startTime24, p.endTime24, timeFormat)}
+                {meta.formattedWindow}
               </Text>
             </View>
-            <Text style={{ color: colors.textSecondary, fontSize: 12, marginBottom: 8 }}>{p.name}</Text>
+            <Text style={{ color: colors.textSecondary, fontSize: 12, marginTop: 2 }}>
+              {p.name}{p.timeOfDayLabel ? ` • ${p.timeOfDayLabel}` : ''}
+            </Text>
+            <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6, marginVertical: 8 }}>
+              <View
+                style={{
+                  flexDirection: 'row',
+                  alignItems: 'center',
+                  gap: 4,
+                  paddingHorizontal: 8,
+                  paddingVertical: 3,
+                  borderRadius: 999,
+                  backgroundColor: isDay ? '#FEF3C7' : '#E0E7FF',
+                }}
+              >
+                <Ionicons name={isDay ? 'sunny' : 'moon'} size={12} color={isDay ? '#B45309' : '#3730A3'} />
+                <Text style={{ color: isDay ? '#92400E' : '#312E81', fontSize: 11, fontWeight: '800' }}>
+                  {meta.periodLabel}
+                </Text>
+              </View>
+              <View
+                style={{
+                  flexDirection: 'row',
+                  alignItems: 'center',
+                  gap: 4,
+                  paddingHorizontal: 8,
+                  paddingVertical: 3,
+                  borderRadius: 999,
+                  backgroundColor: colors.surfaceMuted,
+                }}
+              >
+                <Ionicons name="time-outline" size={12} color={colors.primary} />
+                <Text style={{ color: colors.primary, fontSize: 11, fontWeight: '800' }}>
+                  Duration: {meta.durationLabel}
+                </Text>
+              </View>
+            </View>
+            {p.description ? (
+              <Text style={{ color: colors.textMuted, fontSize: 11.5, marginBottom: 8 }}>{p.description}</Text>
+            ) : null}
             <View style={{ flexDirection: 'row', gap: 10 }}>
               <View style={{ flex: 1 }}>
                 <Text style={{ color: colors.textMuted, fontSize: 11 }}>Start (HH:MM 24h)</Text>
@@ -112,7 +155,8 @@ export default function PraharTimetableScreen() {
               </View>
             </View>
           </Card>
-        ))}
+          );
+        })}
 
         <PrimaryButton title="Save Timetable & Global Time Settings" icon="checkmark" onPress={handleSaveAll} />
       </ScrollView>

@@ -529,9 +529,10 @@ export async function handleNotionRequest(args: {
 
     const returnUrl =
       reqUrl.searchParams.get('return_url') || `${reqUrl.origin}/settings/integrations/notion`;
+    const reqScope = reqUrl.searchParams.get('scope') === 'master' && role === 'admin' ? 'master' : 'personal';
     const redirectUri = getOAuthRedirectUri(reqUrl, env);
     const stateJwt = await signAuthToken({ sub: userId, role }, signingSecret, 600);
-    const stateEnvelope = btoa(JSON.stringify({ s: stateJwt, r: returnUrl }))
+    const stateEnvelope = btoa(JSON.stringify({ s: stateJwt, r: returnUrl, m: reqScope }))
       .replace(/\+/g, '-')
       .replace(/\//g, '_')
       .replace(/=+$/g, '');
@@ -564,16 +565,18 @@ export async function handleNotionRequest(args: {
 
     let returnUrl = `${reqUrl.origin}/settings/integrations/notion`;
     let userId = '';
+    let oauthScope: 'master' | 'personal' = 'personal';
 
     try {
       const padded = stateRaw.replace(/-/g, '+').replace(/_/g, '/') + '==='.slice((stateRaw.length + 3) % 4);
-      const decoded = JSON.parse(atob(padded)) as { s?: string; r?: string };
+      const decoded = JSON.parse(atob(padded)) as { s?: string; r?: string; m?: string };
       if (decoded.r) returnUrl = decoded.r;
       const verified = decoded.s ? await verifyAuthToken(decoded.s, signingSecret) : null;
       if (!verified) {
         return json({ error: 'Invalid or expired Notion OAuth state.' }, 400);
       }
       userId = verified.sub;
+      oauthScope = decoded.m === 'master' && verified.role === 'admin' ? 'master' : 'personal';
     } catch {
       return json({ error: 'Malformed Notion OAuth state parameter.' }, 400);
     }
@@ -620,10 +623,12 @@ export async function handleNotionRequest(args: {
       const wsName = String(tokenResp.workspace_name || 'Notion Workspace');
       const wsIcon = tokenResp.workspace_icon ?? null;
       const botId = tokenResp.bot_id ?? null;
-      const ownerLabel =
+      const rawOwnerLabel =
         (tokenResp.owner as { user?: { name?: string }; type?: string } | undefined)?.user?.name ||
         (tokenResp.owner as { type?: string } | undefined)?.type ||
         'Notion User';
+      const ownerLabel =
+        oauthScope === 'master' ? `Master Admin • ${rawOwnerLabel}` : rawOwnerLabel;
 
       const connId = generateId('ncon');
       const now = new Date().toISOString();
@@ -671,7 +676,12 @@ export async function handleNotionRequest(args: {
     const body = (await request.json().catch(() => ({}))) as {
       token?: string;
       workspaceName?: string;
+      scope?: 'master' | 'personal';
     };
+    const scope = body.scope === 'master' ? 'master' : 'personal';
+    if (scope === 'master' && user.role !== 'admin') {
+      return json({ error: 'Only Admin users can connect Master Notion Sync.' }, 403);
+    }
     const rawToken = (body.token || '').trim();
     if (!rawToken) {
       return json({ error: 'Internal integration token is required.' }, 400);
@@ -698,7 +708,8 @@ export async function handleNotionRequest(args: {
         botObj.bot?.workspace_name ||
         botObj.name ||
         'Private Notion Workspace';
-      const ownerLabel = botObj.bot?.owner?.user?.name || botObj.bot?.owner?.type || 'Internal Integration';
+      const rawOwnerLabel = botObj.bot?.owner?.user?.name || botObj.bot?.owner?.type || 'Internal Integration';
+      const ownerLabel = scope === 'master' ? `Master Admin • ${rawOwnerLabel}` : rawOwnerLabel;
       const encryptedToken = await encryptSecret(rawToken, signingSecret);
       const now = new Date().toISOString();
       const connId = generateId('ncon');
@@ -747,15 +758,36 @@ export async function handleNotionRequest(args: {
 
   // 6. List connections & workspaces (never leaks encrypted tokens)
   if (request.method === 'GET' && path === '/api/notion/connections') {
-    const connRows =
-      user.role === 'admin'
-        ? (await db.prepare('SELECT * FROM cloud_notion_connections ORDER BY updated_at DESC').all<RawNotionConnectionRow>()).results
-        : (
-            await db
-              .prepare('SELECT * FROM cloud_notion_connections WHERE user_id = ? ORDER BY updated_at DESC')
-              .bind(user.id)
-              .all<RawNotionConnectionRow>()
-          ).results;
+    const scopeParam = reqUrl.searchParams.get('scope') || 'all';
+    if (scopeParam === 'master' && user.role !== 'admin') {
+      return json({ error: 'Forbidden: Master Notion connections require Admin access.' }, 403);
+    }
+
+    let connRows: RawNotionConnectionRow[];
+    if (scopeParam === 'master') {
+      connRows = (
+        await db
+          .prepare(`SELECT * FROM cloud_notion_connections WHERE owner_label LIKE 'Master Admin%' ORDER BY updated_at DESC`)
+          .all<RawNotionConnectionRow>()
+      ).results;
+    } else if (scopeParam === 'personal') {
+      connRows = (
+        await db
+          .prepare(`SELECT * FROM cloud_notion_connections WHERE user_id = ? AND owner_label NOT LIKE 'Master Admin%' ORDER BY updated_at DESC`)
+          .bind(user.id)
+          .all<RawNotionConnectionRow>()
+      ).results;
+    } else {
+      connRows =
+        user.role === 'admin'
+          ? (await db.prepare('SELECT * FROM cloud_notion_connections ORDER BY updated_at DESC').all<RawNotionConnectionRow>()).results
+          : (
+              await db
+                .prepare(`SELECT * FROM cloud_notion_connections WHERE user_id = ? AND owner_label NOT LIKE 'Master Admin%' ORDER BY updated_at DESC`)
+                .bind(user.id)
+                .all<RawNotionConnectionRow>()
+            ).results;
+    }
 
     const wsRows = (await db.prepare('SELECT * FROM cloud_notion_workspaces ORDER BY updated_at DESC').all<RawNotionWorkspaceRow>()).results;
     const allowedConnIds = new Set(connRows.map((c) => c.id));

@@ -45,6 +45,7 @@ const NAV_ITEMS: {
   { key: 'packages', label: 'SaaS Packages', route: '/admin-panel/packages', icon: 'layers-outline' },
   { key: 'theme', label: 'Premium Theme', route: '/admin-panel/theme', icon: 'color-palette-outline' },
   { key: 'storage', label: 'Storage & DB', route: '/admin-panel/storage', icon: 'server-outline' },
+  { key: 'drive', label: 'Drive & Sync', route: '/admin-panel/drive', icon: 'logo-google' },
   { key: 'integrations', label: 'Integrations', route: '/admin-panel/integrations', icon: 'git-network-outline' },
   { key: 'prahar', label: 'Prahar Time', route: '/admin-panel/prahar', icon: 'time-outline' },
   { key: 'raags', label: 'Raags Catalog', route: '/admin-panel/raags', icon: 'musical-notes-outline' },
@@ -65,7 +66,7 @@ interface AdminDashboardShellProps {
 }
 
 export function AdminDashboardShell({
-  activeKey: _activeKey,
+  activeKey,
   title,
   subtitle,
   onRefresh,
@@ -194,7 +195,10 @@ export function AdminDashboardShell({
 
             <ScrollView style={{ flex: 1 }} contentContainerStyle={{ paddingVertical: 10, paddingHorizontal: 10, gap: 4 }}>
               {NAV_ITEMS.map((item) => {
-                const active = normalizedPath === item.route;
+                const active = activeKey
+                  ? item.key === activeKey
+                  : normalizedPath === item.route ||
+                    (item.route !== '/admin-panel' && normalizedPath.startsWith(`${item.route}/`));
                 return (
                   <Pressable
                     key={item.key}
@@ -269,7 +273,10 @@ export function AdminDashboardShell({
               contentContainerStyle={{ paddingHorizontal: 10, paddingBottom: 8, gap: 6 }}
             >
               {NAV_ITEMS.map((item) => {
-                const active = normalizedPath === item.route;
+                const active = activeKey
+                  ? item.key === activeKey
+                  : normalizedPath === item.route ||
+                    (item.route !== '/admin-panel' && normalizedPath.startsWith(`${item.route}/`));
                 return (
                   <Pressable
                     key={item.key}

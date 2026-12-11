@@ -158,6 +158,7 @@ export const performanceRepo = {
     coverIcon?: string;
     eventDate?: string | null;
     venue?: string;
+    ownerUserId?: string | null;
   }): Promise<PerformanceList> {
     const db = await getDatabase();
     const id = generateUUID();
@@ -185,7 +186,7 @@ export const performanceRepo = {
       cloudFileId: null,
       cloudRevision: null,
       checksum: null,
-      ownerUserId: getActiveUserId(),
+      ownerUserId: input.ownerUserId !== undefined ? input.ownerUserId : getActiveUserId(),
     };
 
     const checksum = await enqueueSyncOperation({
@@ -350,6 +351,7 @@ export const performanceRepo = {
     scaleSur?: string;
     estimatedMinutes?: number;
     notes?: string;
+    ownerUserId?: string | null;
   }): Promise<PerformanceListItem> {
     const db = await getDatabase();
     const maxRow = await db.getFirstAsync<{ max_seq: number | null }>(
@@ -386,7 +388,7 @@ export const performanceRepo = {
       cloudFileId: null,
       cloudRevision: null,
       checksum: null,
-      ownerUserId: getActiveUserId(),
+      ownerUserId: input.ownerUserId !== undefined ? input.ownerUserId : getActiveUserId(),
     };
 
     const checksum = await enqueueSyncOperation({

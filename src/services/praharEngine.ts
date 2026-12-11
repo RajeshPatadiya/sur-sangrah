@@ -3,6 +3,7 @@ import { musicRepo } from '@/db/repositories/musicRepo';
 import { raagRepo } from '@/db/repositories/raagRepo';
 import { settingsRepo } from '@/db/repositories/settingsRepo';
 import type { Bhajan, MusicTrack, Prahar, Raag } from '@/types/models';
+import { formatClockRange } from '@/utils/format';
 
 export interface PraharSnapshot {
   timezone: string;
@@ -21,11 +22,53 @@ export interface PraharSnapshot {
 }
 
 export function parseTime24ToMinutes(hhmm: string): number {
-  const [hStr, mStr] = hhmm.split(':');
+  const [hStr, mStr] = (hhmm || '00:00').split(':');
   const h = Number(hStr);
   const m = Number(mStr);
   if (Number.isNaN(h) || Number.isNaN(m)) return 0;
-  return h * 60 + m;
+  return ((h % 24) + 24) % 24 * 60 + Math.max(0, Math.min(59, m));
+}
+
+export interface PraharDetailMeta {
+  periodType: 'day' | 'night';
+  periodLabel: string;
+  periodShortLabel: string;
+  durationMinutes: number;
+  durationLabel: string;
+  formattedWindow: string;
+}
+
+export function getPraharDetailMeta(
+  p: Pick<Prahar, 'indexNumber' | 'startTime24' | 'endTime24'>,
+  timeFormat: '12h' | '24h' = '12h'
+): PraharDetailMeta {
+  const startMin = parseTime24ToMinutes(p.startTime24);
+  let endMin = parseTime24ToMinutes(p.endTime24);
+  if (endMin <= startMin) {
+    endMin += 24 * 60;
+  }
+  const durationMinutes = Math.max(0, endMin - startMin);
+  const hrs = Math.floor(durationMinutes / 60);
+  const mins = durationMinutes % 60;
+  const durationLabel =
+    hrs > 0 && mins > 0
+      ? `${hrs} hr${hrs === 1 ? '' : 's'} ${mins} mins`
+      : hrs > 0
+        ? `${hrs} hr${hrs === 1 ? '' : 's'}`
+        : `${mins} mins`;
+
+  const startHour = Math.floor(startMin / 60);
+  const isDay = startHour >= 6 && startHour < 18;
+  const periodType: 'day' | 'night' = isDay ? 'day' : 'night';
+
+  return {
+    periodType,
+    periodLabel: isDay ? 'Day Prahar (દિવસ પ્રહર • Sunrise – Sunset)' : 'Night Prahar (રાત્રિ પ્રહર • Sunset – Sunrise)',
+    periodShortLabel: isDay ? 'Day Prahar (દિવસ)' : 'Night Prahar (રાત્રિ)',
+    durationMinutes,
+    durationLabel,
+    formattedWindow: formatClockRange(p.startTime24, p.endTime24, timeFormat),
+  };
 }
 
 export function getZonedClockParts(
