@@ -1,13 +1,16 @@
-import { ScrollViewStyleReset } from 'expo-router/html';
+import { ScrollViewStyleReset, useServerDocumentContext } from 'expo-router/html';
 import type { PropsWithChildren } from 'react';
 import React from 'react';
 
 /**
- * Custom HTML document shell enabling permanent zero-expiry iOS Home Screen installation (PWA).
+ * Custom HTML document shell preserving Expo SDK 58 SSR styles & scripts
+ * while enabling permanent zero-expiry iOS Home Screen installation (PWA).
  */
 export default function RootHtml({ children }: PropsWithChildren) {
+  const { bodyAttributes, bodyNodes, htmlAttributes, headNodes } = useServerDocumentContext();
+
   return (
-    <html lang="en">
+    <html lang="en" {...htmlAttributes}>
       <head>
         <meta charSet="utf-8" />
         <meta httpEquiv="X-UA-Compatible" content="IE=edge" />
@@ -23,8 +26,12 @@ export default function RootHtml({ children }: PropsWithChildren) {
         <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png" />
         <link rel="manifest" href="/manifest.json" />
         <ScrollViewStyleReset />
+        {headNodes}
       </head>
-      <body>{children}</body>
+      <body {...bodyAttributes}>
+        {children}
+        {bodyNodes}
+      </body>
     </html>
   );
 }

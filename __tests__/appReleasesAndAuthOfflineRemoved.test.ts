@@ -530,4 +530,16 @@ describe('Login Screen Offline Mode Removed, Release Registry & Public /download
     expect(redacted.aboutApp.developerEmail).toBe('');
     expect(redacted.aboutApp.donateUpiId).toBe('');
   });
+
+  test('+html.tsx preserves Expo SDK 58 headNodes, bodyNodes & ScrollViewStyleReset alongside iOS PWA tags', () => {
+    const fs = require('fs');
+    const path = require('path');
+    const htmlSource = fs.readFileSync(path.resolve(__dirname, '../src/app/+html.tsx'), 'utf8');
+    expect(htmlSource).toContain('useServerDocumentContext');
+    expect(htmlSource).toContain('{headNodes}');
+    expect(htmlSource).toContain('{bodyNodes}');
+    expect(htmlSource).toContain('ScrollViewStyleReset');
+    expect(htmlSource).toContain('apple-touch-icon');
+    expect(htmlSource).toContain('manifest.json');
+  });
 });
