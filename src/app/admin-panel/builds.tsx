@@ -13,6 +13,7 @@ import Constants from 'expo-constants';
 import { Ionicons } from '@expo/vector-icons';
 import { router } from 'expo-router';
 import { ADMIN_THEME, AdminDashboardShell } from '@/components/admin/AdminDashboardShell';
+import { BuildActionModal, type BuildTargetPlatform } from '@/components/BuildActionModal';
 import { cloudApi, resolveCloudApiBaseUrl } from '@/services/cloudApi';
 import type { CloudAppRelease } from '@/types/models';
 import { confirmAction, showNotice } from '@/utils/confirmDialog';
@@ -27,6 +28,10 @@ export default function AdminPanelBuildsScreen() {
   const [busyMsg, setBusyMsg] = useState<string | null>(null);
   const [banner, setBanner] = useState<string | null>(null);
   const [editModal, setEditModal] = useState<Partial<CloudAppRelease> | null>(null);
+  const [actionTarget, setActionTarget] = useState<{
+    platform: BuildTargetPlatform;
+    release: CloudAppRelease;
+  } | null>(null);
 
   const currentVersion = Constants.expoConfig?.version || '1.1.0';
   const currentBuildNum =
@@ -256,27 +261,27 @@ export default function AdminPanelBuildsScreen() {
               <Pressable
                 onPress={() =>
                   rel.androidUrl
-                    ? void openExternalUrl(rel.androidUrl)
+                    ? setActionTarget({ platform: 'android', release: rel })
                     : showNotice('No Android APK URL', 'Edit this build or sync after GitHub Actions finishes attaching the APK.')
                 }
                 style={[styles.btn, rel.androidUrl ? styles.androidBtn : styles.btnDisabled]}
               >
                 <Ionicons name="logo-android" size={15} color={rel.androidUrl ? '#FFF' : ADMIN_THEME.textMuted} />
                 <Text style={rel.androidUrl ? styles.btnPrimaryText : styles.btnMutedText}>
-                  {rel.androidUrl ? 'Download Android (.apk)' : 'Android APK Pending'}
+                  {rel.androidUrl ? 'Install / Download Android (.apk)' : 'Android APK Pending'}
                 </Text>
               </Pressable>
               <Pressable
                 onPress={() =>
                   rel.iosUrl
-                    ? void openExternalUrl(rel.iosUrl)
+                    ? setActionTarget({ platform: 'ios', release: rel })
                     : showNotice('No iOS IPA URL', 'Edit this build or sync after GitHub Actions finishes attaching the IPA.')
                 }
                 style={[styles.btn, rel.iosUrl ? styles.iosBtn : styles.btnDisabled]}
               >
                 <Ionicons name="logo-apple" size={15} color={rel.iosUrl ? '#FFF' : ADMIN_THEME.textMuted} />
                 <Text style={rel.iosUrl ? styles.btnPrimaryText : styles.btnMutedText}>
-                  {rel.iosUrl ? 'Download iOS (.ipa)' : 'iOS IPA Pending'}
+                  {rel.iosUrl ? 'Install / Download iOS (.ipa)' : 'iOS IPA Pending'}
                 </Text>
               </Pressable>
               {rel.releasePageUrl ? (
@@ -373,6 +378,14 @@ export default function AdminPanelBuildsScreen() {
           </View>
         </View>
       </Modal>
+
+      <BuildActionModal
+        visible={Boolean(actionTarget)}
+        platform={actionTarget?.platform ?? 'ios'}
+        release={actionTarget?.release ?? null}
+        baseUrl={publicBaseUrl}
+        onClose={() => setActionTarget(null)}
+      />
     </AdminDashboardShell>
   );
 }

@@ -6,11 +6,11 @@ on:
       export_method:
         description: 'iOS export method when signing secrets are provided'
         required: true
-        default: 'development'
+        default: 'ad-hoc'
         type: choice
         options:
-          - development
           - ad-hoc
+          - development
   push:
     tags:
       - 'v*'
@@ -165,10 +165,20 @@ jobs:
 
           CODE_SIGN_IDENTITY=$(security find-identity -v -p codesigning "$KEYCHAIN_PATH" | grep '"' | head -n 1 | sed -E 's/.*"([^"]+)".*/\1/')
           [ -n "$CODE_SIGN_IDENTITY" ] || { echo "No valid code signing identity found in certificate"; exit 1; }
+          EXPORT_METHOD="${{ inputs.export_method }}"
+          if [ -z "$EXPORT_METHOD" ]; then
+            GET_TASK_ALLOW=$(/usr/libexec/PlistBuddy -c "Print Entitlements:get-task-allow" "$PLIST_TMP" 2>/dev/null || echo "false")
+            if [ "$GET_TASK_ALLOW" = "true" ]; then
+              EXPORT_METHOD="development"
+            else
+              EXPORT_METHOD="ad-hoc"
+            fi
+          fi
           echo "prov_uuid=$PROV_UUID" >> "$GITHUB_OUTPUT"
           echo "prov_name=$PROV_NAME" >> "$GITHUB_OUTPUT"
           echo "team_id=$TEAM_ID" >> "$GITHUB_OUTPUT"
           echo "identity=$CODE_SIGN_IDENTITY" >> "$GITHUB_OUTPUT"
+          echo "export_method=$EXPORT_METHOD" >> "$GITHUB_OUTPUT"
 
       - name: Build & Export Verified Signed IPA
         if: steps.signcheck.outputs.signed == 'true'
@@ -203,7 +213,7 @@ jobs:
           <plist version="1.0">
           <dict>
             <key>method</key>
-            <string>${{ inputs.export_method }}</string>
+            <string>${{ steps.apple_cert.outputs.export_method }}</string>
             <key>signingStyle</key>
             <string>manual</string>
             <key>teamID</key>

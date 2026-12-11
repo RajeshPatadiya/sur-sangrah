@@ -5,12 +5,118 @@ import type { D1DatabaseLike } from './types';
 export const GITHUB_REPO_SLUG = 'RajeshPatadiya/sur-sangrah';
 export const GITHUB_ACTIONS_URL = `https://github.com/${GITHUB_REPO_SLUG}/actions`;
 export const GITHUB_RELEASES_URL = `https://github.com/${GITHUB_REPO_SLUG}/releases`;
+export const IOS_BUNDLE_IDENTIFIER = 'com.sursangrah.app';
 
 const CORS_HEADERS: Record<string, string> = {
   'Access-Control-Allow-Origin': '*',
   'Access-Control-Allow-Methods': 'GET, POST, PUT, PATCH, DELETE, OPTIONS',
   'Access-Control-Allow-Headers': 'Content-Type, Authorization',
 };
+
+function escapeXml(value: string): string {
+  return value
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&apos;');
+}
+
+function buildIosManifestPlist(params: {
+  ipaUrl: string;
+  bundleId?: string;
+  version: string;
+  title?: string;
+}): string {
+  const ipaUrl = escapeXml(params.ipaUrl);
+  const bundleId = escapeXml(params.bundleId || IOS_BUNDLE_IDENTIFIER);
+  const version = escapeXml(params.version || '1.0.0');
+  const title = escapeXml(params.title || 'Sur Sangrah');
+
+  return [
+    '<?xml version="1.0" encoding="UTF-8"?>',
+    '<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">',
+    '<plist version="1.0">',
+    '<dict>',
+    '  <key>items</key>',
+    '  <array>',
+    '    <dict>',
+    '      <key>assets</key>',
+    '      <array>',
+    '        <dict>',
+    '          <key>kind</key>',
+    '          <string>software-package</string>',
+    '          <key>url</key>',
+    `          <string>${ipaUrl}</string>`,
+    '        </dict>',
+    '      </array>',
+    '      <key>metadata</key>',
+    '      <dict>',
+    '        <key>bundle-identifier</key>',
+    `        <string>${bundleId}</string>`,
+    '        <key>bundle-version</key>',
+    `        <string>${version}</string>`,
+    '        <key>kind</key>',
+    '        <string>software</string>',
+    '        <key>title</key>',
+    `        <string>${title}</string>`,
+    '      </dict>',
+    '    </dict>',
+    '  </array>',
+    '</dict>',
+    '</plist>',
+  ].join('\n');
+}
+
+async function resolveReleaseForAsset(
+  db: D1DatabaseLike,
+  idOrLatest: string,
+  requiredField?: 'androidUrl' | 'iosUrl'
+): Promise<CloudAppRelease | null> {
+  let releases = await listAppReleases(db);
+  if (releases.length === 0) {
+    const synced = await syncReleasesFromGithub(db, null).catch(() => null);
+    if (synced) releases = synced.releases;
+  }
+  if (idOrLatest === 'latest') {
+    if (requiredField) {
+      return (
+        releases.find((r) => r.isLatest && Boolean(r[requiredField])) ??
+        releases.find((r) => Boolean(r[requiredField])) ??
+        null
+      );
+    }
+    return releases.find((r) => r.isLatest) ?? releases[0] ?? null;
+  }
+  return releases.find((r) => r.id === idOrLatest || r.tagName === idOrLatest) ?? null;
+}
+
+async function streamOrRedirectBinary(
+  sourceUrl: string,
+  mimeType: string,
+  fileName: string
+): Promise<Response> {
+  try {
+    const upstream = await fetch(sourceUrl, {
+      redirect: 'follow',
+      headers: { 'User-Agent': 'Sur-Sangrah-Worker/1.1' },
+    });
+    if (upstream.ok && upstream.body) {
+      const headers = new Headers(CORS_HEADERS);
+      headers.set('Content-Type', mimeType);
+      headers.set('Content-Disposition', `attachment; filename="${fileName}"`);
+      const contentLength = upstream.headers.get('content-length');
+      if (contentLength) {
+        headers.set('Content-Length', contentLength);
+      }
+      headers.set('Cache-Control', 'public, max-age=300');
+      return new Response(upstream.body, { status: 200, headers });
+    }
+  } catch {
+    // Fallback to direct 302 redirect if upstream streaming fails
+  }
+  return Response.redirect(sourceUrl, 302);
+}
 
 function json(data: unknown, status = 200): Response {
   return new Response(JSON.stringify(data), {
@@ -221,25 +327,69 @@ export async function handleReleaseRequest(args: {
   }
 
   if (request.method === 'GET' && path === '/api/releases/latest/android') {
-    let releases = await listAppReleases(db);
-    if (releases.length === 0) {
-      const synced = await syncReleasesFromGithub(db, null).catch(() => null);
-      if (synced) releases = synced.releases;
-    }
-    const latest = releases.find((r) => r.isLatest && r.androidUrl) ?? releases.find((r) => Boolean(r.androidUrl));
+    const latest = await resolveReleaseForAsset(db, 'latest', 'androidUrl');
     const target = latest?.androidUrl || latest?.releasePageUrl || GITHUB_RELEASES_URL;
     return Response.redirect(target, 302);
   }
 
   if (request.method === 'GET' && path === '/api/releases/latest/ios') {
-    let releases = await listAppReleases(db);
-    if (releases.length === 0) {
-      const synced = await syncReleasesFromGithub(db, null).catch(() => null);
-      if (synced) releases = synced.releases;
-    }
-    const latest = releases.find((r) => r.isLatest && r.iosUrl) ?? releases.find((r) => Boolean(r.iosUrl));
+    const latest = await resolveReleaseForAsset(db, 'latest', 'iosUrl');
     const target = latest?.iosUrl || latest?.releasePageUrl || GITHUB_RELEASES_URL;
     return Response.redirect(target, 302);
+  }
+
+  const manifestMatch = path.match(/^\/api\/releases\/([^/]+)\/ios-manifest\.plist$/);
+  if (request.method === 'GET' && manifestMatch) {
+    const idOrLatest = decodeURIComponent(manifestMatch[1]);
+    const rel = await resolveReleaseForAsset(db, idOrLatest, idOrLatest === 'latest' ? 'iosUrl' : undefined);
+    if (!rel || !rel.iosUrl) {
+      return json({ error: 'iOS IPA asset not found for this release.' }, 404);
+    }
+    const ipaProxyUrl = `${reqUrl.origin}/api/releases/${encodeURIComponent(rel.id)}/ios.ipa`;
+    const xml = buildIosManifestPlist({
+      ipaUrl: ipaProxyUrl,
+      bundleId: IOS_BUNDLE_IDENTIFIER,
+      version: rel.version,
+      title: 'Sur Sangrah',
+    });
+    return new Response(xml, {
+      status: 200,
+      headers: {
+        'Content-Type': 'application/xml; charset=utf-8',
+        'Cache-Control': 'no-store',
+        ...CORS_HEADERS,
+      },
+    });
+  }
+
+  const iosBinaryMatch = path.match(/^\/api\/releases\/([^/]+)\/ios\.ipa$/);
+  if (request.method === 'GET' && iosBinaryMatch) {
+    const idOrLatest = decodeURIComponent(iosBinaryMatch[1]);
+    const rel = await resolveReleaseForAsset(db, idOrLatest, idOrLatest === 'latest' ? 'iosUrl' : undefined);
+    if (!rel || !rel.iosUrl) {
+      return json({ error: 'iOS IPA download URL is not configured for this release.' }, 404);
+    }
+    const cleanVer = rel.version.replace(/[^a-zA-Z0-9._-]/g, '');
+    return streamOrRedirectBinary(
+      rel.iosUrl,
+      'application/octet-stream',
+      `SurSangrah-v${cleanVer}-b${rel.buildNumber}.ipa`
+    );
+  }
+
+  const androidBinaryMatch = path.match(/^\/api\/releases\/([^/]+)\/android\.apk$/);
+  if (request.method === 'GET' && androidBinaryMatch) {
+    const idOrLatest = decodeURIComponent(androidBinaryMatch[1]);
+    const rel = await resolveReleaseForAsset(db, idOrLatest, idOrLatest === 'latest' ? 'androidUrl' : undefined);
+    if (!rel || !rel.androidUrl) {
+      return json({ error: 'Android APK download URL is not configured for this release.' }, 404);
+    }
+    const cleanVer = rel.version.replace(/[^a-zA-Z0-9._-]/g, '');
+    return streamOrRedirectBinary(
+      rel.androidUrl,
+      'application/vnd.android.package-archive',
+      `SurSangrah-v${cleanVer}-b${rel.buildNumber}.apk`
+    );
   }
 
   if (!path.startsWith('/api/admin/releases')) {

@@ -11,6 +11,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import Constants from 'expo-constants';
 import { Ionicons } from '@expo/vector-icons';
 import { router } from 'expo-router';
+import { BuildActionModal, type BuildTargetPlatform } from '@/components/BuildActionModal';
 import { Card, PrimaryButton, SectionTitle } from '@/components/ui';
 import { cloudApi, resolveCloudApiBaseUrl } from '@/services/cloudApi';
 import { useTheme } from '@/theme/ThemeProvider';
@@ -25,6 +26,10 @@ export default function PublicAppDownloadScreen() {
   const [releases, setReleases] = useState<CloudAppRelease[]>([]);
   const [actionsUrl, setActionsUrl] = useState('https://github.com/RajeshPatadiya/sur-sangrah/actions');
   const [baseUrl, setBaseUrl] = useState('https://sur-sangrah.patadiya-rajesh2013.workers.dev');
+  const [actionTarget, setActionTarget] = useState<{
+    platform: BuildTargetPlatform;
+    release: CloudAppRelease | null;
+  } | null>(null);
 
   const webAppVersion = Constants.expoConfig?.version || '1.1.0';
 
@@ -47,9 +52,6 @@ export default function PublicAppDownloadScreen() {
   useEffect(() => {
     void Promise.resolve().then(() => load(false));
   }, [load]);
-
-  const androidDownloadTarget = latest?.androidUrl || `${baseUrl}/api/releases/latest/android`;
-  const iosDownloadTarget = latest?.iosUrl || `${baseUrl}/api/releases/latest/ios`;
 
   return (
     <SafeAreaView style={{ flex: 1, backgroundColor: colors.background }} edges={['top', 'bottom']}>
@@ -112,29 +114,29 @@ export default function PublicAppDownloadScreen() {
                 <PrimaryButton
                   title={
                     latest?.androidUrl
-                      ? `Download Android APK (v${latest.version})`
-                      : 'Download Latest Android APK'
+                      ? `Install / Download Android APK (v${latest.version})`
+                      : 'Install / Download Latest Android APK'
                   }
                   icon="logo-android"
-                  onPress={() => void openExternalUrl(androidDownloadTarget)}
+                  onPress={() => setActionTarget({ platform: 'android', release: latest })}
                 />
                 <PrimaryButton
                   title={
                     latest?.iosUrl
-                      ? `Download iOS IPA (v${latest.version})`
-                      : 'Download Latest iOS IPA'
+                      ? `Install / Download iOS IPA (v${latest.version})`
+                      : 'Install / Download Latest iOS IPA'
                   }
                   icon="logo-apple"
                   variant="secondary"
-                  onPress={() => void openExternalUrl(iosDownloadTarget)}
+                  onPress={() => setActionTarget({ platform: 'ios', release: latest })}
                 />
               </View>
 
               <View style={[styles.guideBox, { backgroundColor: colors.surfaceMuted, borderColor: colors.border }]}>
                 <Text style={[styles.guideTitle, { color: colors.text }]}>Quick Installation Guide</Text>
                 <Text style={[styles.guideText, { color: colors.textSecondary }]}>
-                  • <Text style={{ fontWeight: '700' }}>Android:</Text> Download the `.apk` file, open it, and allow &ldquo;Install from this source&rdquo; if prompted.{'\n'}
-                  • <Text style={{ fontWeight: '700' }}>iPhone / iPad:</Text> Install the `.ipa` using AltStore, SideStore, or Sideloadly (or your Apple developer profile).
+                  • <Text style={{ fontWeight: '700' }}>Android:</Text> Tap Android APK above → Choose Direct Install (or download `.apk`) and allow &ldquo;Install from this source&rdquo; if prompted.{'\n'}
+                  • <Text style={{ fontWeight: '700' }}>iPhone / iPad:</Text> Tap iOS IPA above → Choose Direct Ad-Hoc Install in Safari (when signed Ad-Hoc), or Download `.ipa` for AltStore, SideStore, or Sideloadly.
                 </Text>
               </View>
 
@@ -191,7 +193,7 @@ export default function PublicAppDownloadScreen() {
                     <View style={{ flexDirection: 'row', gap: 8, marginTop: 10, flexWrap: 'wrap' }}>
                       {rel.androidUrl ? (
                         <Pressable
-                          onPress={() => void openExternalUrl(rel.androidUrl)}
+                          onPress={() => setActionTarget({ platform: 'android', release: rel })}
                           style={[styles.smallDlBtn, { backgroundColor: '#15803D' }]}
                         >
                           <Ionicons name="logo-android" size={14} color="#FFF" />
@@ -200,7 +202,7 @@ export default function PublicAppDownloadScreen() {
                       ) : null}
                       {rel.iosUrl ? (
                         <Pressable
-                          onPress={() => void openExternalUrl(rel.iosUrl)}
+                          onPress={() => setActionTarget({ platform: 'ios', release: rel })}
                           style={[styles.smallDlBtn, { backgroundColor: '#0F172A' }]}
                         >
                           <Ionicons name="logo-apple" size={14} color="#FFF" />
@@ -215,6 +217,14 @@ export default function PublicAppDownloadScreen() {
           </>
         )}
       </ScrollView>
+
+      <BuildActionModal
+        visible={Boolean(actionTarget)}
+        platform={actionTarget?.platform ?? 'ios'}
+        release={actionTarget?.release ?? latest}
+        baseUrl={baseUrl}
+        onClose={() => setActionTarget(null)}
+      />
     </SafeAreaView>
   );
 }

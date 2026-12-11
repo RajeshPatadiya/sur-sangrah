@@ -137,7 +137,9 @@ import React from 'react';
 import { CloudAuthGate } from '@/components/CloudAuthGate';
 import AdminPanelBuildsScreen from '@/app/admin-panel/builds';
 import PublicAppDownloadScreen from '@/app/download';
+import { BuildActionModal } from '@/components/BuildActionModal';
 import { useAuthStore } from '@/stores/useAuthStore';
+import { buildReleaseActionUrls, isUnsignedIpaUrl } from '@/utils/appReleaseLinks';
 import { handleApiRequest } from '../worker/router';
 import { resetWorkerSchemaFlag } from '../worker/schema';
 import type { D1DatabaseLike, D1PreparedStatementLike, WorkerEnv } from '../worker/types';
@@ -315,5 +317,90 @@ describe('Login Screen Offline Mode Removed, Release Registry & Public /download
     const iosRedirect = await callWorker('/api/releases/latest/ios', 'GET');
     expect(iosRedirect.status).toBe(302);
     expect(iosRedirect.headers.get('location')).toContain('SurSangrah-v1.1.0-b2-iOS-Signed.ipa');
+
+    // Apple OTA manifest.plist for direct Ad-Hoc installation
+    const plistRes = await callWorker('/api/releases/latest/ios-manifest.plist', 'GET');
+    expect(plistRes.status).toBe(200);
+    expect(plistRes.headers.get('content-type')).toContain('application/xml');
+    const plistXml = await plistRes.text();
+    expect(plistXml).toContain('<string>software-package</string>');
+    expect(plistXml).toContain('https://sur-sangrah.example/api/releases/gh_rel_991/ios.ipa');
+    expect(plistXml).toContain('<string>com.sursangrah.app</string>');
+    expect(plistXml).toContain('<string>1.1.0</string>');
+
+    // Proxied binary streaming for IPA & APK
+    globalThis.fetch = jest.fn(async () => {
+      return new Response('MOCK_BINARY_PAYLOAD', {
+        status: 200,
+        headers: { 'Content-Length': '19' },
+      });
+    }) as typeof fetch;
+
+    const ipaStreamRes = await callWorker('/api/releases/gh_rel_991/ios.ipa', 'GET');
+    expect(ipaStreamRes.status).toBe(200);
+    expect(ipaStreamRes.headers.get('content-type')).toContain('application/octet-stream');
+    expect(await ipaStreamRes.text()).toBe('MOCK_BINARY_PAYLOAD');
+
+    const apkStreamRes = await callWorker('/api/releases/gh_rel_991/android.apk', 'GET');
+    expect(apkStreamRes.status).toBe(200);
+    expect(apkStreamRes.headers.get('content-type')).toContain('application/vnd.android.package-archive');
+    expect(await apkStreamRes.text()).toBe('MOCK_BINARY_PAYLOAD');
+  });
+
+  test('BuildActionModal prompts Install or Download and builds valid iOS OTA itms-services links', () => {
+    const urls = buildReleaseActionUrls('https://sur-sangrah.patadiya-rajesh2013.workers.dev', {
+      id: 'rel_110',
+      iosUrl: 'https://github.com/RajeshPatadiya/sur-sangrah/releases/download/v1.1.0/SurSangrah-v1.1.0-b2-iOS-Unsigned.ipa',
+      androidUrl: 'https://github.com/RajeshPatadiya/sur-sangrah/releases/download/v1.1.0/SurSangrah-v1.1.0-b2-Android.apk',
+    });
+    expect(urls.iosManifestUrl).toBe(
+      'https://sur-sangrah.patadiya-rajesh2013.workers.dev/api/releases/rel_110/ios-manifest.plist'
+    );
+    expect(urls.iosItmsInstallUrl).toBe(
+      'itms-services://?action=download-manifest&url=https%3A%2F%2Fsur-sangrah.patadiya-rajesh2013.workers.dev%2Fapi%2Freleases%2Frel_110%2Fios-manifest.plist'
+    );
+    expect(isUnsignedIpaUrl(urls.iosRawUrl)).toBe(true);
+
+    const iosModalHtml = renderToString(
+      React.createElement(BuildActionModal, {
+        visible: true,
+        platform: 'ios',
+        baseUrl: 'https://sur-sangrah.patadiya-rajesh2013.workers.dev',
+        release: {
+          id: 'rel_110',
+          version: '1.1.0',
+          buildNumber: 2,
+          tagName: 'v1.1.0',
+          commitSha: 'da979a7',
+          commitMessage: 'Test release',
+          changelog: '',
+          androidUrl: 'https://example.com/app.apk',
+          iosUrl: 'https://example.com/app-Unsigned.ipa',
+          releasePageUrl: 'https://example.com/rel',
+          isLatest: true,
+          createdAt: new Date().toISOString(),
+          updatedAt: new Date().toISOString(),
+          createdBy: null,
+        },
+        onClose: () => undefined,
+      })
+    );
+    expect(iosModalHtml).toContain('iOS Build — Install or Download?');
+    expect(iosModalHtml).toContain('Install Directly (Ad-Hoc OTA)');
+    expect(iosModalHtml).toContain('Download .ipa File');
+    expect(iosModalHtml).toContain('Unsigned IPA build');
+
+    const androidModalHtml = renderToString(
+      React.createElement(BuildActionModal, {
+        visible: true,
+        platform: 'android',
+        baseUrl: 'https://sur-sangrah.patadiya-rajesh2013.workers.dev',
+        release: null,
+        onClose: () => undefined,
+      })
+    );
+    expect(androidModalHtml).toContain('Android Build — Install or Download?');
+    expect(androidModalHtml).toContain('Install Directly on Android');
+    expect(androidModalHtml).toContain('Download .apk File');
   });
 });
