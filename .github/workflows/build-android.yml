@@ -152,12 +152,44 @@ jobs:
       - name: Build Standalone Release APK
         if: steps.signing.outputs.mode == 'release-signed' || steps.signing.outputs.mode == 'release-debugsigned'
         working-directory: android
-        run: ./gradlew assembleRelease --no-daemon
+        shell: bash
+        run: |
+          set -o pipefail
+          INIT_SCRIPT="$GITHUB_WORKSPACE/.github/gradle/maven-mirror.init.gradle"
+          LOG_FILE="/tmp/gradle-release.log"
+          for attempt in 1 2 3; do
+            echo "::group::Gradle assembleRelease attempt ${attempt}/3"
+            if ./gradlew assembleRelease --no-daemon --stacktrace --max-workers=2 \
+              --init-script "$INIT_SCRIPT" \
+              -Dorg.gradle.internal.http.connectionTimeout=60000 \
+              -Dorg.gradle.internal.http.socketTimeout=60000 2>&1 | tee "$LOG_FILE"; then
+              echo "::endgroup::"
+              exit 0
+            fi
+            echo "::endgroup::"
+            if grep -qE "status code 429|Too Many Requests|Repository .* is disabled|Could not GET|Could not HEAD|Read timed out|Connection reset" "$LOG_FILE"; then
+              if [ "$attempt" -lt 3 ]; then
+                SLEEP_SEC=$((attempt * 25))
+                echo "::warning::Transient Maven/network error on attempt ${attempt}; retrying in ${SLEEP_SEC}s..."
+                sleep "$SLEEP_SEC"
+                continue
+              fi
+            fi
+            {
+              echo "### Gradle assembleRelease Failure Tail"
+              echo '```'
+              tail -n 80 "$LOG_FILE"
+              echo '```'
+            } >> "$GITHUB_STEP_SUMMARY"
+            exit 1
+          done
 
       - name: Build Standalone Debug APK (Explicit Debug Variant)
         if: steps.signing.outputs.mode == 'debug'
         working-directory: android
+        shell: bash
         run: |
+          set -o pipefail
           # Force bundling JS into debug APK so it works offline without Metro server (RN 0.81 ReactExtension)
           node -e '
             const fs = require("fs");
@@ -168,7 +200,34 @@ jobs:
               fs.writeFileSync(p, g);
             }
           '
-          ./gradlew assembleDebug --no-daemon
+          INIT_SCRIPT="$GITHUB_WORKSPACE/.github/gradle/maven-mirror.init.gradle"
+          LOG_FILE="/tmp/gradle-debug.log"
+          for attempt in 1 2 3; do
+            echo "::group::Gradle assembleDebug attempt ${attempt}/3"
+            if ./gradlew assembleDebug --no-daemon --stacktrace --max-workers=2 \
+              --init-script "$INIT_SCRIPT" \
+              -Dorg.gradle.internal.http.connectionTimeout=60000 \
+              -Dorg.gradle.internal.http.socketTimeout=60000 2>&1 | tee "$LOG_FILE"; then
+              echo "::endgroup::"
+              exit 0
+            fi
+            echo "::endgroup::"
+            if grep -qE "status code 429|Too Many Requests|Repository .* is disabled|Could not GET|Could not HEAD|Read timed out|Connection reset" "$LOG_FILE"; then
+              if [ "$attempt" -lt 3 ]; then
+                SLEEP_SEC=$((attempt * 25))
+                echo "::warning::Transient Maven/network error on attempt ${attempt}; retrying in ${SLEEP_SEC}s..."
+                sleep "$SLEEP_SEC"
+                continue
+              fi
+            fi
+            {
+              echo "### Gradle assembleDebug Failure Tail"
+              echo '```'
+              tail -n 80 "$LOG_FILE"
+              echo '```'
+            } >> "$GITHUB_STEP_SUMMARY"
+            exit 1
+          done
 
       - name: Stage APK artifact
         run: |

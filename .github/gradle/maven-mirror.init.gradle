@@ -1,0 +1,53 @@
+// Route Maven Central traffic on CI through Google's public Maven Central mirrors
+// first so shared GitHub Actions runner IPs do not trigger Sonatype HTTP 429
+// rate-limiting (which causes Gradle to disable MavenRepo for the entire build).
+def GOOGLE_US_MIRROR = 'https://maven-central.storage-download.googleapis.com/maven2/'
+def GOOGLE_EU_MIRROR = 'https://maven-central-eu.storage-download.googleapis.com/maven2/'
+def MAVEN_CENTRAL = 'https://repo.maven.apache.org/maven2/'
+
+def redirectMavenCentral = { repos ->
+    repos.withType(MavenArtifactRepository).configureEach { repo ->
+        if (repo.name == 'GoogleMavenCentralMirrorEU' || repo.name == 'MavenCentralFallback') {
+            return
+        }
+        def urlStr = repo.url?.toString() ?: ''
+        if (urlStr.startsWith('https://repo.maven.apache.org/maven2') ||
+            urlStr.startsWith('https://repo1.maven.org/maven2')) {
+            repo.url = java.net.URI.create(GOOGLE_US_MIRROR)
+        }
+    }
+}
+
+def appendMirrorsIfNeeded = { repos ->
+    def urls = repos.withType(MavenArtifactRepository).collect { it.url?.toString() ?: '' }
+    boolean hasMirror = urls.any { it.startsWith(GOOGLE_US_MIRROR) }
+    if (!hasMirror) return
+    if (repos.findByName('GoogleMavenCentralMirrorEU') == null) {
+        repos.maven {
+            name = 'GoogleMavenCentralMirrorEU'
+            url = java.net.URI.create(GOOGLE_EU_MIRROR)
+        }
+    }
+    if (repos.findByName('MavenCentralFallback') == null) {
+        repos.maven {
+            name = 'MavenCentralFallback'
+            url = java.net.URI.create(MAVEN_CENTRAL)
+        }
+    }
+}
+
+gradle.settingsEvaluated { settings ->
+    redirectMavenCentral(settings.pluginManagement.repositories)
+    appendMirrorsIfNeeded(settings.pluginManagement.repositories)
+    redirectMavenCentral(settings.dependencyResolutionManagement.repositories)
+    appendMirrorsIfNeeded(settings.dependencyResolutionManagement.repositories)
+}
+
+gradle.beforeProject { project ->
+    redirectMavenCentral(project.buildscript.repositories)
+    redirectMavenCentral(project.repositories)
+}
+
+gradle.afterProject { project ->
+    appendMirrorsIfNeeded(project.repositories)
+}
