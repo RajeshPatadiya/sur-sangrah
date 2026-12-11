@@ -27,7 +27,6 @@ export function CloudAuthGate({ children }: { children: React.ReactNode }) {
 
   const initialized = useAuthStore((s) => s.initialized);
   const cloudConfigured = useAuthStore((s) => s.cloudConfigured);
-  const offlineBypass = useAuthStore((s) => s.offlineBypass);
   const user = useAuthStore((s) => s.user);
   const accessPackage = useAuthStore((s) => s.accessPackage);
   const effectivePermissions = useAuthStore((s) => s.effectivePermissions);
@@ -36,7 +35,6 @@ export function CloudAuthGate({ children }: { children: React.ReactNode }) {
   const register = useAuthStore((s) => s.register);
   const refreshSession = useAuthStore((s) => s.refreshSession);
   const logout = useAuthStore((s) => s.logout);
-  const enableOfflineSetupBypass = useAuthStore((s) => s.enableOfflineSetupBypass);
 
   const [mode, setMode] = useState<'login' | 'register'>('login');
   const [identifier, setIdentifier] = useState('');
@@ -51,6 +49,8 @@ export function CloudAuthGate({ children }: { children: React.ReactNode }) {
 
   if (
     pathname.startsWith('/auth') ||
+    pathname === '/download' ||
+    pathname.startsWith('/download/') ||
     pathname === '/admin' ||
     pathname.startsWith('/admin/') ||
     pathname.startsWith('/admin-panel') ||
@@ -70,8 +70,8 @@ export function CloudAuthGate({ children }: { children: React.ReactNode }) {
     );
   }
 
-  // If D1 is not bound yet (initial setup) or user chose offline local fallback when cloud is not enforced
-  if (!cloudConfigured || offlineBypass) {
+  // Allow app shell only before D1 is bound; cloud login is enforced once bound
+  if (!cloudConfigured) {
     return <>{children}</>;
   }
 
@@ -258,9 +258,9 @@ export function CloudAuthGate({ children }: { children: React.ReactNode }) {
                 )}
               </Pressable>
 
-              <Pressable onPress={enableOfflineSetupBypass} style={{ marginTop: 12 }}>
-                <Text style={{ color: colors.textMuted, fontSize: 12 }}>
-                  Continue in Offline Local Mode
+              <Pressable onPress={() => router.push('/download' as never)} style={{ marginTop: 12 }}>
+                <Text style={{ color: colors.primary, fontSize: 12, fontWeight: '700' }}>
+                  Download Android / iOS App
                 </Text>
               </Pressable>
             </View>

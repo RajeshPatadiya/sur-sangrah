@@ -15,6 +15,9 @@ on:
     tags:
       - 'v*'
 
+permissions:
+  contents: write
+
 jobs:
   build-ios:
     name: Build iOS IPA
@@ -40,6 +43,33 @@ jobs:
 
       - name: Checkout repository
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 20
+
+      - name: Extract App Version & Commit Changelog
+        id: relmeta
+        run: |
+          APP_VER=$(node -e 'console.log(require("./app.json").expo.version || "1.0.0")')
+          BUILD_NO=$(node -e 'console.log(require("./app.json").expo.ios.buildNumber || "1")')
+          SHORT_SHA=$(git rev-parse --short HEAD)
+          TAG_NAME="${GITHUB_REF_NAME}"
+          if [ "${GITHUB_REF_TYPE}" != "tag" ]; then
+            TAG_NAME="v${APP_VER}-b${BUILD_NO}.${GITHUB_RUN_NUMBER}"
+          fi
+          {
+            echo "version=$APP_VER"
+            echo "build_number=$BUILD_NO"
+            echo "short_sha=$SHORT_SHA"
+            echo "tag_name=$TAG_NAME"
+            echo "notes<<EOF_NOTES"
+            echo "Sur Sangrah iOS & Android Release v${APP_VER} (Build #${BUILD_NO})"
+            echo "Commit: ${SHORT_SHA}"
+            echo ""
+            echo "Changes included:"
+            git log -n 8 --pretty=format:"- %h %s"
+            echo ""
+            echo "EOF_NOTES"
+          } >> "$GITHUB_OUTPUT"
 
       - name: Setup Node.js 22
         uses: actions/setup-node@v4
@@ -204,11 +234,13 @@ jobs:
             -exportPath "$RUNNER_TEMP/export"
 
           mkdir -p artifacts "$RUNNER_TEMP/verify"
+          VER="${{ steps.relmeta.outputs.version }}"
+          BLD="${{ steps.relmeta.outputs.build_number }}"
           IPA_FILE=$(find "$RUNNER_TEMP/export" -name "*.ipa" | head -n 1)
-          cp "$IPA_FILE" artifacts/SurSangrah-iOS-Signed.ipa
+          cp "$IPA_FILE" "artifacts/SurSangrah-v${VER}-b${BLD}-iOS-Signed.ipa"
 
           # Verify signature integrity inside the exported IPA
-          unzip -q artifacts/SurSangrah-iOS-Signed.ipa -d "$RUNNER_TEMP/verify"
+          unzip -q "artifacts/SurSangrah-v${VER}-b${BLD}-iOS-Signed.ipa" -d "$RUNNER_TEMP/verify"
           APP_BUNDLE=$(find "$RUNNER_TEMP/verify/Payload" -name "*.app" | head -n 1)
           codesign --verify --deep --strict --verbose=2 "$APP_BUNDLE"
           codesign -dv --verbose=2 "$APP_BUNDLE"
@@ -229,8 +261,10 @@ jobs:
             CODE_SIGNING_ALLOWED=NO
 
           mkdir -p "$RUNNER_TEMP/Payload" artifacts
+          VER="${{ steps.relmeta.outputs.version }}"
+          BLD="${{ steps.relmeta.outputs.build_number }}"
           cp -R "$RUNNER_TEMP/SurSangrah.xcarchive/Products/Applications/"*.app "$RUNNER_TEMP/Payload/"
-          (cd "$RUNNER_TEMP" && zip -qry "$GITHUB_WORKSPACE/artifacts/SurSangrah-iOS-Unsigned.ipa" Payload)
+          (cd "$RUNNER_TEMP" && zip -qry "$GITHUB_WORKSPACE/artifacts/SurSangrah-v${VER}-b${BLD}-iOS-Unsigned.ipa" Payload)
 
       - name: Cleanup Keychain, Profiles & Temp Env
         if: always()
@@ -241,6 +275,17 @@ jobs:
       - name: Upload iOS IPA Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: SurSangrah-iOS-IPA
+          name: SurSangrah-iOS-IPA-v${{ steps.relmeta.outputs.version }}
           path: artifacts/*.ipa
           retention-days: 90
+
+      - name: Publish iOS IPA to GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG_NAME: ${{ steps.relmeta.outputs.tag_name }}
+          VER: ${{ steps.relmeta.outputs.version }}
+          BLD: ${{ steps.relmeta.outputs.build_number }}
+          NOTES: ${{ steps.relmeta.outputs.notes }}
+        run: |
+          gh release view "$TAG_NAME" >/dev/null 2>&1 || gh release create "$TAG_NAME" --title "Sur Sangrah v${VER} (Build #${BLD})" --notes "$NOTES" || true
+          gh release upload "$TAG_NAME" artifacts/*.ipa --clobber

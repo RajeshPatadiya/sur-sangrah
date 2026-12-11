@@ -84,6 +84,21 @@ export default function MoreTabScreen() {
           </Card>
         ) : null}
 
+        <Card onPress={() => router.push('/download' as never)}>
+          <View style={styles.row}>
+            <View style={[styles.iconBox, { backgroundColor: '#15803D18' }]}>
+              <Ionicons name="cloud-download" size={22} color="#15803D" />
+            </View>
+            <View style={{ flex: 1 }}>
+              <Text style={[styles.title, { color: colors.text }]}>Download App &amp; Updates</Text>
+              <Text style={{ color: colors.textSecondary, fontSize: 12, marginTop: 2 }}>
+                Get latest Android APK &amp; iOS IPA installer (/download)
+              </Text>
+            </View>
+            <Ionicons name="chevron-forward" size={18} color={colors.textMuted} />
+          </View>
+        </Card>
+
         <Card onPress={() => router.push('/auth' as never)}>
           <View style={styles.row}>
             <View style={[styles.iconBox, { backgroundColor: '#0284C718' }]}>

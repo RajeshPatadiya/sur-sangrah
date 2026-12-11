@@ -964,6 +964,23 @@ export interface CloudGlobalSettings {
   updatedBy: string | null;
 }
 
+export interface CloudAppRelease {
+  id: string;
+  version: string;
+  buildNumber: number;
+  tagName: string;
+  commitSha: string;
+  commitMessage: string;
+  changelog: string;
+  androidUrl: string;
+  iosUrl: string;
+  releasePageUrl: string;
+  isLatest: boolean;
+  createdAt: string;
+  updatedAt: string;
+  createdBy: string | null;
+}
+
 export interface CloudAuthSession {
   token: string;
   user: CloudUser;

@@ -15,6 +15,9 @@ on:
     tags:
       - 'v*'
 
+permissions:
+  contents: write
+
 jobs:
   build-android:
     name: Build Android APK
@@ -23,6 +26,33 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 20
+
+      - name: Extract App Version & Commit Changelog
+        id: relmeta
+        run: |
+          APP_VER=$(node -e 'console.log(require("./app.json").expo.version || "1.0.0")')
+          BUILD_NO=$(node -e 'console.log(require("./app.json").expo.android.versionCode || 1)')
+          SHORT_SHA=$(git rev-parse --short HEAD)
+          TAG_NAME="${GITHUB_REF_NAME}"
+          if [ "${GITHUB_REF_TYPE}" != "tag" ]; then
+            TAG_NAME="v${APP_VER}-b${BUILD_NO}.${GITHUB_RUN_NUMBER}"
+          fi
+          {
+            echo "version=$APP_VER"
+            echo "build_number=$BUILD_NO"
+            echo "short_sha=$SHORT_SHA"
+            echo "tag_name=$TAG_NAME"
+            echo "notes<<EOF_NOTES"
+            echo "Sur Sangrah Android Release v${APP_VER} (Build #${BUILD_NO})"
+            echo "Commit: ${SHORT_SHA}"
+            echo ""
+            echo "Changes included:"
+            git log -n 8 --pretty=format:"- %h %s"
+            echo ""
+            echo "EOF_NOTES"
+          } >> "$GITHUB_OUTPUT"
 
       - name: Setup Node.js 22
         uses: actions/setup-node@v4
@@ -143,12 +173,14 @@ jobs:
       - name: Stage APK artifact
         run: |
           mkdir -p artifacts
+          VER="${{ steps.relmeta.outputs.version }}"
+          BLD="${{ steps.relmeta.outputs.build_number }}"
           if [ "${{ steps.signing.outputs.mode }}" = "release-signed" ]; then
-            cp android/app/build/outputs/apk/release/app-release.apk artifacts/SurSangrah-Android-Release.apk
+            cp android/app/build/outputs/apk/release/app-release.apk "artifacts/SurSangrah-v${VER}-b${BLD}-Android.apk"
           elif [ "${{ steps.signing.outputs.mode }}" = "release-debugsigned" ]; then
-            cp android/app/build/outputs/apk/release/app-release.apk artifacts/SurSangrah-Android-Standalone.apk
+            cp android/app/build/outputs/apk/release/app-release.apk "artifacts/SurSangrah-v${VER}-b${BLD}-Android.apk"
           else
-            cp android/app/build/outputs/apk/debug/app-debug.apk artifacts/SurSangrah-Android-Debug.apk
+            cp android/app/build/outputs/apk/debug/app-debug.apk "artifacts/SurSangrah-v${VER}-b${BLD}-Android-Debug.apk"
           fi
 
       - name: Cleanup sensitive build files
@@ -158,6 +190,17 @@ jobs:
       - name: Upload Android APK Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: SurSangrah-Android-APK
+          name: SurSangrah-Android-APK-v${{ steps.relmeta.outputs.version }}
           path: artifacts/*.apk
           retention-days: 90
+
+      - name: Publish Android APK to GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG_NAME: ${{ steps.relmeta.outputs.tag_name }}
+          VER: ${{ steps.relmeta.outputs.version }}
+          BLD: ${{ steps.relmeta.outputs.build_number }}
+          NOTES: ${{ steps.relmeta.outputs.notes }}
+        run: |
+          gh release view "$TAG_NAME" >/dev/null 2>&1 || gh release create "$TAG_NAME" --title "Sur Sangrah v${VER} (Build #${BLD})" --notes "$NOTES" || true
+          gh release upload "$TAG_NAME" artifacts/*.apk --clobber

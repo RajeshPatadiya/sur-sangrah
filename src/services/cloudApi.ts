@@ -5,6 +5,7 @@ import { SECURE_KEY_CLOUD_AUTH_TOKEN } from '@/services/storageBackends/centralC
 import type { RemoteRecordEnvelope } from '@/services/storageBackends/types';
 import type {
   AccessPackage,
+  CloudAppRelease,
   CloudAuthSession,
   CloudGlobalSettings,
   CloudMasterDriveStatus,
@@ -300,6 +301,53 @@ export const cloudApi = {
     masterDrive: CloudMasterDriveStatus | null;
   }> {
     return requestJson('/api/cloud/drive/status');
+  },
+
+  listPublicReleases(refresh = false): Promise<{
+    ok: boolean;
+    githubRepo: string;
+    actionsUrl: string;
+    releasesPageUrl: string;
+    downloadPageUrl: string;
+    latest: CloudAppRelease | null;
+    releases: CloudAppRelease[];
+  }> {
+    return requestJson(`/api/releases${refresh ? '?refresh=1' : ''}`);
+  },
+
+  adminListReleases(): Promise<{
+    ok: boolean;
+    githubRepo: string;
+    actionsUrl: string;
+    releasesPageUrl: string;
+    releases: CloudAppRelease[];
+  }> {
+    return requestJson('/api/admin/releases');
+  },
+
+  adminSyncGithubReleases(): Promise<{
+    ok: boolean;
+    syncedCount: number;
+    releases: CloudAppRelease[];
+  }> {
+    return requestJson('/api/admin/releases/sync-github', { method: 'POST' });
+  },
+
+  adminSaveRelease(release: Partial<CloudAppRelease> & { version: string }): Promise<{
+    ok: boolean;
+    releases: CloudAppRelease[];
+    release: CloudAppRelease | null;
+  }> {
+    return requestJson('/api/admin/releases', { method: 'POST', body: release });
+  },
+
+  adminDeleteRelease(releaseId: string): Promise<{
+    ok: boolean;
+    releases: CloudAppRelease[];
+  }> {
+    return requestJson(`/api/admin/releases/${encodeURIComponent(releaseId)}`, {
+      method: 'DELETE',
+    });
   },
 
   adminGetMasterStats(): Promise<AdminMasterStatsResponse> {

@@ -52,6 +52,7 @@ const NAV_ITEMS: {
   { key: 'poster-assets', label: 'Poster Assets', route: '/admin-panel/poster-assets', icon: 'images-outline' },
   { key: 'trash', label: 'Master Trash', route: '/admin-panel/trash', icon: 'trash-outline' },
   { key: 'settings', label: 'App Config', route: '/admin-panel/settings', icon: 'settings-outline' },
+  { key: 'builds', label: 'App Builds', route: '/admin-panel/builds', icon: 'cloud-download-outline' },
   { key: 'developer', label: 'Developer', route: '/admin-panel/developer', icon: 'code-slash-outline' },
 ];
 

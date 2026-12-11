@@ -1,0 +1,319 @@
+jest.mock('react-native', () => {
+  const React = require('react');
+  const flattenStyle = (s: unknown): Record<string, unknown> | undefined => {
+    if (!s) return undefined;
+    if (Array.isArray(s)) {
+      const merged: Record<string, unknown> = {};
+      for (const item of s) {
+        const sub = flattenStyle(item);
+        if (sub) Object.assign(merged, sub);
+      }
+      return merged;
+    }
+    return typeof s === 'object' ? (s as Record<string, unknown>) : undefined;
+  };
+  const makeComp =
+    (tag: string) =>
+    ({
+      children,
+      style,
+      contentContainerStyle: _ccs,
+      placeholderTextColor: _ptc,
+      secureTextEntry: _ste,
+      showsHorizontalScrollIndicator: _sh,
+      showsVerticalScrollIndicator: _sv,
+      numberOfLines: _nol,
+      onChangeText: _oct,
+      onPress: _op,
+      onValueChange: _ovc,
+      autoCapitalize: _ac,
+      keyboardType: _kt,
+      behavior: _bh,
+      value,
+      ...rest
+    }: {
+      children?: React.ReactNode;
+      style?: unknown;
+      [k: string]: unknown;
+    }) =>
+      React.createElement(
+        tag,
+        {
+          ...rest,
+          ...(value !== undefined ? { defaultValue: String(value) } : {}),
+          style: flattenStyle(style),
+        },
+        children
+      );
+  return {
+    Platform: { OS: 'web', select: (obj: Record<string, unknown>) => obj.web ?? obj.default },
+    StyleSheet: {
+      create: <T extends Record<string, unknown>>(s: T) => s,
+      flatten: flattenStyle,
+      hairlineWidth: 1,
+    },
+    useWindowDimensions: () => ({ width: 1280, height: 800, scale: 1, fontScale: 1 }),
+    View: makeComp('div'),
+    Text: makeComp('span'),
+    ScrollView: makeComp('div'),
+    KeyboardAvoidingView: makeComp('div'),
+    Pressable: makeComp('button'),
+    TextInput: makeComp('input'),
+    Modal: ({ visible, children }: { visible?: boolean; children?: React.ReactNode }) =>
+      visible ? React.createElement('div', null, children) : null,
+    Switch: makeComp('input'),
+    ActivityIndicator: makeComp('span'),
+    Alert: { alert: jest.fn() },
+  };
+});
+jest.mock('react-native-safe-area-context', () => {
+  const React = require('react');
+  return {
+    SafeAreaView: ({ children }: { children?: React.ReactNode }) => React.createElement('div', null, children),
+    useSafeAreaInsets: () => ({ top: 0, right: 0, bottom: 0, left: 0 }),
+  };
+});
+jest.mock('@expo/vector-icons', () => {
+  const React = require('react');
+  return {
+    Ionicons: ({ name }: { name?: string }) => React.createElement('span', null, name || 'icon'),
+  };
+});
+let mockPathname = '/';
+jest.mock('expo-router', () => ({
+  router: { push: jest.fn(), replace: jest.fn(), back: jest.fn() },
+  usePathname: () => mockPathname,
+  useLocalSearchParams: () => ({}),
+}));
+jest.mock('expo-constants', () => ({
+  __esModule: true,
+  default: {
+    executionEnvironment: 'bare',
+    appOwnership: null,
+    expoConfig: { version: '1.1.0', ios: { buildNumber: '2' }, android: { versionCode: 2 } },
+  },
+  ExecutionEnvironment: { Bare: 'bare', Standalone: 'standalone', StoreClient: 'storeClient' },
+}));
+jest.mock('expo-crypto', () => ({
+  randomUUID: () => require('crypto').randomUUID(),
+  digestStringAsync: async (_alg: string, input: string) =>
+    require('crypto').createHash('sha256').update(input).digest('hex'),
+  CryptoDigestAlgorithm: { SHA256: 'SHA-256' },
+}));
+jest.mock('expo-secure-store', () => ({
+  getItemAsync: jest.fn(async () => null),
+  setItemAsync: jest.fn(async () => undefined),
+  deleteItemAsync: jest.fn(async () => undefined),
+}));
+jest.mock('expo-network', () => ({
+  getNetworkStateAsync: jest.fn(async () => ({ isConnected: true, isInternetReachable: true })),
+}));
+jest.mock('expo-background-task', () => ({
+  registerTaskAsync: jest.fn(async () => undefined),
+  BackgroundTaskStatus: { Available: 1 },
+}));
+jest.mock('expo-task-manager', () => ({
+  defineTask: jest.fn(),
+  isTaskRegisteredAsync: jest.fn(async () => false),
+}));
+jest.mock('expo-auth-session', () => ({
+  makeRedirectUri: () => 'sursangrah://redirect',
+  exchangeCodeAsync: jest.fn(),
+}));
+jest.mock('expo-web-browser', () => ({
+  maybeCompleteAuthSession: jest.fn(),
+  openBrowserAsync: jest.fn(),
+}));
+jest.mock('expo-file-system', () => ({
+  Paths: { document: '/tmp/docs', cache: '/tmp/cache' },
+  Directory: class {},
+  File: class {
+    exists = false;
+    delete() {}
+  },
+}));
+
+import React from 'react';
+import { CloudAuthGate } from '@/components/CloudAuthGate';
+import AdminPanelBuildsScreen from '@/app/admin-panel/builds';
+import PublicAppDownloadScreen from '@/app/download';
+import { useAuthStore } from '@/stores/useAuthStore';
+import { handleApiRequest } from '../worker/router';
+import { resetWorkerSchemaFlag } from '../worker/schema';
+import type { D1DatabaseLike, D1PreparedStatementLike, WorkerEnv } from '../worker/types';
+import { createSqlJsTestAdapter } from './helpers/sqlJsAdapter';
+
+const { renderToString } = require('react-dom/server') as {
+  renderToString: (el: React.ReactElement) => string;
+};
+
+async function createD1TestDatabase(): Promise<D1DatabaseLike> {
+  const adapter = await createSqlJsTestAdapter();
+  const makeStmt = (sql: string, bound: unknown[] = []): D1PreparedStatementLike => ({
+    bind: (...values: unknown[]) => makeStmt(sql, values),
+    first: async <T = Record<string, unknown>>() => {
+      const clean = bound.map((v) => (v === undefined ? null : (v as string | number | null)));
+      return adapter.getFirstAsync<T>(sql, clean);
+    },
+    all: async <T = Record<string, unknown>>() => {
+      const clean = bound.map((v) => (v === undefined ? null : (v as string | number | null)));
+      const results = await adapter.getAllAsync<T>(sql, clean);
+      return { results };
+    },
+    run: async () => {
+      const clean = bound.map((v) => (v === undefined ? null : (v as string | number | null)));
+      const trimmed = sql.trim().toUpperCase();
+      if (trimmed.startsWith('CREATE ') || trimmed.startsWith('PRAGMA ')) {
+        await adapter.execAsync(sql);
+        return { success: true, meta: { changes: 0 } };
+      }
+      const res = await adapter.runAsync(sql, clean);
+      return { success: true, meta: { changes: res.changes } };
+    },
+  });
+
+  return {
+    prepare: (query: string) => makeStmt(query, []),
+    batch: async (stmts: D1PreparedStatementLike[]) => Promise.all(stmts.map((s) => s.run())),
+  };
+}
+
+describe('Login Screen Offline Mode Removed, Release Registry & Public /download Page', () => {
+  const origFetch = globalThis.fetch;
+
+  beforeEach(() => {
+    resetWorkerSchemaFlag();
+    mockPathname = '/';
+  });
+
+  afterEach(() => {
+    globalThis.fetch = origFetch;
+  });
+
+  test('CloudAuthGate removes Offline Local Mode button and allows public /download route', () => {
+    const init = useAuthStore.getInitialState();
+    const prevInitialized = init.initialized;
+    const prevConfigured = init.cloudConfigured;
+    const prevUser = init.user;
+    init.initialized = true;
+    init.cloudConfigured = true;
+    init.user = null;
+    useAuthStore.setState({ initialized: true, cloudConfigured: true, user: null });
+
+    try {
+      mockPathname = '/';
+      const loginHtml = renderToString(
+        React.createElement(CloudAuthGate, null, React.createElement('span', null, 'Protected App'))
+      );
+      expect(loginHtml).toContain('Sign In to Central Cloud');
+      expect(loginHtml).toContain('Download Android / iOS App');
+      expect(loginHtml).not.toContain('Offline Local Mode');
+
+      mockPathname = '/download';
+      const downloadBypassHtml = renderToString(
+        React.createElement(CloudAuthGate, null, React.createElement(PublicAppDownloadScreen))
+      );
+      expect(downloadBypassHtml).toContain('Download Sur Sangrah App');
+      expect(downloadBypassHtml).not.toContain('Sign In to Central Cloud');
+    } finally {
+      init.initialized = prevInitialized;
+      init.cloudConfigured = prevConfigured;
+      init.user = prevUser;
+      useAuthStore.setState({ initialized: prevInitialized, cloudConfigured: prevConfigured, user: prevUser });
+    }
+  });
+
+  test('AdminPanelBuildsScreen renders release hub safely', () => {
+    const html = renderToString(React.createElement(AdminPanelBuildsScreen));
+    expect(html).toContain('Sur Sangrah Admin Panel');
+  });
+
+  test('Worker manages app releases, GitHub release sync, and public APK/IPA redirects', async () => {
+    const db = await createD1TestDatabase();
+    const env: WorkerEnv = {
+      DB: db,
+      ADMIN_BOOTSTRAP_EMAIL: 'admin@rel.test',
+      ADMIN_BOOTSTRAP_USERNAME: 'adminrel',
+      ADMIN_BOOTSTRAP_PASSWORD: 'AdminPassword123',
+      AUTH_TOKEN_SECRET: 'release-registry-test-secret-32-chars',
+    };
+
+    const callWorker = async (path: string, method = 'GET', token?: string, body?: unknown) => {
+      const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+      if (token) headers.Authorization = `Bearer ${token}`;
+      return handleApiRequest(
+        new Request(`https://sur-sangrah.example${path}`, {
+          method,
+          headers,
+          body: body !== undefined ? JSON.stringify(body) : undefined,
+        }),
+        env
+      );
+    };
+
+    const loginRes = await callWorker('/api/auth/login', 'POST', undefined, {
+      identifier: 'adminrel',
+      password: 'AdminPassword123',
+    });
+    const adminToken = String(((await loginRes.json()) as { token: string }).token);
+
+    // Mock GitHub Releases API response
+    globalThis.fetch = jest.fn(async () => {
+      return new Response(
+        JSON.stringify([
+          {
+            id: 991,
+            tag_name: 'v1.1.0',
+            name: 'Sur Sangrah v1.1.0 (Build #2)',
+            body: 'Commit: 699721b\n- Cloud Master Drive\n- Admin App Builds hub',
+            draft: false,
+            html_url: 'https://github.com/RajeshPatadiya/sur-sangrah/releases/tag/v1.1.0',
+            published_at: '2026-12-11T08:00:00Z',
+            assets: [
+              {
+                name: 'SurSangrah-v1.1.0-b2-Android.apk',
+                browser_download_url: 'https://github.com/RajeshPatadiya/sur-sangrah/releases/download/v1.1.0/SurSangrah-v1.1.0-b2-Android.apk',
+              },
+              {
+                name: 'SurSangrah-v1.1.0-b2-iOS-Signed.ipa',
+                browser_download_url: 'https://github.com/RajeshPatadiya/sur-sangrah/releases/download/v1.1.0/SurSangrah-v1.1.0-b2-iOS-Signed.ipa',
+              },
+            ],
+          },
+        ]),
+        { status: 200, headers: { 'Content-Type': 'application/json' } }
+      );
+    }) as typeof fetch;
+
+    const syncRes = await callWorker('/api/admin/releases/sync-github', 'POST', adminToken);
+    expect(syncRes.status).toBe(200);
+    const syncJson = (await syncRes.json()) as {
+      syncedCount: number;
+      releases: { version: string; buildNumber: number; androidUrl: string; iosUrl: string; isLatest: boolean }[];
+    };
+    expect(syncJson.syncedCount).toBe(1);
+    expect(syncJson.releases[0].version).toBe('1.1.0');
+    expect(syncJson.releases[0].buildNumber).toBe(2);
+    expect(syncJson.releases[0].isLatest).toBe(true);
+    expect(syncJson.releases[0].androidUrl).toContain('SurSangrah-v1.1.0-b2-Android.apk');
+    expect(syncJson.releases[0].iosUrl).toContain('SurSangrah-v1.1.0-b2-iOS-Signed.ipa');
+
+    // Public endpoints work without authentication
+    const pubList = await callWorker('/api/releases', 'GET');
+    expect(pubList.status).toBe(200);
+    const pubJson = (await pubList.json()) as {
+      latest: { version: string };
+      downloadPageUrl: string;
+    };
+    expect(pubJson.latest.version).toBe('1.1.0');
+    expect(pubJson.downloadPageUrl).toBe('https://sur-sangrah.example/download');
+
+    const androidRedirect = await callWorker('/api/releases/latest/android', 'GET');
+    expect(androidRedirect.status).toBe(302);
+    expect(androidRedirect.headers.get('location')).toContain('SurSangrah-v1.1.0-b2-Android.apk');
+
+    const iosRedirect = await callWorker('/api/releases/latest/ios', 'GET');
+    expect(iosRedirect.status).toBe(302);
+    expect(iosRedirect.headers.get('location')).toContain('SurSangrah-v1.1.0-b2-iOS-Signed.ipa');
+  });
+});

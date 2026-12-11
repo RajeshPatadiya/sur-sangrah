@@ -133,6 +133,22 @@ const SCHEMA_STATEMENTS = [
     updated_at TEXT NOT NULL,
     updated_by TEXT
   )`,
+  `CREATE TABLE IF NOT EXISTS cloud_app_releases (
+    id TEXT PRIMARY KEY,
+    version TEXT NOT NULL,
+    build_number INTEGER NOT NULL DEFAULT 1,
+    tag_name TEXT NOT NULL DEFAULT '',
+    commit_sha TEXT NOT NULL DEFAULT '',
+    commit_message TEXT NOT NULL DEFAULT '',
+    changelog TEXT NOT NULL DEFAULT '',
+    android_url TEXT NOT NULL DEFAULT '',
+    ios_url TEXT NOT NULL DEFAULT '',
+    release_page_url TEXT NOT NULL DEFAULT '',
+    is_latest INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    created_by TEXT
+  )`,
 ];
 
 let schemaBootstrapped = false;

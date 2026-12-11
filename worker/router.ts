@@ -15,6 +15,7 @@ import type {
 import { generateId, hashPassword, signAuthToken, verifyAuthToken, verifyPassword } from './crypto';
 import { getMasterDriveStatus, handleDriveRequest } from './drive';
 import { handleNotionRequest } from './notion';
+import { handleReleaseRequest } from './releases';
 import { ensureBootstrapAdmin, ensureCloudSchema } from './schema';
 import type { D1DatabaseLike, WorkerEnv } from './types';
 
@@ -444,6 +445,17 @@ export async function handleApiRequest(request: Request, env: WorkerEnv): Promis
       authenticate: () => authenticateRequest(request, db, env),
     });
     if (driveResponse) return driveResponse;
+  }
+
+  // App Version & Build Releases Registry (/api/releases* + /api/admin/releases*)
+  if (path.startsWith('/api/releases') || path.startsWith('/api/admin/releases')) {
+    const relResponse = await handleReleaseRequest({
+      request,
+      db,
+      path,
+      authenticate: () => authenticateRequest(request, db, env),
+    });
+    if (relResponse) return relResponse;
   }
 
   // User Registration
