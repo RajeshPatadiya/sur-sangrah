@@ -619,6 +619,9 @@ export const googleDriveApi: DriveClient = {
     }
     try {
       const downloaded = await File.downloadFileAsync(mediaUrl, destFile, { headers, idempotent: true });
+      if (!downloaded.exists || (downloaded.size !== null && downloaded.size === 0)) {
+        throw new Error('Downloaded file was empty (0 bytes). Check Drive access or network and retry.');
+      }
       return downloaded.uri;
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Drive download failed';

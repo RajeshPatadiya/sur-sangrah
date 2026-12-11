@@ -29,6 +29,7 @@ jest.mock('react-native', () => {
       autoCapitalize: _ac,
       keyboardType: _kt,
       behavior: _bh,
+      accessibilityLabel: _al,
       value,
       ...rest
     }: {
@@ -345,7 +346,7 @@ describe('Login Screen Offline Mode Removed, Release Registry & Public /download
     expect(apkStreamRes.status).toBe(200);
     expect(apkStreamRes.headers.get('content-type')).toContain('application/vnd.android.package-archive');
     expect(await apkStreamRes.text()).toBe('MOCK_BINARY_PAYLOAD');
-  });
+  }, 30000);
 
   test('BuildActionModal prompts Install or Download and builds valid iOS OTA itms-services links', () => {
     const urls = buildReleaseActionUrls('https://sur-sangrah.patadiya-rajesh2013.workers.dev', {

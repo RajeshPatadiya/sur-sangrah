@@ -7,8 +7,33 @@ let cachedHtmlPromise: Promise<string> | null = null;
 async function loadAssetText(moduleId: number): Promise<string> {
   const asset = Asset.fromModule(moduleId);
   await asset.downloadAsync();
-  const uri = Platform.OS === 'web' ? asset.uri : asset.localUri || asset.uri;
-  return await readFileTextCrossPlatform(uri);
+  const candidates = Array.from(
+    new Set(
+      (Platform.OS === 'web'
+        ? [asset.uri, asset.localUri]
+        : [asset.localUri, asset.uri]
+      ).filter((u): u is string => Boolean(u && u.trim()))
+    )
+  );
+  let lastErr: unknown = null;
+  for (const uri of candidates) {
+    try {
+      const txt = await readFileTextCrossPlatform(uri);
+      if (txt && txt.length > 0) return txt;
+    } catch (err) {
+      lastErr = err;
+    }
+    try {
+      const res = await fetch(uri);
+      if (res.ok) {
+        const txt = await res.text();
+        if (txt && txt.length > 0) return txt;
+      }
+    } catch (err) {
+      lastErr = err;
+    }
+  }
+  throw lastErr instanceof Error ? lastErr : new Error('Unable to load bundled PDF.js engine asset.');
 }
 
 /**
@@ -112,6 +137,23 @@ export async function getPdfBookViewerHtml(initialPage: number, initialScale: nu
     <div id="tap-next" class="tap-zone"><div class="zone-pill">›</div></div>
     <div id="loader">Opening PDF Book...</div>
   </div>
+  <script>
+    if (typeof window.structuredClone !== 'function') {
+      window.structuredClone = function (val) {
+        if (val === null || typeof val !== 'object') return val;
+        if (val instanceof Uint8Array) return new Uint8Array(val);
+        if (val instanceof ArrayBuffer) return val.slice(0);
+        if (Array.isArray(val)) return val.map(window.structuredClone);
+        var out = {};
+        for (var k in val) {
+          if (Object.prototype.hasOwnProperty.call(val, k)) {
+            out[k] = window.structuredClone(val[k]);
+          }
+        }
+        return out;
+      };
+    }
+  </script>
   <script>${workerScript}</script>
   <script>${pdfScript}</script>
   <script>
@@ -125,6 +167,7 @@ export async function getPdfBookViewerHtml(initialPage: number, initialScale: nu
       var queuedPage = null;
       var lastFlipDir = 0;
       var base64Chunks = [];
+      var loadEpoch = 0;
 
       var canvas = document.getElementById('pdf-canvas');
       var ctx = canvas.getContext('2d');
@@ -141,6 +184,26 @@ export async function getPdfBookViewerHtml(initialPage: number, initialScale: nu
           window.parent.postMessage(msg, '*');
         }
       }
+
+      function failViewer(msg) {
+        var text = msg || 'Unable to display PDF.';
+        loader.classList.remove('hidden');
+        loader.textContent = text;
+        emit({ type: 'error', message: text });
+      }
+
+      window.addEventListener('error', function (ev) {
+        if (ev && ev.message && !pdfDoc) {
+          failViewer('PDF Reader error: ' + ev.message);
+        }
+      });
+      window.addEventListener('unhandledrejection', function (ev) {
+        var reason = ev && ev.reason;
+        var msg = reason && reason.message ? reason.message : String(reason || '');
+        if (msg && !pdfDoc) {
+          failViewer('PDF Reader error: ' + msg);
+        }
+      });
 
       function snapshotForFlip() {
         if (!canvas.width || !canvas.height) return false;
@@ -201,39 +264,121 @@ export async function getPdfBookViewerHtml(initialPage: number, initialScale: nu
         });
       }
 
-      function openPdfSource(sourceObj) {
-        loader.classList.remove('hidden');
-        loader.textContent = 'Opening PDF Book...';
-        if (window.pdfjsLib && window.pdfjsLib.GlobalWorkerOptions) {
-          window.pdfjsLib.GlobalWorkerOptions.workerSrc = '';
+      function hasPdfMagicHeader(bytes) {
+        if (!bytes || bytes.length < 5) return false;
+        var limit = Math.min(bytes.length - 4, 1024);
+        for (var i = 0; i <= limit; i++) {
+          if (
+            bytes[i] === 0x25 &&
+            bytes[i + 1] === 0x50 &&
+            bytes[i + 2] === 0x44 &&
+            bytes[i + 3] === 0x46 &&
+            bytes[i + 4] === 0x2d
+          ) {
+            return true;
+          }
         }
-        window.pdfjsLib.getDocument(sourceObj).promise.then(function (doc) {
-          pdfDoc = doc;
-          totalPages = doc.numPages;
-          currentPage = Math.max(1, Math.min(totalPages, currentPage));
-          emit({ type: 'loaded', numPages: totalPages });
-          renderPage(currentPage, 0);
-        }).catch(function (err) {
-          loader.textContent = 'Unable to open PDF: ' + (err && err.message ? err.message : String(err));
-          emit({ type: 'error', message: err && err.message ? err.message : String(err) });
-        });
+        return false;
       }
 
+      function openPdfSource(sourceObj) {
+        var myEpoch = ++loadEpoch;
+        loader.classList.remove('hidden');
+        loader.textContent = 'Opening PDF Book...';
+        try {
+          if (!window.pdfjsLib || !window.pdfjsLib.getDocument) {
+            failViewer('PDF rendering engine failed to initialize in WebView.');
+            return;
+          }
+          if (sourceObj && sourceObj.data) {
+            var bytes = sourceObj.data;
+            if (!bytes.length || !hasPdfMagicHeader(bytes)) {
+              failViewer('This file is empty or not a valid PDF document. Please re-download from Cloud or re-import.');
+              return;
+            }
+          }
+          if (window.pdfjsLib.GlobalWorkerOptions) {
+            window.pdfjsLib.GlobalWorkerOptions.workerSrc = '';
+          }
+          var opts = {};
+          for (var k in sourceObj) {
+            if (Object.prototype.hasOwnProperty.call(sourceObj, k)) opts[k] = sourceObj[k];
+          }
+          opts.disableAutoFetch = true;
+          opts.disableStream = true;
+          opts.isEvalSupported = false;
+
+          window.pdfjsLib.getDocument(opts).promise.then(function (doc) {
+            if (myEpoch !== loadEpoch) return;
+            pdfDoc = doc;
+            totalPages = doc.numPages;
+            currentPage = Math.max(1, Math.min(totalPages, currentPage));
+            loader.textContent = 'Rendering Page ' + currentPage + ' of ' + totalPages + '...';
+            emit({ type: 'loaded', numPages: totalPages });
+            renderPage(currentPage, 0);
+          }).catch(function (err) {
+            if (myEpoch !== loadEpoch) return;
+            failViewer('Unable to open PDF: ' + (err && err.message ? err.message : String(err)));
+          });
+        } catch (err) {
+          failViewer('Unable to open PDF: ' + (err && err.message ? err.message : String(err)));
+        }
+      }
+
+      window.__pingReady = function () {
+        emit({ type: 'ready' });
+      };
       window.__startPdfChunks = function () {
         base64Chunks = [];
+        loader.classList.remove('hidden');
+        loader.textContent = 'Loading PDF Book...';
       };
       window.__pushPdfChunk = function (chunk) {
-        base64Chunks.push(chunk);
+        if (typeof chunk === 'string' && chunk.length > 0) {
+          base64Chunks.push(chunk);
+        }
       };
       window.__finishPdfLoad = function (startPage) {
-        if (typeof startPage === 'number' && startPage >= 1) currentPage = startPage;
-        var b64 = base64Chunks.join('');
-        base64Chunks = [];
-        var binStr = atob(b64);
-        var len = binStr.length;
-        var bytes = new Uint8Array(len);
-        for (var i = 0; i < len; i++) bytes[i] = binStr.charCodeAt(i);
-        openPdfSource({ data: bytes });
+        try {
+          if (typeof startPage === 'number' && startPage >= 1) currentPage = startPage;
+          var rawB64 = base64Chunks.join('').replace(/\\s+/g, '');
+          base64Chunks = [];
+          if (!rawB64) {
+            failViewer('PDF file is empty or could not be read from device storage.');
+            return;
+          }
+          var binStr = atob(rawB64);
+          var len = binStr.length;
+          var bytes = new Uint8Array(len);
+          for (var i = 0; i < len; i++) bytes[i] = binStr.charCodeAt(i);
+          openPdfSource({ data: bytes });
+        } catch (err) {
+          base64Chunks = [];
+          failViewer('Unable to decode PDF data: ' + (err && err.message ? err.message : String(err)));
+        }
+      };
+      window.__loadPdfFileUrl = function (fileUrl, startPage) {
+        try {
+          if (typeof startPage === 'number' && startPage >= 1) currentPage = startPage;
+          loader.classList.remove('hidden');
+          loader.textContent = 'Opening PDF Book...';
+          var xhr = new XMLHttpRequest();
+          xhr.open('GET', fileUrl, true);
+          xhr.responseType = 'arraybuffer';
+          xhr.onload = function () {
+            if ((xhr.status === 0 || (xhr.status >= 200 && xhr.status < 300)) && xhr.response && xhr.response.byteLength > 0) {
+              openPdfSource({ data: new Uint8Array(xhr.response) });
+            } else {
+              emit({ type: 'needBase64Fallback', reason: 'xhr_status_' + xhr.status });
+            }
+          };
+          xhr.onerror = function () {
+            emit({ type: 'needBase64Fallback', reason: 'xhr_error' });
+          };
+          xhr.send();
+        } catch (err) {
+          emit({ type: 'needBase64Fallback', reason: err && err.message ? err.message : 'xhr_exception' });
+        }
       };
       window.__loadPdfUrl = function (url, startPage) {
         if (typeof startPage === 'number' && startPage >= 1) currentPage = startPage;
@@ -362,8 +507,8 @@ export async function getPdfBookViewerHtml(initialPage: number, initialScale: nu
         rows.sort(function (a, b) { return b.y - a.y; });
         return rows.map(function (row) {
           row.cells.sort(function (a, b) { return a.x - b.x; });
-          return row.cells.map(function (c) { return c.str; }).join(' ').replace(/\s+/g, ' ').trim();
-        }).filter(Boolean).join('\n');
+          return row.cells.map(function (c) { return c.str; }).join(' ').replace(/\\s+/g, ' ').trim();
+        }).filter(Boolean).join('\\n');
       }
 
       var tesseractLoadPromise = null;
@@ -475,7 +620,10 @@ export async function getPdfBookViewerHtml(initialPage: number, initialScale: nu
   </script>
 </body>
 </html>`;
-    })();
+    })().catch((err) => {
+      cachedHtmlPromise = null;
+      throw err;
+    });
   }
   return await cachedHtmlPromise;
 }

@@ -78,25 +78,33 @@ export default function PdfBooksLibraryScreen() {
       showNotice('Read-Only Package', 'Your current Access Package does not allow uploading new PDFs.');
       return;
     }
-    const res = await DocumentPicker.getDocumentAsync({
-      type: 'application/pdf',
-      copyToCacheDirectory: true,
-    });
-    if (res.canceled || res.assets.length === 0) return;
+    try {
+      const res = await DocumentPicker.getDocumentAsync({
+        type: 'application/pdf',
+        copyToCacheDirectory: true,
+      });
+      if (res.canceled || res.assets.length === 0) return;
 
-    const asset = res.assets[0];
-    const safeName = asset.name || `book_${Date.now()}.pdf`;
-    const stored = await copyPickedFileToAppStorage('pdf_books', `${Date.now()}_${safeName}`, asset.uri, asset.size);
+      const asset = res.assets[0];
+      const safeName = asset.name || `book_${Date.now()}.pdf`;
+      const stored = await copyPickedFileToAppStorage('pdf_books', `${Date.now()}_${safeName}`, asset.uri, asset.size);
+      if (!localFileExists(stored.uri)) {
+        throw new Error('Could not save PDF copy into app document storage.');
+      }
 
-    const title = safeName.replace(/\.pdf$/i, '');
-    await pdfRepo.createBook({
-      title,
-      fileName: safeName,
-      bookCategory: cat === 'All' ? 'Bhajan Books' : cat,
-      fileSizeBytes: stored.size,
-      localPath: stored.uri,
-    });
-    bumpRevision();
+      const title = safeName.replace(/\.pdf$/i, '');
+      const created = await pdfRepo.createBook({
+        title,
+        fileName: safeName,
+        bookCategory: cat === 'All' ? 'Bhajan Books' : cat,
+        fileSizeBytes: stored.size,
+        localPath: stored.uri,
+      });
+      bumpRevision();
+      router.push(`/pdf/${created.id}?page=1` as never);
+    } catch (err) {
+      showNotice('PDF Import Failed', err instanceof Error ? err.message : 'Unable to import selected PDF file.');
+    }
   };
 
   const loadDrivePdfListing = useCallback(async () => {

@@ -12,7 +12,7 @@ import {
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { router, useLocalSearchParams } from 'expo-router';
-import { getDocumentFileUri, localFileExists } from '@/utils/platformFile';
+import { deleteLocalFileIfExists, getDocumentFileUri, localFileExists } from '@/utils/platformFile';
 import { showNotice } from '@/utils/confirmDialog';
 import { AddToPerformanceModal } from '@/components/AddToPerformanceModal';
 import { PdfOcrImportModal } from '@/components/pdf/PdfOcrImportModal';
@@ -51,6 +51,8 @@ export default function PdfReaderScreen() {
   const [jumpModal, setJumpModal] = useState(false);
   const [jumpInput, setJumpInput] = useState(String(initialPage));
   const [streamedUri, setStreamedUri] = useState<string | null>(null);
+  const [readerError, setReaderError] = useState<string | null>(null);
+  const [viewerRetryKey, setViewerRetryKey] = useState(0);
   const autoStreamTriedRef = useRef(false);
 
   const cloudUser = useAuthStore((s) => s.user);
@@ -107,6 +109,8 @@ export default function PdfReaderScreen() {
       const destUri = getDocumentFileUri('pdf_books', `${book.id}.pdf`);
       const uri = await googleDriveApi.downloadFileToLocal(book.cloudFileId, destUri);
       setStreamedUri(uri);
+      setReaderError(null);
+      setViewerRetryKey((k) => k + 1);
       if (!streamOnly) {
         const updated = await pdfRepo.updateBook(book.id, { localPath: uri, isDownloaded: true });
         setBook(updated);
@@ -374,8 +378,66 @@ export default function PdfReaderScreen() {
               </View>
             ) : null}
           </View>
+        ) : readerError ? (
+          <View style={styles.offlinePrompt}>
+            <Ionicons name="alert-circle-outline" size={48} color={colors.danger} />
+            <Text style={{ color: colors.text, fontWeight: '700', fontSize: 17, marginTop: 12, textAlign: 'center' }}>
+              Could Not Open PDF Book
+            </Text>
+            <Text style={{ color: colors.textSecondary, textAlign: 'center', marginTop: 6, marginBottom: 16 }}>
+              {readerError}
+            </Text>
+            <View style={{ gap: 10, width: '100%', maxWidth: 320 }}>
+              <PrimaryButton
+                title="Retry Inbuilt Book Reader"
+                icon="refresh"
+                onPress={() => {
+                  setReaderError(null);
+                  setViewerRetryKey((k) => k + 1);
+                }}
+              />
+              {book.cloudFileId ? (
+                <PrimaryButton
+                  title={downloading ? 'Re-downloading...' : 'Clear Cache & Re-download'}
+                  icon="cloud-download"
+                  variant="secondary"
+                  disabled={downloading}
+                  onPress={async () => {
+                    if (book.localPath) {
+                      deleteLocalFileIfExists(book.localPath);
+                    }
+                    setReaderError(null);
+                    setStreamedUri(null);
+                    const updated = await pdfRepo.updateBook(book.id, { localPath: null, isDownloaded: false });
+                    setBook(updated);
+                    await handleDownloadForOffline(isDrmLocked, false);
+                  }}
+                />
+              ) : null}
+              {Platform.OS !== 'web' && !isDrmLocked ? (
+                <PrimaryButton
+                  title="Open in Device PDF Viewer"
+                  icon="open-outline"
+                  variant="outline"
+                  onPress={async () => {
+                    try {
+                      // eslint-disable-next-line @typescript-eslint/no-require-imports
+                      const { File } = require('expo-file-system') as typeof import('expo-file-system');
+                      await new File(activeUri).preview({ title: book.title, mimeType: 'application/pdf' });
+                    } catch (previewErr) {
+                      showNotice(
+                        'System Viewer Unavailable',
+                        previewErr instanceof Error ? previewErr.message : 'Unable to hand off PDF to device viewer.'
+                      );
+                    }
+                  }}
+                />
+              ) : null}
+            </View>
+          </View>
         ) : (
           <PdfViewer
+            key={`${book.id}_${viewerRetryKey}`}
             ref={pdfRef}
             uri={activeUri}
             page={currentPage}
@@ -391,6 +453,7 @@ export default function PdfReaderScreen() {
               }
             }}
             onLoadComplete={(numPages) => {
+              setReaderError(null);
               setTotalPages(numPages);
               pdfRepo.updateReadingProgress(book.id, currentPage, numPages).catch(() => undefined);
               if (currentPage > 1) {
@@ -409,7 +472,9 @@ export default function PdfReaderScreen() {
               }).catch(() => undefined);
             }}
             onError={(err) => {
-              showNotice('PDF Render Error', err.message || 'Unable to display PDF.');
+              const msg = err.message || 'Unable to display PDF.';
+              setReaderError(msg);
+              showNotice('PDF Render Error', msg);
             }}
             style={[styles.pdfCanvas, darkFilter ? { opacity: 0.88 } : null]}
           />

@@ -14,8 +14,35 @@ jest.mock('expo-file-system', () => ({
   Paths: { document: '/tmp/docs', cache: '/tmp/cache' },
   Directory: class {},
   File: class {
+    uri: string;
     exists = true;
+    size = 1024;
+    constructor(uri = '') {
+      this.uri = String(uri);
+    }
     delete() {}
+    async text() {
+      const fs = require('fs');
+      const path = require('path');
+      const clean = this.uri.replace(/^file:\/\//, '');
+      return fs.readFileSync(path.resolve(clean), 'utf8');
+    }
+  },
+}));
+jest.mock('expo-asset', () => ({
+  Asset: {
+    fromModule: (modId: unknown) => {
+      const path = require('path');
+      const target =
+        typeof modId === 'string' && modId.includes('worker')
+          ? path.resolve(__dirname, '../assets/pdfjs/pdf.worker.min.txt')
+          : path.resolve(__dirname, '../assets/pdfjs/pdf.min.txt');
+      return {
+        uri: target,
+        localUri: target,
+        downloadAsync: async () => undefined,
+      };
+    },
   },
 }));
 jest.mock('expo-audio', () => ({
@@ -225,4 +252,147 @@ describe('PDF OCR Bhajan Splitter, Master Saakhi Module & Harmonium Tuner', () =
     expect(audioPlayerService.getSnapshot().currentTrack?.id).toBe('t2');
     expect(audioPlayerService.getSnapshot().currentIndex).toBe(1);
   });
+
+  test('PDF Book Reader HTML runs cleanly in WebView VM without structuredClone and validates PDF bytes', async () => {
+    const fs = require('fs');
+    const path = require('path');
+    const vm = require('vm');
+    jest.doMock('../../../assets/pdfjs/pdf.worker.min.txt', () => 'pdf-worker-mock', { virtual: true });
+    jest.doMock('../../../assets/pdfjs/pdf.min.txt', () => 'pdf-main-mock', { virtual: true });
+
+    const workerSrc = fs.readFileSync(path.resolve(__dirname, '../assets/pdfjs/pdf.worker.min.txt'), 'utf8');
+    const mainSrc = fs.readFileSync(path.resolve(__dirname, '../assets/pdfjs/pdf.min.txt'), 'utf8');
+
+    const { getPdfBookViewerHtml } = require('@/components/pdf/pdfBookHtml') as typeof import('@/components/pdf/pdfBookHtml');
+    // Load via real file paths (Asset mock selects worker vs main by module path/mock)
+    expect(workerSrc.length).toBeGreaterThan(100000);
+    expect(mainSrc.length).toBeGreaterThan(100000);
+
+    const emitted: Record<string, unknown>[] = [];
+    const makeEl = () => ({
+      classList: {
+        _set: new Set<string>(),
+        add(c: string) { this._set.add(c); },
+        remove(c: string) { this._set.delete(c); },
+        toggle(c: string, force?: boolean) {
+          if (force) this._set.add(c);
+          else this._set.delete(c);
+        },
+      },
+      style: {} as Record<string, string>,
+      textContent: '',
+      width: 0,
+      height: 0,
+      offsetWidth: 100,
+      getContext: () => ({
+        drawImage: () => undefined,
+        save: () => undefined,
+        restore: () => undefined,
+        scale: () => undefined,
+        translate: () => undefined,
+        transform: () => undefined,
+        setTransform: () => undefined,
+        clearRect: () => undefined,
+        fillRect: () => undefined,
+      }),
+      addEventListener: () => undefined,
+      closest: () => null,
+    });
+
+    const elements = new Map<string, ReturnType<typeof makeEl>>();
+    const getEl = (id: string) => {
+      if (!elements.has(id)) elements.set(id, makeEl());
+      return elements.get(id)!;
+    };
+
+    const listeners: Record<string, ((...a: unknown[]) => void)[]> = {};
+    const ctx: Record<string, unknown> = {
+      ReactNativeWebView: {
+        postMessage: (raw: string) => {
+          emitted.push(JSON.parse(raw) as Record<string, unknown>);
+        },
+      },
+      document: {
+        currentScript: null,
+        body: { classList: makeEl().classList },
+        head: { appendChild: () => undefined },
+        getElementById: getEl,
+        createElement: makeEl,
+        addEventListener: (k: string, fn: (...a: unknown[]) => void) => {
+          listeners[k] = listeners[k] || [];
+          listeners[k].push(fn);
+        },
+      },
+      navigator: { userAgent: 'AndroidWebView' },
+      innerWidth: 412,
+      innerHeight: 892,
+      devicePixelRatio: 2,
+      atob: (b64: string) => Buffer.from(b64, 'base64').toString('binary'),
+      btoa: (bin: string) => Buffer.from(bin, 'binary').toString('base64'),
+      addEventListener: () => undefined,
+      setTimeout,
+      clearTimeout,
+      setInterval,
+      clearInterval,
+      URL,
+      TextDecoder,
+      TextEncoder,
+      Uint8Array,
+      ArrayBuffer,
+      Promise,
+      Blob,
+      MessageChannel,
+      console,
+      // Deliberately omit structuredClone to test polyfill on older iOS/Android WebViews
+      Worker: function () {
+        throw new Error('Fake worker fallback must be used instead of Web Worker');
+      },
+    };
+    ctx.window = ctx;
+    ctx.self = ctx;
+    ctx.globalThis = ctx;
+
+    // Extract inline scripts from HTML (using real worker + main scripts)
+    const html = await getPdfBookViewerHtml(1, 1.0, false);
+    expect(html).toContain('window.structuredClone');
+    expect(html).toContain('hasPdfMagicHeader');
+    expect(html).toContain('window.__pingReady');
+    expect(html).toContain('window.__loadPdfFileUrl');
+
+    // Run scripts in VM cleanly
+    vm.createContext(ctx);
+    const scriptMatches = Array.from(html.matchAll(/<script>([\s\S]*?)<\/script>/g));
+    expect(scriptMatches.length).toBeGreaterThanOrEqual(4);
+
+    vm.runInContext(scriptMatches[0][1], ctx); // structuredClone polyfill
+    expect(typeof ctx.structuredClone).toBe('function');
+
+    vm.runInContext(workerSrc, ctx);
+    vm.runInContext(mainSrc, ctx);
+    vm.runInContext(scriptMatches[3][1], ctx);
+
+    expect(emitted.some((m) => m.type === 'ready')).toBe(true);
+
+    // Invalid empty payload reports error cleanly instead of hanging at Opening PDF Book
+    (ctx.__startPdfChunks as () => void)();
+    (ctx.__finishPdfLoad as (p: number) => void)(1);
+    expect(emitted.some((m) => m.type === 'error' && String(m.message).includes('empty'))).toBe(true);
+
+    // Non-PDF bytes report invalid PDF instead of hanging
+    (ctx.__startPdfChunks as () => void)();
+    (ctx.__pushPdfChunk as (s: string) => void)(Buffer.from('<html>not pdf</html>').toString('base64'));
+    (ctx.__finishPdfLoad as (p: number) => void)(1);
+    expect(emitted.some((m) => m.type === 'error' && String(m.message).includes('not a valid PDF'))).toBe(true);
+
+    // Valid minimal PDF loads & reports numPages=1
+    const minimalPdf = Buffer.from(
+      '%PDF-1.0\n1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj 2 0 obj<</Type/Pages/Kids[3 0 R]/Count 1>>endobj 3 0 obj<</Type/Page/MediaBox[0 0 100 100]>>endobj\nxref\n0 4\n0000000000 65535 f\n0000000009 00000 n\n0000000052 00000 n\n0000000101 00000 n\ntrailer<</Size 4/Root 1 0 R>>\nstartxref\n153\n%%EOF'
+    );
+    (ctx.__startPdfChunks as () => void)();
+    (ctx.__pushPdfChunk as (s: string) => void)(minimalPdf.toString('base64'));
+    (ctx.__finishPdfLoad as (p: number) => void)(1);
+
+    await new Promise((r) => setTimeout(r, 150));
+    expect(emitted.some((m) => m.type === 'loaded' && m.numPages === 1)).toBe(true);
+  }, 30000);
 });

@@ -65,7 +65,10 @@ export function localFileExists(uri: string | null | undefined): boolean {
   try {
     // eslint-disable-next-line @typescript-eslint/no-require-imports
     const { File } = require('expo-file-system') as typeof import('expo-file-system');
-    return new File(uri).exists;
+    const f = new File(uri);
+    if (!f.exists) return false;
+    const sz = f.size;
+    return sz === null || sz === undefined || sz > 0;
   } catch {
     return false;
   }
@@ -111,8 +114,27 @@ export async function copyPickedFileToAppStorage(
     dir.create({ intermediates: true, idempotent: true });
   }
   const dest = new File(dir, safeFile);
-  await new File(sourceUri).copy(dest);
-  return { uri: dest.uri, size: knownSize ?? dest.size ?? 0 };
+  let copiedSize = 0;
+  try {
+    if (dest.exists) dest.delete();
+    await new File(sourceUri).copy(dest);
+    copiedSize = dest.size ?? 0;
+  } catch {
+    copiedSize = 0;
+  }
+  if (!dest.exists || copiedSize === 0) {
+    let bytes: Uint8Array;
+    try {
+      bytes = await new File(sourceUri).bytes();
+    } catch {
+      const resp = await fetch(sourceUri);
+      bytes = new Uint8Array(await resp.arrayBuffer());
+    }
+    dest.create({ intermediates: true, overwrite: true });
+    await dest.write(bytes);
+    copiedSize = bytes.byteLength;
+  }
+  return { uri: dest.uri, size: knownSize ?? copiedSize };
 }
 
 export function deleteLocalFileIfExists(uri: string | null | undefined): void {
