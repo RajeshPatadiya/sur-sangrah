@@ -19,6 +19,7 @@ import { AppHeader, Card, PrimaryButton, SearchInput, SectionTitle } from '@/com
 import { APP_CONFIG } from '@/config/appConfig';
 import { settingsRepo } from '@/db/repositories/settingsRepo';
 import { syncRepo, type SyncDashboardSummary } from '@/db/repositories/syncRepo';
+import { cloudApi } from '@/services/cloudApi';
 import { googleDriveApi, type DriveFileMeta } from '@/services/googleDriveApi';
 import {
   completeGoogleSignIn,
@@ -48,8 +49,10 @@ export function DriveSyncCenterContent({ mode }: DriveSyncCenterContentProps) {
   const settings = useAppStore((s) => s.settings);
   const currentUser = useAuthStore((s) => s.user);
   const globalSettings = useAuthStore((s) => s.globalSettings);
+  const refreshSession = useAuthStore((s) => s.refreshSession);
   const refreshSettings = useAppStore((s) => s.refreshSettings);
   const bumpRevision = useAppStore((s) => s.bumpRevision);
+  const masterDrive = globalSettings?.masterDrive ?? null;
 
   const isAdminPanel = mode === 'admin';
   const isAdminRole = currentUser?.role === 'admin';
@@ -72,6 +75,7 @@ export function DriveSyncCenterContent({ mode }: DriveSyncCenterContentProps) {
   const [manualToken, setManualToken] = useState('');
   const [connectingToken, setConnectingToken] = useState(false);
   const [hasDirectReadScope, setHasDirectReadScope] = useState(true);
+  const [serverOAuthConfigured, setServerOAuthConfigured] = useState(false);
   const [authNotice, setAuthNotice] = useState<string | null>(null);
   const [syncFeedback, setSyncFeedback] = useState<{
     tone: 'info' | 'success' | 'error';
@@ -96,13 +100,14 @@ export function DriveSyncCenterContent({ mode }: DriveSyncCenterContentProps) {
   );
 
   const load = useCallback(async () => {
-    const [acc, sum, flds, ops, confs, readScopeOk] = await Promise.all([
+    const [acc, sum, flds, ops, confs, readScopeOk, caps] = await Promise.all([
       syncRepo.getDriveAccount(),
       syncRepo.getDashboardSummary(),
       syncRepo.listDriveFolders(),
       syncRepo.listPendingOperations(),
       syncRepo.listConflicts(),
       hasDirectDriveReadScope(),
+      isAdminPanel ? cloudApi.adminGetDriveCapabilities().catch(() => null) : Promise.resolve(null),
     ]);
     setAccount(acc);
     setSummary(sum);
@@ -110,7 +115,10 @@ export function DriveSyncCenterContent({ mode }: DriveSyncCenterContentProps) {
     setPendingOps(ops);
     setConflicts(confs);
     setHasDirectReadScope(readScopeOk);
-  }, []);
+    if (caps) {
+      setServerOAuthConfigured(Boolean(caps.serverOAuthConfigured));
+    }
+  }, [isAdminPanel]);
 
   useEffect(() => {
     void Promise.resolve().then(load);
@@ -125,6 +133,7 @@ export function DriveSyncCenterContent({ mode }: DriveSyncCenterContentProps) {
           setAuthNotice(null);
           await enableBackgroundSyncSchedule();
           await syncEngine.runSyncNow().catch(() => undefined);
+          await refreshSession().catch(() => undefined);
           bumpRevision();
           await load();
           if (res.returnToPath && res.returnToPath.startsWith('/')) {
@@ -141,7 +150,7 @@ export function DriveSyncCenterContent({ mode }: DriveSyncCenterContentProps) {
         load().catch(() => undefined);
       }
     });
-  }, [load, bumpRevision]);
+  }, [load, bumpRevision, refreshSession]);
 
   useEffect(() => {
     if (Platform.OS === 'web') return;
@@ -164,6 +173,7 @@ export function DriveSyncCenterContent({ mode }: DriveSyncCenterContentProps) {
         .then(async () => {
           await enableBackgroundSyncSchedule();
           await syncEngine.runSyncNow().catch(() => undefined);
+          await refreshSession().catch(() => undefined);
           bumpRevision();
           load();
         })
@@ -171,10 +181,29 @@ export function DriveSyncCenterContent({ mode }: DriveSyncCenterContentProps) {
           showNotice('Google Sign-In Error', err instanceof Error ? err.message : 'Unable to sign in.');
         });
     }
-  }, [response, request?.codeVerifier, oauthRuntime.redirectUri, oauthRuntime.clientId, bumpRevision, load]);
+  }, [response, request?.codeVerifier, oauthRuntime.redirectUri, oauthRuntime.clientId, bumpRevision, load, refreshSession]);
 
   const handleConnect = async () => {
     setAuthNotice(null);
+    if (isAdminPanel && serverOAuthConfigured) {
+      try {
+        const returnUrl =
+          Platform.OS === 'web' && typeof window !== 'undefined'
+            ? `${window.location.origin}/admin-panel/drive`
+            : oauthRuntime.redirectUri;
+        const res = await cloudApi.adminGetDriveOAuthStartUrl(returnUrl);
+        if (Platform.OS === 'web' && typeof window !== 'undefined') {
+          window.location.assign(res.authUrl);
+          return;
+        }
+        await WebBrowser.openAuthSessionAsync(res.authUrl, returnUrl);
+        await refreshSession().catch(() => undefined);
+        await load();
+        return;
+      } catch {
+        // Fallback to client OAuth flow below
+      }
+    }
     if (!oauthRuntime.canUseBrowserOAuth) {
       if (oauthRuntime.blockReason?.includes('Expo Go')) {
         setTokenModal(true);
@@ -209,9 +238,10 @@ export function DriveSyncCenterContent({ mode }: DriveSyncCenterContentProps) {
       setManualToken('');
       await enableBackgroundSyncSchedule();
       await syncEngine.runSyncNow().catch(() => undefined);
+      await refreshSession().catch(() => undefined);
       bumpRevision();
       load();
-      showNotice('Connected', 'Google Drive connected successfully.');
+      showNotice('Connected', 'Google Drive connected & synced to Central Cloud for all devices.');
     } catch (err) {
       showNotice('Token Connection Failed', err instanceof Error ? err.message : 'Invalid token.');
     } finally {
@@ -279,6 +309,18 @@ export function DriveSyncCenterContent({ mode }: DriveSyncCenterContentProps) {
     val: boolean
   ) => {
     await settingsRepo.updateSettings({ [key]: val });
+    if (isAdminPanel) {
+      const cloudKeyMap = {
+        autoSyncEnabled: 'driveAutoSyncEnabled',
+        syncWifiOnly: 'driveSyncWifiOnly',
+        syncOnMobileData: 'driveSyncOnMobileData',
+        syncPaused: 'driveSyncPaused',
+      } as const;
+      await cloudApi
+        .adminUpdateMasterDriveConfig({ [cloudKeyMap[key]]: val })
+        .catch(() => undefined);
+      await refreshSession().catch(() => undefined);
+    }
     await refreshSettings();
   };
 
@@ -317,6 +359,9 @@ export function DriveSyncCenterContent({ mode }: DriveSyncCenterContentProps) {
             </View>
           </View>
           <View style={styles.folderStructureBox}>
+            <Text style={styles.folderLine}>
+              ☁️ Cloud Broadcast: {masterDrive?.connected ? `Connected (${masterDrive.email}) — Live for Android, iOS & Web` : 'Not connected in Cloud D1 yet'}
+            </Text>
             <Text style={styles.folderLine}>📁 {folderRootDisplay}/PDF Books — Inbuilt book reader catalog</Text>
             <Text style={styles.folderLine}>📁 {folderRootDisplay}/Posters/Poster Assets — Frames, Calligraphy & Clipart</Text>
             <Text style={styles.folderLine}>📁 {folderRootDisplay}/Taal Kit — Taal & Riyaz master audio/video loops</Text>
@@ -328,12 +373,34 @@ export function DriveSyncCenterContent({ mode }: DriveSyncCenterContentProps) {
 
       {!isAdminPanel && !canEditMasterConfig ? (
         <Card>
-          <Text style={{ color: colors.text, fontWeight: '800', fontSize: 14 }}>
-            Managed Master Cloud & Drive Sync
-          </Text>
-          <Text style={{ color: colors.textSecondary, fontSize: 12, marginTop: 4, lineHeight: 17 }}>
-            Your workspace receives shared PDF Books, Poster Assets, Taal Kit media & Raags from the Administrator&apos;s Master Drive configuration according to your SaaS plan ({describeStorageMode(settings)}). Custom folder overrides are currently restricted by Admin.
-          </Text>
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
+            <Ionicons
+              name={masterDrive?.connected || account ? 'cloud-done' : 'cloud-offline'}
+              size={24}
+              color={masterDrive?.connected || account ? colors.success : colors.textMuted}
+            />
+            <View style={{ flex: 1 }}>
+              <Text style={{ color: colors.text, fontWeight: '800', fontSize: 14 }}>
+                {masterDrive?.connected || account
+                  ? `Connected via Cloud Admin (${masterDrive?.email || account?.email})`
+                  : 'Managed Master Cloud & Drive Sync'}
+              </Text>
+              <Text style={{ color: colors.textSecondary, fontSize: 12, marginTop: 2, lineHeight: 17 }}>
+                {masterDrive?.connected || account
+                  ? `Admin connected Google Drive (${masterDrive?.rootFolderName || folderRootDisplay}). Shared PDF Books, Poster Assets, Taal Kit & Music sync automatically on Android, iOS & Web per your SaaS plan.`
+                  : `Your workspace receives shared catalogs from Admin configuration (${describeStorageMode(settings)}). Connect Drive in Admin Panel to make Drive files visible everywhere.`}
+              </Text>
+            </View>
+          </View>
+          {masterDrive?.connected || account ? (
+            <PrimaryButton
+              title={syncingState.isSyncing ? 'Syncing Master Data...' : 'Sync Master Drive & Cloud Now'}
+              icon="sync"
+              disabled={syncingState.isSyncing}
+              onPress={handleSyncNow}
+              style={{ marginTop: 12 }}
+            />
+          ) : null}
         </Card>
       ) : null}
 
@@ -397,6 +464,7 @@ export function DriveSyncCenterContent({ mode }: DriveSyncCenterContentProps) {
                     });
                     if (ok) {
                       await disconnectGoogleDrive();
+                      await refreshSession().catch(() => undefined);
                       load();
                     }
                   }}
@@ -620,9 +688,21 @@ export function DriveSyncCenterContent({ mode }: DriveSyncCenterContentProps) {
             variant="outline"
             style={{ marginTop: 8 }}
             onPress={async () => {
-              await settingsRepo.updateSettings({ driveRootFolderName: rootFolderName.trim() || 'Sur Sangrah' });
+              const nextRoot = rootFolderName.trim() || 'Sur Sangrah';
+              await settingsRepo.updateSettings({ driveRootFolderName: nextRoot });
+              if (isAdminPanel) {
+                await cloudApi
+                  .adminUpdateMasterDriveConfig({ rootFolderName: nextRoot })
+                  .catch(() => undefined);
+                await refreshSession().catch(() => undefined);
+              }
               await refreshSettings();
-              showNotice('Updated', 'Root Drive folder preference saved.');
+              showNotice(
+                'Updated',
+                isAdminPanel
+                  ? 'Master Drive root folder saved in Cloud D1 for all Android, iOS & Web apps.'
+                  : 'Root Drive folder preference saved.'
+              );
             }}
           />
           {folders.length > 0 ? (

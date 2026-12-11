@@ -914,6 +914,25 @@ export interface CloudUser {
   lastLoginAt: string | null;
 }
 
+export interface CloudMasterDriveStatus {
+  connected: boolean;
+  email: string;
+  displayName: string;
+  photoUrl: string | null;
+  rootFolderId: string | null;
+  rootFolderName: string;
+  quotaLimitBytes: number | null;
+  quotaUsedBytes: number | null;
+  hasDirectReadScope: boolean;
+  hasRefreshToken: boolean;
+  folderMap: Record<string, string>;
+  status: 'connected' | 'disconnected' | 'expired';
+  connectedAt: string | null;
+  lastSyncedAt: string | null;
+  tokenExpiresAt: string | null;
+  updatedAt: string;
+}
+
 export interface CloudGlobalSettings {
   id: string;
   appName: string;
@@ -931,6 +950,12 @@ export interface CloudGlobalSettings {
   defaultKeepScreenAwake?: boolean;
   defaultBackgroundAudio?: boolean;
   allowPerUserCustomStorage?: boolean;
+  driveRootFolderName?: string;
+  driveAutoSyncEnabled?: boolean;
+  driveSyncWifiOnly?: boolean;
+  driveSyncOnMobileData?: boolean;
+  driveSyncPaused?: boolean;
+  masterDrive?: CloudMasterDriveStatus | null;
   paidPlanFeatureHighlights?: string[];
   freePlanMaxLocalItems?: number;
   customThemeJson?: string;

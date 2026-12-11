@@ -5,8 +5,11 @@ import {
 } from '@/config/accessControl';
 import { setActiveUserContext } from '@/utils/activeUserContext';
 import { settingsRepo } from '@/db/repositories/settingsRepo';
+import { syncRepo } from '@/db/repositories/syncRepo';
 import { cloudApi, loadCachedSession, saveCachedSession } from '@/services/cloudApi';
-import { resolvePresetFromBackends, STORAGE_PRESETS } from '@/services/storageBackends/backendRegistry';
+import { getStoredTokens } from '@/services/googleDriveAuth';
+import { STORAGE_PRESETS } from '@/services/storageBackends/backendRegistry';
+import { nowIso } from '@/utils/id';
 import { useAppStore } from '@/stores/useAppStore';
 import type {
   AccessPackage,
@@ -47,11 +50,16 @@ interface AuthState {
   enableOfflineSetupBypass: () => void;
 }
 
-export async function applyCentralGlobalSettings(globalSettings: CloudGlobalSettings | null): Promise<void> {
+export async function applyCentralGlobalSettings(
+  globalSettings: CloudGlobalSettings | null,
+  currentUser?: CloudUser | null
+): Promise<void> {
   if (!globalSettings) return;
   try {
-    const current = await settingsRepo.getSettings();
     const preset = STORAGE_PRESETS.find((p) => p.id === globalSettings.defaultStorageMode);
+    const hasPersonalStorageOverride = Boolean(
+      globalSettings.allowPerUserCustomStorage && currentUser?.allowCustomStorage
+    );
     const patch: Parameters<typeof settingsRepo.updateSettings>[0] = {
       appName: globalSettings.appName,
       themeMode: globalSettings.defaultThemeMode,
@@ -72,20 +80,67 @@ export async function applyCentralGlobalSettings(globalSettings: CloudGlobalSett
         : {}),
     };
 
-    const currentPreset = resolvePresetFromBackends(
-      current.mediaStorageBackend,
-      current.structuredDatabaseBackend
-    );
-    if (
-      preset &&
-      (currentPreset === 'google_drive_only' || currentPreset === 'central_cloud_only') &&
-      globalSettings.defaultStorageMode.includes('central_cloud')
-    ) {
-      patch.mediaStorageBackend = preset.mediaBackend;
-      patch.structuredDatabaseBackend = preset.dbBackend;
+    if (!hasPersonalStorageOverride) {
+      if (preset) {
+        patch.mediaStorageBackend = preset.mediaBackend;
+        patch.structuredDatabaseBackend = preset.dbBackend;
+      }
+      if (globalSettings.driveRootFolderName) {
+        patch.driveRootFolderName = globalSettings.driveRootFolderName;
+      }
+      if (globalSettings.driveAutoSyncEnabled !== undefined) {
+        patch.autoSyncEnabled = globalSettings.driveAutoSyncEnabled;
+      }
+      if (globalSettings.driveSyncWifiOnly !== undefined) {
+        patch.syncWifiOnly = globalSettings.driveSyncWifiOnly;
+      }
+      if (globalSettings.driveSyncOnMobileData !== undefined) {
+        patch.syncOnMobileData = globalSettings.driveSyncOnMobileData;
+      }
+      if (globalSettings.driveSyncPaused !== undefined) {
+        patch.syncPaused = globalSettings.driveSyncPaused;
+      }
     }
 
-    await settingsRepo.updateSettings(patch);
+    try {
+      await settingsRepo.updateSettings(patch);
+    } catch {
+      // Ignore settings update when settings seed row not yet created
+    }
+
+    // Hydrate Admin's cloud Master Google Drive status into local SQLite so Android/iOS/Web show Connected
+    const localTokens = await getStoredTokens().catch(() => null);
+    const md = globalSettings.masterDrive;
+    if (!hasPersonalStorageOverride && (!localTokens || (currentUser?.role === 'admin' && md?.connected))) {
+      const existingAcc = await syncRepo.getDriveAccount().catch(() => null);
+      if (md?.connected) {
+        await syncRepo.upsertDriveAccount({
+          id: existingAcc && localTokens ? existingAcc.id : 'master-cloud-drive',
+          email: md.email || existingAcc?.email || 'cloud-master-drive',
+          displayName: md.displayName || md.email || 'Master Google Drive',
+          photoUrl: md.photoUrl ?? null,
+          connectedAt: md.connectedAt || existingAcc?.connectedAt || nowIso(),
+          rootFolderId: md.rootFolderId ?? existingAcc?.rootFolderId ?? null,
+          quotaLimitBytes: md.quotaLimitBytes ?? existingAcc?.quotaLimitBytes ?? null,
+          quotaUsedBytes: md.quotaUsedBytes ?? existingAcc?.quotaUsedBytes ?? null,
+          lastSyncedAt: md.lastSyncedAt ?? existingAcc?.lastSyncedAt ?? null,
+        });
+        for (const [logicalKey, cloudFolderId] of Object.entries(md.folderMap || {})) {
+          if (!cloudFolderId) continue;
+          const parts = logicalKey.split('.');
+          await syncRepo.saveDriveFolder({
+            logicalKey,
+            folderName: parts[parts.length - 1] || logicalKey,
+            parentLogicalKey: parts.length > 1 ? parts[0] : logicalKey === 'root' ? null : 'root',
+            cloudFolderId,
+            updatedAt: md.updatedAt || nowIso(),
+          });
+        }
+      } else if (existingAcc?.id === 'master-cloud-drive') {
+        await syncRepo.disconnectDriveAccount();
+      }
+    }
+
     await useAppStore.getState().refreshSettings();
   } catch {
     // Ignore when local DB not yet initialized
@@ -124,7 +179,8 @@ export const useAuthStore = create<AuthState>((set, get) => ({
         globalSettings: boot.globalSettings ?? get().globalSettings,
       });
       if (boot.globalSettings) {
-        await applyCentralGlobalSettings(boot.globalSettings);
+        setActiveUserContext({ user: get().user, globalSettings: boot.globalSettings });
+        await applyCentralGlobalSettings(boot.globalSettings, get().user);
       }
 
       if (boot.cloudConfigured && cached?.token) {
@@ -138,13 +194,13 @@ export const useAuthStore = create<AuthState>((set, get) => ({
             globalSettings: me.globalSettings,
           };
           await saveCachedSession(nextSession);
-          await applyCentralGlobalSettings(me.globalSettings);
           setActiveUserContext({
             user: me.user,
             accessPackage: me.accessPackage,
             effectivePermissions: me.effectivePermissions,
             globalSettings: me.globalSettings,
           });
+          await applyCentralGlobalSettings(me.globalSettings, me.user);
           set({
             user: me.user,
             accessPackage: me.accessPackage,
@@ -181,13 +237,13 @@ export const useAuthStore = create<AuthState>((set, get) => ({
   login: async (identifier, password, source = 'end_user_app') => {
     const session = await cloudApi.login(identifier, password, source);
     await saveCachedSession(session);
-    await applyCentralGlobalSettings(session.globalSettings);
     setActiveUserContext({
       user: session.user,
       accessPackage: session.accessPackage,
       effectivePermissions: session.effectivePermissions,
       globalSettings: session.globalSettings,
     });
+    await applyCentralGlobalSettings(session.globalSettings, session.user);
     set({
       cloudConfigured: true,
       cloudReachable: true,
@@ -205,13 +261,13 @@ export const useAuthStore = create<AuthState>((set, get) => ({
   register: async (params) => {
     const session = await cloudApi.register(params);
     await saveCachedSession(session);
-    await applyCentralGlobalSettings(session.globalSettings);
     setActiveUserContext({
       user: session.user,
       accessPackage: session.accessPackage,
       effectivePermissions: session.effectivePermissions,
       globalSettings: session.globalSettings,
     });
+    await applyCentralGlobalSettings(session.globalSettings, session.user);
     set({
       cloudConfigured: true,
       cloudReachable: true,
@@ -241,13 +297,13 @@ export const useAuthStore = create<AuthState>((set, get) => ({
       globalSettings: me.globalSettings,
     };
     await saveCachedSession(nextSession);
-    await applyCentralGlobalSettings(me.globalSettings);
     setActiveUserContext({
       user: me.user,
       accessPackage: me.accessPackage,
       effectivePermissions: me.effectivePermissions,
       globalSettings: me.globalSettings,
     });
+    await applyCentralGlobalSettings(me.globalSettings, me.user);
     set({
       cloudConfigured: true,
       cloudReachable: true,

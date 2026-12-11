@@ -1,11 +1,26 @@
 import { Platform } from 'react-native';
 import { DEFAULT_DRIVE_STRUCTURE, type DriveFolderConfig } from '@/config/appConfig';
 import { syncRepo } from '@/db/repositories/syncRepo';
+import { resolveCloudApiBaseUrl } from '@/services/cloudApi';
+import { SECURE_KEY_CLOUD_AUTH_TOKEN } from '@/services/storageBackends/centralCloudAdapter';
+import { getActiveGlobalSettings, getActiveUser } from '@/utils/activeUserContext';
 import { nowIso } from '@/utils/id';
-import { getValidAccessToken } from './googleDriveAuth';
+import { readFileBytesCrossPlatform } from '@/utils/platformFile';
+import { getSecureItem } from '@/utils/secureStorage';
+import { canUseCloudMasterDriveRelay, getValidAccessToken } from './googleDriveAuth';
 
 const DRIVE_API = 'https://www.googleapis.com/drive/v3';
 const DRIVE_UPLOAD_API = 'https://www.googleapis.com/upload/drive/v3';
+
+function uint8ToBase64(bytes: Uint8Array): string {
+  let binary = '';
+  const chunkSize = 0x8000;
+  for (let i = 0; i < bytes.length; i += chunkSize) {
+    binary += String.fromCharCode(...bytes.subarray(i, i + chunkSize));
+  }
+  if (typeof btoa === 'function') return btoa(binary);
+  return Buffer.from(bytes).toString('base64');
+}
 
 export class DriveAccessScopeError extends Error {
   readonly fileId: string;
@@ -75,13 +90,37 @@ export interface DriveClient {
   refreshQuota(): Promise<{ limit: number | null; usage: number | null }>;
 }
 
-async function authHeaders(extra?: Record<string, string>): Promise<Record<string, string>> {
+type DriveExecutionMode =
+  | { mode: 'direct'; token: string }
+  | { mode: 'relay'; baseUrl: string; cloudToken: string };
+
+async function resolveDriveExecutionMode(): Promise<DriveExecutionMode> {
   const token = await getValidAccessToken();
-  if (!token) {
-    throw new Error('Google Drive is not connected or session expired. Please reconnect your Google account.');
+  if (token) {
+    return { mode: 'direct', token };
+  }
+  if (await canUseCloudMasterDriveRelay()) {
+    const cloudToken = await getSecureItem(SECURE_KEY_CLOUD_AUTH_TOKEN, 'session');
+    const baseUrl = await resolveCloudApiBaseUrl();
+    if (cloudToken && baseUrl) {
+      return { mode: 'relay', baseUrl, cloudToken };
+    }
+  }
+  throw new Error(
+    'Google Drive is not connected or session expired. Connect Google Drive in Admin Panel -> Drive & Sync.'
+  );
+}
+
+async function authHeaders(extra?: Record<string, string>): Promise<Record<string, string>> {
+  const exec = await resolveDriveExecutionMode();
+  if (exec.mode === 'relay') {
+    return {
+      Authorization: `Bearer ${exec.cloudToken}`,
+      ...extra,
+    };
   }
   return {
-    Authorization: `Bearer ${token}`,
+    Authorization: `Bearer ${exec.token}`,
     ...extra,
   };
 }
@@ -126,6 +165,69 @@ async function ensureFolder(name: string, parentId?: string): Promise<string> {
 
 export const googleDriveApi: DriveClient = {
   async ensureFolderStructure(config: DriveFolderConfig = DEFAULT_DRIVE_STRUCTURE): Promise<Record<string, string>> {
+    const exec = await resolveDriveExecutionMode();
+    if (exec.mode === 'relay') {
+      const user = getActiveUser();
+      if (user?.role === 'admin') {
+        const res = await fetch(`${exec.baseUrl}/api/cloud/drive/folders/ensure`, {
+          method: 'POST',
+          headers: {
+            Authorization: `Bearer ${exec.cloudToken}`,
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify({ config }),
+        });
+        const data = (await res.json().catch(() => ({}))) as {
+          rootFolderId?: string;
+          folderMap?: Record<string, string>;
+          error?: string;
+        };
+        if (!res.ok) throw new Error(data.error || `Failed to ensure Master Drive folders (${res.status})`);
+        const map = data.folderMap || {};
+        for (const [logicalKey, cloudFolderId] of Object.entries(map)) {
+          if (!cloudFolderId) continue;
+          const parts = logicalKey.split('.');
+          await syncRepo.saveDriveFolder({
+            logicalKey,
+            folderName: parts[parts.length - 1] || logicalKey,
+            parentLogicalKey: parts.length > 1 ? parts[0] : logicalKey === 'root' ? null : 'root',
+            cloudFolderId,
+            updatedAt: nowIso(),
+          });
+        }
+        return map;
+      }
+
+      // Non-admin end users consume the Admin's already-created Master Drive folder tree read-only
+      let map = { ...(getActiveGlobalSettings()?.masterDrive?.folderMap || {}) };
+      if (Object.keys(map).length === 0) {
+        const statusRes = await fetch(`${exec.baseUrl}/api/cloud/drive/status`, {
+          headers: { Authorization: `Bearer ${exec.cloudToken}` },
+        }).catch(() => null);
+        if (statusRes?.ok) {
+          const st = (await statusRes.json()) as { masterDrive?: { folderMap?: Record<string, string> } };
+          map = { ...(st.masterDrive?.folderMap || {}) };
+        }
+      }
+      if (Object.keys(map).length === 0) {
+        const saved = await syncRepo.listDriveFolders().catch(() => []);
+        for (const f of saved) map[f.logicalKey] = f.cloudFolderId;
+      } else {
+        for (const [logicalKey, cloudFolderId] of Object.entries(map)) {
+          if (!cloudFolderId) continue;
+          const parts = logicalKey.split('.');
+          await syncRepo.saveDriveFolder({
+            logicalKey,
+            folderName: parts[parts.length - 1] || logicalKey,
+            parentLogicalKey: parts.length > 1 ? parts[0] : logicalKey === 'root' ? null : 'root',
+            cloudFolderId,
+            updatedAt: nowIso(),
+          });
+        }
+      }
+      return map;
+    }
+
     const map: Record<string, string> = {};
     const saveMapping = async (logicalKey: string, folderName: string, parentLogicalKey: string | null, cloudFolderId: string) => {
       map[logicalKey] = cloudFolderId;
@@ -235,10 +337,45 @@ export const googleDriveApi: DriveClient = {
       await saveMapping(key, name, 'taalKit', await ensureFolder(name, taalKitId));
     }
 
+    if (getActiveUser()?.role === 'admin') {
+      const baseUrl = await resolveCloudApiBaseUrl().catch(() => '');
+      const cloudToken = await getSecureItem(SECURE_KEY_CLOUD_AUTH_TOKEN, 'session').catch(() => null);
+      if (baseUrl && cloudToken) {
+        await fetch(`${baseUrl}/api/admin/drive/config`, {
+          method: 'PATCH',
+          headers: {
+            Authorization: `Bearer ${cloudToken}`,
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify({
+            rootFolderId: rootId,
+            rootFolderName: config.rootName,
+            folderMap: map,
+          }),
+        }).catch(() => undefined);
+      }
+    }
+
     return map;
   },
 
   async uploadJsonRecord({ folderId, fileName, data, existingFileId, appProperties }) {
+    const exec = await resolveDriveExecutionMode();
+    if (exec.mode === 'relay') {
+      const res = await fetch(`${exec.baseUrl}/api/cloud/drive/files/upload-json`, {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${exec.cloudToken}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({ folderId, fileName, data, existingFileId, appProperties }),
+      });
+      const json = (await res.json().catch(() => ({}))) as { file?: DriveFileMeta; error?: string };
+      if (!res.ok || !json.file) {
+        throw new Error(json.error || `Cloud Drive JSON upload failed (${res.status})`);
+      }
+      return json.file;
+    }
     const boundary = `sur_sangrah_${Date.now()}`;
     const metadata: Record<string, unknown> = {
       name: fileName,
@@ -285,6 +422,26 @@ export const googleDriveApi: DriveClient = {
     onSessionUri,
     onProgress,
   }) {
+    const exec = await resolveDriveExecutionMode();
+    if (exec.mode === 'relay') {
+      const bytes = await readFileBytesCrossPlatform(localFilePath);
+      const base64Data = uint8ToBase64(bytes);
+      const res = await fetch(`${exec.baseUrl}/api/cloud/drive/files/upload-media`, {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${exec.cloudToken}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({ folderId, fileName, mimeType, base64Data, existingFileId }),
+      });
+      const json = (await res.json().catch(() => ({}))) as { file?: DriveFileMeta; error?: string };
+      if (!res.ok || !json.file) {
+        throw new Error(json.error || `Cloud Drive media upload failed (${res.status})`);
+      }
+      if (onProgress) await onProgress(bytes.byteLength, bytes.byteLength);
+      return json.file;
+    }
+
     if (Platform.OS === 'web') {
       const blobRes = await fetch(localFilePath);
       const blob = await blobRes.blob();
@@ -413,15 +570,24 @@ export const googleDriveApi: DriveClient = {
   },
 
   async downloadFileToLocal(fileId: string, destinationPath: string): Promise<string> {
-    const headers = await authHeaders();
+    const exec = await resolveDriveExecutionMode();
+    const mediaUrl =
+      exec.mode === 'relay'
+        ? `${exec.baseUrl}/api/cloud/drive/files/${encodeURIComponent(fileId)}/content`
+        : `${DRIVE_API}/files/${fileId}?alt=media`;
+    const headers = {
+      Authorization: `Bearer ${exec.mode === 'relay' ? exec.cloudToken : exec.token}`,
+    };
+
     if (Platform.OS === 'web') {
-      const res = await fetch(`${DRIVE_API}/files/${fileId}?alt=media`, { headers });
+      const res = await fetch(mediaUrl, { headers });
       if (!res.ok) {
         let detail = `Drive download failed (${res.status})`;
         try {
           const text = await res.text();
-          const parsed = JSON.parse(text) as { error?: { message?: string } };
-          if (parsed?.error?.message) detail = parsed.error.message;
+          const parsed = JSON.parse(text) as { error?: { message?: string } | string };
+          if (typeof parsed?.error === 'string') detail = parsed.error;
+          else if (parsed?.error?.message) detail = parsed.error.message;
         } catch {
           // keep fallback detail
         }
@@ -452,11 +618,7 @@ export const googleDriveApi: DriveClient = {
       destFile.parentDirectory.create({ intermediates: true, idempotent: true });
     }
     try {
-      const downloaded = await File.downloadFileAsync(
-        `${DRIVE_API}/files/${fileId}?alt=media`,
-        destFile,
-        { headers, idempotent: true }
-      );
+      const downloaded = await File.downloadFileAsync(mediaUrl, destFile, { headers, idempotent: true });
       return downloaded.uri;
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Drive download failed';
@@ -471,6 +633,16 @@ export const googleDriveApi: DriveClient = {
   },
 
   async getFileMetadata(fileId: string): Promise<DriveFileMeta> {
+    const exec = await resolveDriveExecutionMode();
+    if (exec.mode === 'relay') {
+      const res = await fetch(
+        `${exec.baseUrl}/api/cloud/drive/files/${encodeURIComponent(fileId)}/meta`,
+        { headers: { Authorization: `Bearer ${exec.cloudToken}` } }
+      );
+      const data = (await res.json().catch(() => ({}))) as { file?: DriveFileMeta; error?: string };
+      if (!res.ok || !data.file) throw new Error(data.error || `Failed to fetch Drive metadata (${res.status})`);
+      return data.file;
+    }
     const headers = await authHeaders();
     const res = await fetch(
       `${DRIVE_API}/files/${fileId}?fields=id,name,mimeType,size,modifiedTime,headRevisionId,parents,appProperties`,
@@ -481,6 +653,15 @@ export const googleDriveApi: DriveClient = {
   },
 
   async downloadJsonFile<T>(fileId: string): Promise<T> {
+    const exec = await resolveDriveExecutionMode();
+    if (exec.mode === 'relay') {
+      const res = await fetch(
+        `${exec.baseUrl}/api/cloud/drive/files/${encodeURIComponent(fileId)}/content`,
+        { headers: { Authorization: `Bearer ${exec.cloudToken}` } }
+      );
+      if (!res.ok) throw new Error(`Failed to download JSON (${res.status})`);
+      return (await res.json()) as T;
+    }
     const headers = await authHeaders();
     const res = await fetch(`${DRIVE_API}/files/${fileId}?alt=media`, { headers });
     if (!res.ok) throw new Error(`Failed to download JSON (${res.status})`);
@@ -488,6 +669,16 @@ export const googleDriveApi: DriveClient = {
   },
 
   async listFilesInFolder(folderId: string): Promise<DriveFileMeta[]> {
+    const exec = await resolveDriveExecutionMode();
+    if (exec.mode === 'relay') {
+      const res = await fetch(
+        `${exec.baseUrl}/api/cloud/drive/folder-files?folderId=${encodeURIComponent(folderId)}`,
+        { headers: { Authorization: `Bearer ${exec.cloudToken}` } }
+      );
+      const data = (await res.json().catch(() => ({}))) as { files?: DriveFileMeta[]; error?: string };
+      if (!res.ok) throw new Error(data.error || `Failed to list Drive folder (${res.status})`);
+      return data.files ?? [];
+    }
     const headers = await authHeaders();
     const q = `'${folderId}' in parents and trashed = false`;
     const res = await fetch(
@@ -500,6 +691,16 @@ export const googleDriveApi: DriveClient = {
   },
 
   async searchFiles(query: string): Promise<DriveFileMeta[]> {
+    const exec = await resolveDriveExecutionMode();
+    if (exec.mode === 'relay') {
+      const res = await fetch(
+        `${exec.baseUrl}/api/cloud/drive/search?q=${encodeURIComponent(query)}`,
+        { headers: { Authorization: `Bearer ${exec.cloudToken}` } }
+      );
+      const data = (await res.json().catch(() => ({}))) as { files?: DriveFileMeta[]; error?: string };
+      if (!res.ok) throw new Error(data.error || `Drive search failed (${res.status})`);
+      return data.files ?? [];
+    }
     const headers = await authHeaders();
     const trimmed = query.trim();
     const lower = trimmed.toLowerCase();
@@ -526,6 +727,23 @@ export const googleDriveApi: DriveClient = {
   },
 
   async renameOrMoveFile(fileId, opts) {
+    const exec = await resolveDriveExecutionMode();
+    if (exec.mode === 'relay') {
+      const res = await fetch(
+        `${exec.baseUrl}/api/cloud/drive/files/${encodeURIComponent(fileId)}`,
+        {
+          method: 'PATCH',
+          headers: {
+            Authorization: `Bearer ${exec.cloudToken}`,
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify(opts),
+        }
+      );
+      const data = (await res.json().catch(() => ({}))) as { file?: DriveFileMeta; error?: string };
+      if (!res.ok || !data.file) throw new Error(data.error || `Drive rename/move failed (${res.status})`);
+      return data.file;
+    }
     const headers = await authHeaders({ 'Content-Type': 'application/json' });
     const params = new URLSearchParams({
       fields: 'id,name,mimeType,size,modifiedTime,headRevisionId,parents',
@@ -543,6 +761,18 @@ export const googleDriveApi: DriveClient = {
   },
 
   async deleteFile(fileId: string): Promise<void> {
+    const exec = await resolveDriveExecutionMode();
+    if (exec.mode === 'relay') {
+      const res = await fetch(
+        `${exec.baseUrl}/api/cloud/drive/files/${encodeURIComponent(fileId)}`,
+        {
+          method: 'DELETE',
+          headers: { Authorization: `Bearer ${exec.cloudToken}` },
+        }
+      );
+      if (!res.ok && res.status !== 404) throw new Error(`Drive delete failed (${res.status})`);
+      return;
+    }
     const headers = await authHeaders({ 'Content-Type': 'application/json' });
     const res = await fetch(`${DRIVE_API}/files/${fileId}`, {
       method: 'PATCH',
@@ -555,6 +785,16 @@ export const googleDriveApi: DriveClient = {
   },
 
   async listRevisions(fileId: string): Promise<DriveRevisionMeta[]> {
+    const exec = await resolveDriveExecutionMode();
+    if (exec.mode === 'relay') {
+      const res = await fetch(
+        `${exec.baseUrl}/api/cloud/drive/files/${encodeURIComponent(fileId)}/revisions`,
+        { headers: { Authorization: `Bearer ${exec.cloudToken}` } }
+      );
+      if (!res.ok) return [];
+      const data = (await res.json().catch(() => ({}))) as { revisions?: DriveRevisionMeta[] };
+      return data.revisions ?? [];
+    }
     const headers = await authHeaders();
     const res = await fetch(
       `${DRIVE_API}/files/${fileId}/revisions?fields=revisions(id,modifiedTime,size,keepForever)`,
@@ -566,6 +806,16 @@ export const googleDriveApi: DriveClient = {
   },
 
   async downloadRevisionJson<T>(fileId: string, revisionId: string): Promise<T> {
+    const exec = await resolveDriveExecutionMode();
+    if (exec.mode === 'relay') {
+      const res = await fetch(
+        `${exec.baseUrl}/api/cloud/drive/files/${encodeURIComponent(fileId)}/revisions/${encodeURIComponent(revisionId)}`,
+        { headers: { Authorization: `Bearer ${exec.cloudToken}` } }
+      );
+      const json = (await res.json().catch(() => ({}))) as { data?: T; error?: string };
+      if (!res.ok || json.data === undefined) throw new Error(json.error || `Failed to fetch revision (${res.status})`);
+      return json.data;
+    }
     const headers = await authHeaders();
     const res = await fetch(`${DRIVE_API}/files/${fileId}/revisions/${revisionId}?alt=media`, { headers });
     if (!res.ok) throw new Error(`Failed to fetch revision (${res.status})`);
@@ -573,6 +823,21 @@ export const googleDriveApi: DriveClient = {
   },
 
   async refreshQuota(): Promise<{ limit: number | null; usage: number | null }> {
+    const exec = await resolveDriveExecutionMode();
+    if (exec.mode === 'relay') {
+      const res = await fetch(`${exec.baseUrl}/api/cloud/drive/quota`, {
+        headers: { Authorization: `Bearer ${exec.cloudToken}` },
+      });
+      if (!res.ok) return { limit: null, usage: null };
+      const data = (await res.json().catch(() => ({}))) as { limit?: number | null; usage?: number | null };
+      const limit = data.limit ?? null;
+      const usage = data.usage ?? null;
+      const acc = await syncRepo.getDriveAccount();
+      if (acc) {
+        await syncRepo.upsertDriveAccount({ ...acc, quotaLimitBytes: limit, quotaUsedBytes: usage });
+      }
+      return { limit, usage };
+    }
     const headers = await authHeaders();
     const res = await fetch(`${DRIVE_API}/about?fields=storageQuota`, { headers });
     if (!res.ok) return { limit: null, usage: null };

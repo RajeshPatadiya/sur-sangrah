@@ -17,7 +17,9 @@ import {
 import type { RecordEntityType, SyncConflict, SyncOperation } from '@/types/models';
 import { safeJsonParse } from '@/utils/format';
 import { computeChecksum, generateUUID, nowIso } from '@/utils/id';
+import { cloudApi } from './cloudApi';
 import { googleDriveApi, type DriveClient } from './googleDriveApi';
+import { getStoredTokens } from './googleDriveAuth';
 import { createRemoteDatabaseAdapter } from './storageBackends/backendRegistry';
 import type { RemoteDatabaseAdapter } from './storageBackends/types';
 
@@ -318,6 +320,8 @@ class SyncEngine {
     }
 
     const activeDriveSync = Boolean(needsDrive && account);
+    const hasLocalGoogleToken = Boolean(await getStoredTokens().catch(() => null));
+    const canWriteDrive = !authUser || authUser.role === 'admin' || hasLocalGoogleToken;
 
     if (!options?.bypassNetworkCheck) {
       const eligibility = await this.checkNetworkEligibility();
@@ -360,7 +364,9 @@ class SyncEngine {
         );
         folderConfig.rootName = settings.driveRootFolderName || folderConfig.rootName;
         folderMap = await this.driveClient.ensureFolderStructure(folderConfig);
-        await this.enqueueMissingLocalMediaOps();
+        if (canWriteDrive) {
+          await this.enqueueMissingLocalMediaOps();
+        }
       }
 
       const pendingOps = await syncRepo.listPendingOperations();
@@ -417,8 +423,8 @@ class SyncEngine {
 
         try {
           const outcome = await this.processOperation(op, folderMap, {
-            useDriveMedia: activeDriveSync && useDriveMedia,
-            useDriveBackupJson: activeDriveSync,
+            useDriveMedia: activeDriveSync && useDriveMedia && canWriteDrive,
+            useDriveBackupJson: activeDriveSync && canWriteDrive,
             dbBackend,
             remoteAdapter,
           });
@@ -471,8 +477,10 @@ class SyncEngine {
         conflictCount += pulled.conflicts;
         completedSteps = Math.max(completedSteps, total - remoteDbSteps);
 
-        // Also persist App Settings & full Backup JSON into Google Drive in Drive/Hybrid mode
-        await this.syncSettingsAndBackupToDrive(folderMap, settings).catch(() => undefined);
+        // Also persist App Settings & full Backup JSON into Google Drive when Admin / Drive writer is active
+        if (canWriteDrive) {
+          await this.syncSettingsAndBackupToDrive(folderMap, settings).catch(() => undefined);
+        }
       }
 
       if (remoteAdapter) {
@@ -494,8 +502,12 @@ class SyncEngine {
       }
 
       if (activeDriveSync && account) {
+        const syncedTs = nowIso();
         await this.driveClient.refreshQuota().catch(() => undefined);
-        await syncRepo.upsertDriveAccount({ ...account, lastSyncedAt: nowIso() });
+        await syncRepo.upsertDriveAccount({ ...account, lastSyncedAt: syncedTs });
+        if (authUser?.role === 'admin') {
+          await cloudApi.adminUpdateMasterDriveConfig({ lastSyncedAt: syncedTs }).catch(() => undefined);
+        }
       }
       await activityRepo.log({
         eventType: 'sync',
@@ -852,6 +864,12 @@ class SyncEngine {
       }>(op.payloadJson, {});
       let uploadedMetaId = existingCloudFileId || op.entityId;
       let uploadedRev: string | null = null;
+
+      if (!routing.useDriveMedia && routing.remoteAdapter) {
+        // End users without personal Drive storage keep personal local media without mutating Admin Master Drive
+        await syncRepo.updateOperationProgress(op.id, { status: 'completed' });
+        return 'synced';
+      }
 
       if (routing.useDriveMedia && folderId) {
         const fileName = payload.fileName || `${op.entityType}_${op.entityId}`;

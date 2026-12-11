@@ -2,8 +2,12 @@ import { Platform } from 'react-native';
 import * as AuthSession from 'expo-auth-session';
 import * as WebBrowser from 'expo-web-browser';
 import { APP_CONFIG } from '@/config/appConfig';
+import { settingsRepo } from '@/db/repositories/settingsRepo';
 import { syncRepo } from '@/db/repositories/syncRepo';
+import { cloudApi } from '@/services/cloudApi';
+import { SECURE_KEY_CLOUD_AUTH_TOKEN } from '@/services/storageBackends/centralCloudAdapter';
 import type { DriveAccount } from '@/types/models';
+import { getActiveGlobalSettings, getActiveUser } from '@/utils/activeUserContext';
 import { isRunningInExpoGo } from '@/utils/expoRuntime';
 import { nowIso } from '@/utils/id';
 import { deleteSecureItem, getSecureItem, setSecureItem } from '@/utils/secureStorage';
@@ -140,7 +144,22 @@ export function tokenScopeIncludesDirectDriveRead(scope: string | null | undefin
 
 export async function hasDirectDriveReadScope(): Promise<boolean> {
   const tokens = await getStoredTokens();
-  return tokenScopeIncludesDirectDriveRead(tokens?.scope);
+  if (tokens) {
+    return tokenScopeIncludesDirectDriveRead(tokens.scope);
+  }
+  const md = getActiveGlobalSettings()?.masterDrive;
+  if (md?.connected) {
+    return Boolean(md.hasDirectReadScope);
+  }
+  return false;
+}
+
+export async function canUseCloudMasterDriveRelay(): Promise<boolean> {
+  const cloudToken = await getSecureItem(SECURE_KEY_CLOUD_AUTH_TOKEN, 'session');
+  if (!cloudToken) return false;
+  if (getActiveGlobalSettings()?.masterDrive?.connected) return true;
+  const acc = await syncRepo.getDriveAccount().catch(() => null);
+  return acc?.id === 'master-cloud-drive';
 }
 
 export async function clearStoredTokens(): Promise<void> {
@@ -204,10 +223,38 @@ export async function connectWithAccessToken(accessToken: string): Promise<Drive
     scope: APP_CONFIG.oauth.scopes.join(' '),
   };
   await saveStoredTokens(tokens);
-  return await fetchAndSaveGoogleProfile(clean);
+  return await fetchAndSaveGoogleProfile(clean, tokens);
 }
 
-async function fetchAndSaveGoogleProfile(accessToken: string): Promise<DriveAccount> {
+async function publishAdminMasterDriveIfApplicable(
+  account: DriveAccount,
+  tokens: StoredOAuthTokens
+): Promise<void> {
+  const user = getActiveUser();
+  if (user?.role !== 'admin') return;
+  try {
+    const appSettings = await settingsRepo.getSettings().catch(() => null);
+    await cloudApi.adminConnectMasterDrive({
+      accessToken: tokens.accessToken,
+      refreshToken: tokens.refreshToken,
+      expiresAtMs: tokens.expiresAtMs,
+      scope: tokens.scope,
+      email: account.email,
+      displayName: account.displayName,
+      photoUrl: account.photoUrl,
+      rootFolderName: appSettings?.driveRootFolderName || 'Sur Sangrah',
+      quotaLimitBytes: account.quotaLimitBytes,
+      quotaUsedBytes: account.quotaUsedBytes,
+    });
+  } catch {
+    // Offline or non-cloud mode; local Drive connection still succeeds
+  }
+}
+
+async function fetchAndSaveGoogleProfile(
+  accessToken: string,
+  tokensForCloud?: StoredOAuthTokens
+): Promise<DriveAccount> {
   // Fetch Google user profile & Drive quota
   const [userRes, aboutRes] = await Promise.all([
     fetch('https://www.googleapis.com/oauth2/v3/userinfo', {
@@ -253,6 +300,9 @@ async function fetchAndSaveGoogleProfile(accessToken: string): Promise<DriveAcco
   };
 
   await syncRepo.upsertDriveAccount(account);
+  if (tokensForCloud) {
+    await publishAdminMasterDriveIfApplicable(account, tokensForCloud);
+  }
   return account;
 }
 
@@ -287,7 +337,7 @@ export async function completeGoogleSignIn(params: {
   };
   await saveStoredTokens(tokens);
 
-  return await fetchAndSaveGoogleProfile(tokens.accessToken);
+  return await fetchAndSaveGoogleProfile(tokens.accessToken, tokens);
 }
 
 export function generateWebOAuthState(): string {
@@ -403,7 +453,7 @@ export async function consumeWebOAuthHashCallback(): Promise<{
     scope: params.get('scope') || APP_CONFIG.oauth.scopes.join(' '),
   };
   await saveStoredTokens(tokens);
-  const account = await fetchAndSaveGoogleProfile(accessToken);
+  const account = await fetchAndSaveGoogleProfile(accessToken, tokens);
   return { handled: true, account, returnToPath };
 }
 
@@ -421,4 +471,7 @@ export async function disconnectGoogleDrive(): Promise<void> {
   }
   await clearStoredTokens();
   await syncRepo.disconnectDriveAccount();
+  if (getActiveUser()?.role === 'admin') {
+    await cloudApi.adminDisconnectMasterDrive().catch(() => undefined);
+  }
 }

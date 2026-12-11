@@ -7,6 +7,7 @@ import type {
   AccessPackage,
   CloudAuthSession,
   CloudGlobalSettings,
+  CloudMasterDriveStatus,
   CloudUser,
   EffectivePermissions,
   RecordEntityType,
@@ -236,6 +237,69 @@ export const cloudApi = {
     patch: Partial<CloudGlobalSettings>
   ): Promise<{ ok: boolean; globalSettings: CloudGlobalSettings }> {
     return requestJson('/api/admin/settings', { method: 'PUT', body: patch });
+  },
+
+  adminGetDriveCapabilities(): Promise<{
+    ok: boolean;
+    serverOAuthConfigured: boolean;
+    redirectUri: string;
+    masterDrive: CloudMasterDriveStatus | null;
+  }> {
+    return requestJson('/api/admin/drive/capabilities');
+  },
+
+  adminGetDriveOAuthStartUrl(returnUrl: string): Promise<{
+    ok: boolean;
+    authUrl: string;
+    redirectUri: string;
+  }> {
+    const qs = new URLSearchParams({ return_url: returnUrl });
+    return requestJson(`/api/admin/drive/oauth/start?${qs.toString()}`);
+  },
+
+  adminConnectMasterDrive(payload: {
+    accessToken?: string;
+    refreshToken?: string | null;
+    expiresInSeconds?: number;
+    expiresAtMs?: number;
+    scope?: string;
+    email?: string;
+    displayName?: string;
+    photoUrl?: string | null;
+    rootFolderId?: string | null;
+    rootFolderName?: string;
+    quotaLimitBytes?: number | null;
+    quotaUsedBytes?: number | null;
+    folderMap?: Record<string, string>;
+  }): Promise<{ ok: boolean; masterDrive: CloudMasterDriveStatus | null }> {
+    return requestJson('/api/admin/drive/connect', { method: 'POST', body: payload });
+  },
+
+  adminDisconnectMasterDrive(): Promise<{
+    ok: boolean;
+    masterDrive: CloudMasterDriveStatus | null;
+  }> {
+    return requestJson('/api/admin/drive/disconnect', { method: 'POST' });
+  },
+
+  adminUpdateMasterDriveConfig(patch: {
+    rootFolderName?: string;
+    rootFolderId?: string | null;
+    folderMap?: Record<string, string>;
+    lastSyncedAt?: string;
+    driveAutoSyncEnabled?: boolean;
+    driveSyncWifiOnly?: boolean;
+    driveSyncOnMobileData?: boolean;
+    driveSyncPaused?: boolean;
+  }): Promise<{ ok: boolean; masterDrive: CloudMasterDriveStatus | null }> {
+    return requestJson('/api/admin/drive/config', { method: 'PATCH', body: patch });
+  },
+
+  getCloudMasterDriveStatus(): Promise<{
+    ok: boolean;
+    masterDrive: CloudMasterDriveStatus | null;
+  }> {
+    return requestJson('/api/cloud/drive/status');
   },
 
   adminGetMasterStats(): Promise<AdminMasterStatsResponse> {

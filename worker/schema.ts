@@ -113,6 +113,26 @@ const SCHEMA_STATEMENTS = [
     processed INTEGER NOT NULL DEFAULT 0,
     created_at TEXT NOT NULL
   )`,
+  `CREATE TABLE IF NOT EXISTS cloud_master_drive (
+    id TEXT PRIMARY KEY,
+    email TEXT NOT NULL DEFAULT '',
+    display_name TEXT NOT NULL DEFAULT '',
+    photo_url TEXT,
+    root_folder_id TEXT,
+    root_folder_name TEXT NOT NULL DEFAULT 'Sur Sangrah',
+    quota_limit_bytes INTEGER,
+    quota_used_bytes INTEGER,
+    scopes_json TEXT NOT NULL DEFAULT '[]',
+    folder_map_json TEXT NOT NULL DEFAULT '{}',
+    encrypted_access_token TEXT,
+    encrypted_refresh_token TEXT,
+    token_expires_at TEXT,
+    status TEXT NOT NULL DEFAULT 'disconnected',
+    connected_at TEXT,
+    last_synced_at TEXT,
+    updated_at TEXT NOT NULL,
+    updated_by TEXT
+  )`,
 ];
 
 let schemaBootstrapped = false;
@@ -182,6 +202,31 @@ export async function ensureCloudSchema(db: D1DatabaseLike): Promise<void> {
   if (!gsColSet.has('free_plan_max_local_items')) {
     await db
       .prepare('ALTER TABLE cloud_global_settings ADD COLUMN free_plan_max_local_items INTEGER NOT NULL DEFAULT 25')
+      .run();
+  }
+  if (!gsColSet.has('drive_root_folder_name')) {
+    await db
+      .prepare("ALTER TABLE cloud_global_settings ADD COLUMN drive_root_folder_name TEXT NOT NULL DEFAULT 'Sur Sangrah'")
+      .run();
+  }
+  if (!gsColSet.has('drive_auto_sync_enabled')) {
+    await db
+      .prepare('ALTER TABLE cloud_global_settings ADD COLUMN drive_auto_sync_enabled INTEGER NOT NULL DEFAULT 1')
+      .run();
+  }
+  if (!gsColSet.has('drive_sync_wifi_only')) {
+    await db
+      .prepare('ALTER TABLE cloud_global_settings ADD COLUMN drive_sync_wifi_only INTEGER NOT NULL DEFAULT 0')
+      .run();
+  }
+  if (!gsColSet.has('drive_sync_on_mobile_data')) {
+    await db
+      .prepare('ALTER TABLE cloud_global_settings ADD COLUMN drive_sync_on_mobile_data INTEGER NOT NULL DEFAULT 1')
+      .run();
+  }
+  if (!gsColSet.has('drive_sync_paused')) {
+    await db
+      .prepare('ALTER TABLE cloud_global_settings ADD COLUMN drive_sync_paused INTEGER NOT NULL DEFAULT 0')
       .run();
   }
 

@@ -13,6 +13,7 @@ import type {
   RecordEntityType,
 } from '../src/types/models';
 import { generateId, hashPassword, signAuthToken, verifyAuthToken, verifyPassword } from './crypto';
+import { getMasterDriveStatus, handleDriveRequest } from './drive';
 import { handleNotionRequest } from './notion';
 import { ensureBootstrapAdmin, ensureCloudSchema } from './schema';
 import type { D1DatabaseLike, WorkerEnv } from './types';
@@ -82,6 +83,11 @@ interface RawGlobalSettingsRow {
   default_keep_screen_awake?: number;
   default_background_audio?: number;
   allow_per_user_custom_storage?: number;
+  drive_root_folder_name?: string;
+  drive_auto_sync_enabled?: number;
+  drive_sync_wifi_only?: number;
+  drive_sync_on_mobile_data?: number;
+  drive_sync_paused?: number;
   paid_plan_feature_highlights_json?: string;
   free_plan_max_local_items?: number;
   custom_theme_json?: string;
@@ -201,6 +207,12 @@ function mapGlobalSettings(row: RawGlobalSettingsRow): CloudGlobalSettings {
     defaultKeepScreenAwake: row.default_keep_screen_awake !== 0,
     defaultBackgroundAudio: row.default_background_audio !== 0,
     allowPerUserCustomStorage: Boolean(row.allow_per_user_custom_storage),
+    driveRootFolderName: row.drive_root_folder_name || 'Sur Sangrah',
+    driveAutoSyncEnabled: row.drive_auto_sync_enabled !== 0,
+    driveSyncWifiOnly: Boolean(row.drive_sync_wifi_only),
+    driveSyncOnMobileData: row.drive_sync_on_mobile_data !== 0,
+    driveSyncPaused: Boolean(row.drive_sync_paused),
+    masterDrive: null,
     paidPlanFeatureHighlights: highlights.length ? highlights : PAID_PLAN_DEFAULT_HIGHLIGHTS,
     freePlanMaxLocalItems: Number(row.free_plan_max_local_items ?? 25),
     customThemeJson: row.custom_theme_json || '{}',
@@ -224,7 +236,9 @@ async function getGlobalSettings(db: D1DatabaseLike): Promise<CloudGlobalSetting
   if (!row) {
     throw new Error('Global settings row missing');
   }
-  return mapGlobalSettings(row);
+  const base = mapGlobalSettings(row);
+  base.masterDrive = await getMasterDriveStatus(db);
+  return base;
 }
 
 async function loadUserAuthContext(db: D1DatabaseLike, userId: string): Promise<{
@@ -417,6 +431,19 @@ export async function handleApiRequest(request: Request, env: WorkerEnv): Promis
       authenticate: () => authenticateRequest(request, db, env),
     });
     if (notionResponse) return notionResponse;
+  }
+
+  // Master Google Drive Cloud Connection & Authenticated Relay Proxy (Admin Setup -> All Clients)
+  if (path.startsWith('/api/admin/drive') || path.startsWith('/api/cloud/drive')) {
+    const driveResponse = await handleDriveRequest({
+      request,
+      env,
+      db,
+      path,
+      signingSecret: resolveSigningSecret(env),
+      authenticate: () => authenticateRequest(request, db, env),
+    });
+    if (driveResponse) return driveResponse;
   }
 
   // User Registration
@@ -1157,6 +1184,8 @@ export async function handleApiRequest(request: Request, env: WorkerEnv): Promis
             default_package_id = ?, default_storage_mode = ?, maintenance_mode = ?,
             allow_admin_self_login = ?, default_keep_screen_awake = ?,
             default_background_audio = ?, allow_per_user_custom_storage = ?,
+            drive_root_folder_name = ?, drive_auto_sync_enabled = ?,
+            drive_sync_wifi_only = ?, drive_sync_on_mobile_data = ?, drive_sync_paused = ?,
             paid_plan_feature_highlights_json = ?, free_plan_max_local_items = ?,
             custom_theme_json = ?, developer_config_json = ?,
             updated_at = ?, updated_by = ?
@@ -1180,6 +1209,11 @@ export async function handleApiRequest(request: Request, env: WorkerEnv): Promis
           (body.defaultKeepScreenAwake ?? current.defaultKeepScreenAwake ?? true) ? 1 : 0,
           (body.defaultBackgroundAudio ?? current.defaultBackgroundAudio ?? true) ? 1 : 0,
           (body.allowPerUserCustomStorage ?? current.allowPerUserCustomStorage ?? false) ? 1 : 0,
+          (body.driveRootFolderName || current.driveRootFolderName || 'Sur Sangrah').trim() || 'Sur Sangrah',
+          (body.driveAutoSyncEnabled ?? current.driveAutoSyncEnabled ?? true) ? 1 : 0,
+          (body.driveSyncWifiOnly ?? current.driveSyncWifiOnly ?? false) ? 1 : 0,
+          (body.driveSyncOnMobileData ?? current.driveSyncOnMobileData ?? true) ? 1 : 0,
+          (body.driveSyncPaused ?? current.driveSyncPaused ?? false) ? 1 : 0,
           body.paidPlanFeatureHighlights !== undefined
             ? JSON.stringify(body.paidPlanFeatureHighlights)
             : JSON.stringify(current.paidPlanFeatureHighlights ?? []),
