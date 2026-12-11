@@ -99,6 +99,21 @@ export default function MoreTabScreen() {
           </View>
         </Card>
 
+        <Card onPress={() => router.push('/about' as never)}>
+          <View style={styles.row}>
+            <View style={[styles.iconBox, { backgroundColor: '#7C3AED18' }]}>
+              <Ionicons name="information-circle" size={22} color="#7C3AED" />
+            </View>
+            <View style={{ flex: 1 }}>
+              <Text style={[styles.title, { color: colors.text }]}>About Sur Sangrah</Text>
+              <Text style={{ color: colors.textSecondary, fontSize: 12, marginTop: 2 }}>
+                Installed build info, master description &amp; developer credits
+              </Text>
+            </View>
+            <Ionicons name="chevron-forward" size={18} color={colors.textMuted} />
+          </View>
+        </Card>
+
         <Card onPress={() => router.push('/auth' as never)}>
           <View style={styles.row}>
             <View style={[styles.iconBox, { backgroundColor: '#0284C718' }]}>

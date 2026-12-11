@@ -133,12 +133,32 @@ jest.mock('expo-file-system', () => ({
     delete() {}
   },
 }));
+jest.mock('react-native-svg', () => {
+  const React = require('react');
+  const makeSvgComp = (tag: string) => (props: Record<string, unknown>) =>
+    React.createElement(tag, props, props.children as React.ReactNode);
+  return {
+    __esModule: true,
+    default: makeSvgComp('svg'),
+    Svg: makeSvgComp('svg'),
+    Rect: makeSvgComp('rect'),
+    Path: makeSvgComp('path'),
+  };
+});
 
 import React from 'react';
+import { AboutDeveloperRevealCard } from '@/components/AboutDeveloperRevealCard';
 import { CloudAuthGate } from '@/components/CloudAuthGate';
 import AdminPanelBuildsScreen from '@/app/admin-panel/builds';
 import PublicAppDownloadScreen from '@/app/download';
+import { QrCodeSvg } from '@/components/QrCodeSvg';
 import { BuildActionModal } from '@/components/BuildActionModal';
+import {
+  buildPublicSafeAboutPayload,
+  buildUpiPaymentUri,
+  DEFAULT_ABOUT_DEVELOPER_CONFIG,
+  DEFAULT_IOS_DISTRIBUTION_CONFIG,
+} from '@/config/aboutDeveloperConfig';
 import { useAuthStore } from '@/stores/useAuthStore';
 import { buildReleaseActionUrls, isUnsignedIpaUrl } from '@/utils/appReleaseLinks';
 import { handleApiRequest } from '../worker/router';
@@ -346,9 +366,48 @@ describe('Login Screen Offline Mode Removed, Release Registry & Public /download
     expect(apkStreamRes.status).toBe(200);
     expect(apkStreamRes.headers.get('content-type')).toContain('application/vnd.android.package-archive');
     expect(await apkStreamRes.text()).toBe('MOCK_BINARY_PAYLOAD');
+
+    // Public AltStore / SideStore Repo JSON with Admin Developer Info
+    const altSrcRes = await callWorker('/api/releases/altstore-source.json', 'GET');
+    expect(altSrcRes.status).toBe(200);
+    const altSrcJson = (await altSrcRes.json()) as {
+      name: string;
+      apps: { developerName: string; bundleIdentifier: string; versions: { version: string; downloadURL: string }[] }[];
+    };
+    expect(altSrcJson.apps[0].developerName).toBe('RAJESH PATADIYA');
+    expect(altSrcJson.apps[0].bundleIdentifier).toBe('com.sursangrah.app');
+    expect(altSrcJson.apps[0].versions[0].downloadURL).toBe(
+      'https://sur-sangrah.example/api/releases/gh_rel_991/ios.ipa'
+    );
+
+    // Admin updates Anisette & hides Developer Email -> reflected immediately on /api/releases
+    await callWorker('/api/admin/settings', 'PUT', adminToken, {
+      developerConfigJson: JSON.stringify({
+        aboutApp: {
+          ...DEFAULT_ABOUT_DEVELOPER_CONFIG,
+          developerName: 'RAJESH PATADIYA STUDIO',
+          showDeveloperEmail: false,
+        },
+        iosDistribution: {
+          ...DEFAULT_IOS_DISTRIBUTION_CONFIG,
+          anisetteServerUrl: 'https://custom-anisette.example.com',
+        },
+      }),
+    });
+    const pubAfter = await callWorker('/api/releases', 'GET');
+    const pubAfterJson = (await pubAfter.json()) as {
+      aboutApp: { developerName: string; developerEmail: string; donateUpiId: string };
+      iosDistribution: { anisetteServerUrl: string };
+      altStoreSourceUrl: string;
+    };
+    expect(pubAfterJson.aboutApp.developerName).toBe('RAJESH PATADIYA STUDIO');
+    expect(pubAfterJson.aboutApp.developerEmail).toBe('');
+    expect(pubAfterJson.aboutApp.donateUpiId).toBe('7359061343@apl');
+    expect(pubAfterJson.iosDistribution.anisetteServerUrl).toBe('https://custom-anisette.example.com');
+    expect(pubAfterJson.altStoreSourceUrl).toBe('https://sur-sangrah.example/api/releases/altstore-source.json');
   }, 30000);
 
-  test('BuildActionModal prompts Install or Download and builds valid iOS OTA itms-services links', () => {
+  test('BuildActionModal prompts Install or Download with Anisette SideStore & Ad-Hoc OTA options', () => {
     const urls = buildReleaseActionUrls('https://sur-sangrah.patadiya-rajesh2013.workers.dev', {
       id: 'rel_110',
       iosUrl: 'https://github.com/RajeshPatadiya/sur-sangrah/releases/download/v1.1.0/SurSangrah-v1.1.0-b2-iOS-Unsigned.ipa',
@@ -360,6 +419,9 @@ describe('Login Screen Offline Mode Removed, Release Registry & Public /download
     expect(urls.iosItmsInstallUrl).toBe(
       'itms-services://?action=download-manifest&url=https%3A%2F%2Fsur-sangrah.patadiya-rajesh2013.workers.dev%2Fapi%2Freleases%2Frel_110%2Fios-manifest.plist'
     );
+    expect(urls.sideStoreInstallUrl).toBe(
+      'sidestore://install?url=https%3A%2F%2Fsur-sangrah.patadiya-rajesh2013.workers.dev%2Fapi%2Freleases%2Frel_110%2Fios.ipa'
+    );
     expect(isUnsignedIpaUrl(urls.iosRawUrl)).toBe(true);
 
     const iosModalHtml = renderToString(
@@ -367,6 +429,11 @@ describe('Login Screen Offline Mode Removed, Release Registry & Public /download
         visible: true,
         platform: 'ios',
         baseUrl: 'https://sur-sangrah.patadiya-rajesh2013.workers.dev',
+        iosDistribution: {
+          ...DEFAULT_IOS_DISTRIBUTION_CONFIG,
+          anisetteServerUrl: 'https://ani.sidestore.io',
+        },
+        aboutApp: DEFAULT_ABOUT_DEVELOPER_CONFIG,
         release: {
           id: 'rel_110',
           version: '1.1.0',
@@ -387,9 +454,12 @@ describe('Login Screen Offline Mode Removed, Release Registry & Public /download
       })
     );
     expect(iosModalHtml).toContain('iOS Build — Install or Download?');
-    expect(iosModalHtml).toContain('Install Directly (Ad-Hoc OTA)');
+    expect(iosModalHtml).toContain('Install via SideStore (Anisette)');
+    expect(iosModalHtml).toContain('Direct Ad-Hoc OTA (itms-services)');
     expect(iosModalHtml).toContain('Download .ipa File');
-    expect(iosModalHtml).toContain('Unsigned IPA build');
+    expect(iosModalHtml).toContain('Integrity Not Verified');
+    expect(iosModalHtml).toContain('https://ani.sidestore.io');
+    expect(iosModalHtml).toContain('RAJESH PATADIYA');
 
     const androidModalHtml = renderToString(
       React.createElement(BuildActionModal, {
@@ -403,5 +473,41 @@ describe('Login Screen Offline Mode Removed, Release Registry & Public /download
     expect(androidModalHtml).toContain('Android Build — Install or Download?');
     expect(androidModalHtml).toContain('Install Directly on Android');
     expect(androidModalHtml).toContain('Download .apk File');
+  });
+
+  test('About Us screen hides developer info until unlocked and builds valid UPI QR code', () => {
+    const aboutHtml = renderToString(
+      React.createElement(AboutDeveloperRevealCard, {
+        aboutConfigOverride: DEFAULT_ABOUT_DEVELOPER_CONFIG,
+        appNameOverride: 'Sur Sangrah',
+      })
+    );
+    expect(aboutHtml).toContain('INSTALLED BUILD');
+    expect(aboutHtml).toContain('ABOUT THIS APPLICATION');
+    // Hidden until multiple taps on build version
+    expect(aboutHtml).not.toContain('7359061343@apl');
+
+    const upi = buildUpiPaymentUri({
+      upiId: '7359061343@apl',
+      payeeName: 'RAJESH PATADIYA',
+      note: 'Support Sur Sangrah',
+    });
+    expect(upi).toContain('upi://pay?');
+    expect(upi).toContain('pa=7359061343%40apl');
+    const qrHtml = renderToString(React.createElement(QrCodeSvg, { value: upi, size: 160 }));
+    expect(qrHtml).toContain('<svg');
+    expect(qrHtml).toContain('<path');
+
+    const redacted = buildPublicSafeAboutPayload(
+      JSON.stringify({
+        aboutApp: {
+          ...DEFAULT_ABOUT_DEVELOPER_CONFIG,
+          allowDeveloperInfoReveal: false,
+        },
+      })
+    );
+    expect(redacted.aboutApp.developerName).toBe('');
+    expect(redacted.aboutApp.developerEmail).toBe('');
+    expect(redacted.aboutApp.donateUpiId).toBe('');
   });
 });

@@ -51,6 +51,8 @@ export function CloudAuthGate({ children }: { children: React.ReactNode }) {
     pathname.startsWith('/auth') ||
     pathname === '/download' ||
     pathname.startsWith('/download/') ||
+    pathname === '/about' ||
+    pathname.startsWith('/about/') ||
     pathname === '/admin' ||
     pathname.startsWith('/admin/') ||
     pathname.startsWith('/admin-panel') ||

@@ -1,8 +1,16 @@
 import React, { useMemo, useState } from 'react';
 import { Modal, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
+import {
+  DEFAULT_ABOUT_DEVELOPER_CONFIG,
+  DEFAULT_IOS_DISTRIBUTION_CONFIG,
+} from '@/config/aboutDeveloperConfig';
 import { useTheme } from '@/theme/ThemeProvider';
-import type { CloudAppRelease } from '@/types/models';
+import type {
+  AdminAboutDeveloperConfig,
+  AdminIosDistributionConfig,
+  CloudAppRelease,
+} from '@/types/models';
 import {
   buildReleaseActionUrls,
   detectClientDeviceOs,
@@ -18,6 +26,8 @@ interface BuildActionModalProps {
   platform: BuildTargetPlatform;
   release: CloudAppRelease | null;
   baseUrl: string;
+  iosDistribution?: AdminIosDistributionConfig | null;
+  aboutApp?: AdminAboutDeveloperConfig | null;
   onClose: () => void;
 }
 
@@ -26,6 +36,8 @@ export function BuildActionModal({
   platform,
   release,
   baseUrl,
+  iosDistribution,
+  aboutApp,
   onClose,
 }: BuildActionModalProps) {
   const { colors } = useTheme();
@@ -37,6 +49,10 @@ export function BuildActionModal({
 
   const deviceOs = useMemo(() => detectClientDeviceOs(), []);
   const urls = useMemo(() => buildReleaseActionUrls(baseUrl, release), [baseUrl, release]);
+  const iosCfg = iosDistribution || DEFAULT_IOS_DISTRIBUTION_CONFIG;
+  const aboutCfg = aboutApp || DEFAULT_ABOUT_DEVELOPER_CONFIG;
+  const anisetteUrl = iosCfg.anisetteServerUrl || DEFAULT_IOS_DISTRIBUTION_CONFIG.anisetteServerUrl;
+
   const currentScope = `${visible ? 'open' : 'closed'}:${platform}:${release?.id || 'latest'}`;
   const statusNote = statusState.scope === currentScope ? statusState.note : null;
   const androidTriedIos = statusState.scope === currentScope ? statusState.androidTriedIos : false;
@@ -61,6 +77,11 @@ export function BuildActionModal({
   const hasBinary = platform === 'ios' ? Boolean(release?.iosUrl || !release) : Boolean(release?.androidUrl || !release);
   const canFallbackAndroidFromIos = Boolean(release?.androidUrl || !release);
 
+  const developerCredit =
+    aboutCfg.allowDeveloperInfoReveal && aboutCfg.showDeveloperName && aboutCfg.developerName
+      ? aboutCfg.developerName
+      : null;
+
   const handleInstallPress = async () => {
     setStatusNote(null);
     if (platform === 'android') {
@@ -77,11 +98,10 @@ export function BuildActionModal({
       return;
     }
 
-    // iOS Ad-Hoc Direct OTA Install flow
     if (deviceOs === 'android') {
       setAndroidTriedIos(true);
       setStatusNote(
-        'You are viewing from an Android device. Apple .ipa packages only install on iPhone/iPad — tap "Install Android APK Instead" below, or copy the iOS Ad-Hoc link for your iPhone.'
+        'You are viewing from an Android device. Apple .ipa packages only install on iPhone/iPad — tap "Install Android APK Instead" below, or copy the SideStore / Ad-Hoc link for your iPhone.'
       );
       return;
     }
@@ -90,11 +110,45 @@ export function BuildActionModal({
       await triggerIosOtaInstall(urls.iosItmsInstallUrl);
       setStatusNote(
         deviceOs === 'ios'
-          ? 'Apple OTA installer triggered. Confirm "Install Sur Sangrah" in the popup and check your Home Screen.'
-          : 'Sent itms-services:// install request. On desktop, copy the link or open this /download page in iPhone Safari for one-tap Ad-Hoc install.'
+          ? 'Apple Ad-Hoc OTA installer triggered. Note: if iOS says "Integrity could not be verified", your device UDID requires an Ad-Hoc signed profile — use "Install via SideStore (Anisette)" below instead!'
+          : 'Sent itms-services:// install request. Open /download on iPhone Safari, or use SideStore + Anisette below for free Apple ID signing.'
       );
     } catch {
-      setStatusNote('Direct OTA scheme could not be launched on this browser. Open /download in iPhone Safari or download the .ipa file.');
+      setStatusNote('Direct OTA scheme could not be launched on this browser. Try SideStore (Anisette) or Download .ipa.');
+    }
+  };
+
+  const handleSideStoreInstall = async () => {
+    setStatusNote(null);
+    if (deviceOs === 'android') {
+      setAndroidTriedIos(true);
+      setStatusNote('SideStore (Anisette) runs on iPhone/iPad. Open /download in iPhone Safari or install the Android APK below.');
+      return;
+    }
+    try {
+      await triggerIosOtaInstall(urls.sideStoreInstallUrl);
+      setStatusNote(
+        `Opening SideStore to sign & install directly with Anisette (${anisetteUrl}). Make sure SideStore is installed and uses Anisette Server: ${anisetteUrl}.`
+      );
+    } catch {
+      setStatusNote(
+        `Could not open sidestore:// directly here. Download the .ipa or add Source URL inside SideStore on iPhone (Anisette: ${anisetteUrl}).`
+      );
+    }
+  };
+
+  const handleAltStoreInstall = async () => {
+    setStatusNote(null);
+    if (deviceOs === 'android') {
+      setAndroidTriedIos(true);
+      setStatusNote('AltStore runs on iPhone/iPad.');
+      return;
+    }
+    try {
+      await triggerIosOtaInstall(urls.altStoreInstallUrl);
+      setStatusNote('Opening AltStore to sign and install the .ipa.');
+    } catch {
+      setStatusNote('Could not open altstore:// directly here. Use Download .ipa and import into AltStore.');
     }
   };
 
@@ -104,7 +158,7 @@ export function BuildActionModal({
       const target = release?.id ? urls.iosDownloadUrl : urls.iosRawUrl;
       await triggerBinaryDownload(target, `SurSangrah-v${cleanVer}.ipa`);
       setStatusNote(
-        'Downloading .ipa file. You can install it with AltStore, SideStore, Sideloadly, or Apple Configurator.'
+        `Downloading .ipa file. Open it in SideStore (Anisette: ${anisetteUrl}), AltStore, or Sideloadly to sign with your Apple ID and install cleanly without "Integrity not verified".`
       );
       return;
     }
@@ -113,19 +167,29 @@ export function BuildActionModal({
     setStatusNote('Downloading .apk package. Open the downloaded file on Android to install.');
   };
 
-  const handleForceIosOta = async () => {
-    try {
-      await triggerIosOtaInstall(urls.iosItmsInstallUrl);
-    } catch {
-      setStatusNote('Your browser blocked itms-services://. Open this page on iPhone Safari to trigger iOS Ad-Hoc install.');
-    }
+  const handleCopyAnisetteUrl = async () => {
+    const mode = await copyTextToClipboardOrShare(anisetteUrl, 'Anisette Server URL');
+    setStatusNote(
+      mode === 'copied'
+        ? `Anisette Server URL copied (${anisetteUrl}). Paste in SideStore Settings -> Anisette Server.`
+        : 'Share sheet opened for Anisette URL.'
+    );
+  };
+
+  const handleCopySourceUrl = async () => {
+    const mode = await copyTextToClipboardOrShare(urls.altStoreSourceUrl, 'SideStore / AltStore Source URL');
+    setStatusNote(
+      mode === 'copied'
+        ? 'SideStore / AltStore Source URL copied! Add it under Sources in SideStore/AltStore.'
+        : 'Share sheet opened.'
+    );
   };
 
   const handleCopyInstallLink = async () => {
-    const link = platform === 'ios' ? urls.iosItmsInstallUrl : urls.androidDirectUrl;
+    const link = platform === 'ios' ? urls.sideStoreInstallUrl : urls.androidDirectUrl;
     const mode = await copyTextToClipboardOrShare(
       link,
-      platform === 'ios' ? 'Sur Sangrah iOS Ad-Hoc Install Link' : 'Sur Sangrah Android APK Link'
+      platform === 'ios' ? 'Sur Sangrah SideStore Install Link' : 'Sur Sangrah Android APK Link'
     );
     setStatusNote(mode === 'copied' ? 'Install link copied to clipboard.' : 'Share sheet opened.');
   };
@@ -153,6 +217,7 @@ export function BuildActionModal({
               </Text>
               <Text style={{ color: colors.textSecondary, fontSize: 12.5, marginTop: 2 }}>
                 Sur Sangrah {versionLabel}
+                {developerCredit ? ` • ${developerCredit}` : ''}
               </Text>
             </View>
             <Pressable onPress={onClose} style={styles.closeBtn} accessibilityLabel="Close dialog">
@@ -160,7 +225,7 @@ export function BuildActionModal({
             </Pressable>
           </View>
 
-          <ScrollView style={{ maxHeight: 420 }} showsVerticalScrollIndicator={false}>
+          <ScrollView style={{ maxHeight: 460 }} showsVerticalScrollIndicator={false}>
             {platform === 'ios' ? (
               <View
                 style={[
@@ -178,21 +243,22 @@ export function BuildActionModal({
                 <Text
                   style={{
                     flex: 1,
-                    fontSize: 12,
+                    fontSize: 11.8,
                     fontWeight: '700',
+                    lineHeight: 17,
                     color: urls.isUnsignedIpa ? '#92400E' : '#166534',
                   }}
                 >
                   {urls.isUnsignedIpa
-                    ? 'Unsigned IPA build: Direct Ad-Hoc OTA requires Apple Ad-Hoc signing + UDID provisioning profile; otherwise use Download .ipa (AltStore / SideStore / Sideloadly).'
-                    : 'Ad-Hoc OTA Ready: Served over HTTPS with Apple manifest.plist for direct install on registered iPhones/iPads.'}
+                    ? 'Why "Integrity Not Verified" happens: Free/Unsigned IPAs cannot install via itms-services:// without a Paid Apple Developer UDID Ad-Hoc certificate. Use SideStore (Anisette) below to sign & install directly on iPhone using a free Apple ID!'
+                    : 'Signed IPA: Supports direct Ad-Hoc OTA on UDID-registered iPhones, or SideStore (Anisette) for any personal Apple ID.'}
                 </Text>
               </View>
             ) : null}
 
             <Text style={[styles.promptDesc, { color: colors.textSecondary }]}>
               {platform === 'ios'
-                ? 'Choose Direct Ad-Hoc Install to install straight onto an iPhone/iPad over Safari (itms-services), or Download .ipa to sideload manually.'
+                ? `Anisette Server: ${anisetteUrl}`
                 : 'Choose Direct Install to open and install the .apk package on an Android device, or Download .apk to save the installer file.'}
             </Text>
 
@@ -209,80 +275,149 @@ export function BuildActionModal({
             ) : null}
 
             <View style={{ gap: 10, marginTop: 12 }}>
-              <Pressable
-                onPress={() => void handleInstallPress()}
-                style={[styles.primaryBtn, { backgroundColor: platform === 'ios' ? '#0F172A' : '#15803D' }]}
-              >
-                <Ionicons name="phone-portrait-outline" size={18} color="#FFFFFF" />
-                <View style={{ flex: 1 }}>
-                  <Text style={styles.primaryBtnText}>
-                    {platform === 'ios' ? 'Install Directly (Ad-Hoc OTA)' : 'Install Directly on Android'}
-                  </Text>
-                  <Text style={styles.primaryBtnSub}>
-                    {platform === 'ios'
-                      ? 'Triggers Apple OTA manifest.plist installer (iPhone/iPad Safari)'
-                      : 'Downloads & launches Android APK package installer'}
-                  </Text>
-                </View>
-                <Ionicons name="arrow-forward" size={18} color="#FFFFFF" />
-              </Pressable>
-
-              {androidTriedIos && canFallbackAndroidFromIos ? (
-                <Pressable
-                  onPress={() => void handleAndroidFallbackInstall()}
-                  style={[styles.primaryBtn, { backgroundColor: '#15803D' }]}
-                >
-                  <Ionicons name="logo-android" size={18} color="#FFFFFF" />
-                  <View style={{ flex: 1 }}>
-                    <Text style={styles.primaryBtnText}>Install Android APK Instead</Text>
-                    <Text style={styles.primaryBtnSub}>
-                      Direct APK installer for your current Android device
-                    </Text>
-                  </View>
-                  <Ionicons name="download-outline" size={18} color="#FFFFFF" />
-                </Pressable>
-              ) : null}
-
-              <Pressable
-                onPress={() => void handleDownloadFilePress()}
-                style={[styles.secondaryBtn, { backgroundColor: colors.surfaceMuted, borderColor: colors.border }]}
-              >
-                <Ionicons name="cloud-download-outline" size={18} color={colors.primary} />
-                <View style={{ flex: 1 }}>
-                  <Text style={[styles.secondaryBtnText, { color: colors.text }]}>
-                    {platform === 'ios' ? 'Download .ipa File' : 'Download .apk File'}
-                  </Text>
-                  <Text style={{ color: colors.textSecondary, fontSize: 11.5 }}>
-                    {platform === 'ios'
-                      ? 'Save raw IPA file for AltStore, SideStore, Sideloadly or backup'
-                      : 'Save raw APK installer file to device storage'}
-                  </Text>
-                </View>
-              </Pressable>
-
-              <View style={styles.utilityRow}>
-                <Pressable
-                  onPress={() => void handleCopyInstallLink()}
-                  style={[styles.utilityBtn, { borderColor: colors.border }]}
-                >
-                  <Ionicons name="copy-outline" size={14} color={colors.primary} />
-                  <Text style={{ color: colors.primary, fontSize: 12, fontWeight: '700' }}>
-                    {platform === 'ios' ? 'Copy iOS OTA Link' : 'Copy APK URL'}
-                  </Text>
-                </Pressable>
-
-                {androidTriedIos ? (
+              {platform === 'ios' ? (
+                <>
                   <Pressable
-                    onPress={() => void handleForceIosOta()}
-                    style={[styles.utilityBtn, { borderColor: colors.border }]}
+                    onPress={() => void handleSideStoreInstall()}
+                    style={[styles.primaryBtn, { backgroundColor: '#4F46E5' }]}
                   >
-                    <Ionicons name="open-outline" size={14} color={colors.textSecondary} />
-                    <Text style={{ color: colors.textSecondary, fontSize: 12, fontWeight: '700' }}>
-                      Open itms-services://
-                    </Text>
+                    <Ionicons name="sparkles-outline" size={18} color="#FFFFFF" />
+                    <View style={{ flex: 1 }}>
+                      <Text style={styles.primaryBtnText}>Install via SideStore (Anisette)</Text>
+                      <Text style={styles.primaryBtnSub}>
+                        Signs .ipa on-device with your free Apple ID via Anisette (fixes Integrity Not Verified)
+                      </Text>
+                    </View>
+                    <Ionicons name="arrow-forward" size={18} color="#FFFFFF" />
                   </Pressable>
-                ) : null}
-              </View>
+
+                  <Pressable
+                    onPress={() => void handleInstallPress()}
+                    style={[styles.primaryBtn, { backgroundColor: '#0F172A' }]}
+                  >
+                    <Ionicons name="phone-portrait-outline" size={18} color="#FFFFFF" />
+                    <View style={{ flex: 1 }}>
+                      <Text style={styles.primaryBtnText}>Direct Ad-Hoc OTA (itms-services)</Text>
+                      <Text style={styles.primaryBtnSub}>
+                        Works only when IPA is Ad-Hoc signed with your iPhone UDID
+                      </Text>
+                    </View>
+                    <Ionicons name="arrow-forward" size={18} color="#FFFFFF" />
+                  </Pressable>
+
+                  {androidTriedIos && canFallbackAndroidFromIos ? (
+                    <Pressable
+                      onPress={() => void handleAndroidFallbackInstall()}
+                      style={[styles.primaryBtn, { backgroundColor: '#15803D' }]}
+                    >
+                      <Ionicons name="logo-android" size={18} color="#FFFFFF" />
+                      <View style={{ flex: 1 }}>
+                        <Text style={styles.primaryBtnText}>Install Android APK Instead</Text>
+                        <Text style={styles.primaryBtnSub}>
+                          Direct APK installer for your current Android device
+                        </Text>
+                      </View>
+                      <Ionicons name="download-outline" size={18} color="#FFFFFF" />
+                    </Pressable>
+                  ) : null}
+
+                  <Pressable
+                    onPress={() => void handleDownloadFilePress()}
+                    style={[styles.secondaryBtn, { backgroundColor: colors.surfaceMuted, borderColor: colors.border }]}
+                  >
+                    <Ionicons name="cloud-download-outline" size={18} color={colors.primary} />
+                    <View style={{ flex: 1 }}>
+                      <Text style={[styles.secondaryBtnText, { color: colors.text }]}>Download .ipa File</Text>
+                      <Text style={{ color: colors.textSecondary, fontSize: 11.5 }}>
+                        Open manually in SideStore, AltStore, or Sideloadly
+                      </Text>
+                    </View>
+                  </Pressable>
+
+                  <View style={styles.utilityRow}>
+                    <Pressable
+                      onPress={() => void handleCopyAnisetteUrl()}
+                      style={[styles.utilityBtn, { borderColor: colors.border }]}
+                    >
+                      <Ionicons name="server-outline" size={14} color={colors.primary} />
+                      <Text style={{ color: colors.primary, fontSize: 11.5, fontWeight: '700' }}>
+                        Copy Anisette URL
+                      </Text>
+                    </Pressable>
+
+                    {iosCfg.altStoreSourceEnabled ? (
+                      <Pressable
+                        onPress={() => void handleCopySourceUrl()}
+                        style={[styles.utilityBtn, { borderColor: colors.border }]}
+                      >
+                        <Ionicons name="albums-outline" size={14} color={colors.primary} />
+                        <Text style={{ color: colors.primary, fontSize: 11.5, fontWeight: '700' }}>
+                          Copy SideStore Source
+                        </Text>
+                      </Pressable>
+                    ) : null}
+
+                    <Pressable
+                      onPress={() => void handleAltStoreInstall()}
+                      style={[styles.utilityBtn, { borderColor: colors.border }]}
+                    >
+                      <Ionicons name="open-outline" size={14} color={colors.textSecondary} />
+                      <Text style={{ color: colors.textSecondary, fontSize: 11.5, fontWeight: '700' }}>
+                        AltStore
+                      </Text>
+                    </Pressable>
+
+                    <Pressable
+                      onPress={() => void handleCopyInstallLink()}
+                      style={[styles.utilityBtn, { borderColor: colors.border }]}
+                    >
+                      <Ionicons name="copy-outline" size={14} color={colors.textSecondary} />
+                      <Text style={{ color: colors.textSecondary, fontSize: 11.5, fontWeight: '700' }}>
+                        Copy Link
+                      </Text>
+                    </Pressable>
+                  </View>
+                </>
+              ) : (
+                <>
+                  <Pressable
+                    onPress={() => void handleInstallPress()}
+                    style={[styles.primaryBtn, { backgroundColor: '#15803D' }]}
+                  >
+                    <Ionicons name="phone-portrait-outline" size={18} color="#FFFFFF" />
+                    <View style={{ flex: 1 }}>
+                      <Text style={styles.primaryBtnText}>Install Directly on Android</Text>
+                      <Text style={styles.primaryBtnSub}>
+                        Downloads &amp; launches Android APK package installer
+                      </Text>
+                    </View>
+                    <Ionicons name="arrow-forward" size={18} color="#FFFFFF" />
+                  </Pressable>
+
+                  <Pressable
+                    onPress={() => void handleDownloadFilePress()}
+                    style={[styles.secondaryBtn, { backgroundColor: colors.surfaceMuted, borderColor: colors.border }]}
+                  >
+                    <Ionicons name="cloud-download-outline" size={18} color={colors.primary} />
+                    <View style={{ flex: 1 }}>
+                      <Text style={[styles.secondaryBtnText, { color: colors.text }]}>Download .apk File</Text>
+                      <Text style={{ color: colors.textSecondary, fontSize: 11.5 }}>
+                        Save raw APK installer file to device storage
+                      </Text>
+                    </View>
+                  </Pressable>
+
+                  <View style={styles.utilityRow}>
+                    <Pressable
+                      onPress={() => void handleCopyInstallLink()}
+                      style={[styles.utilityBtn, { borderColor: colors.border }]}
+                    >
+                      <Ionicons name="copy-outline" size={14} color={colors.primary} />
+                      <Text style={{ color: colors.primary, fontSize: 12, fontWeight: '700' }}>Copy APK URL</Text>
+                    </Pressable>
+                  </View>
+                </>
+              )}
             </View>
           </ScrollView>
         </View>
@@ -301,7 +436,7 @@ const styles = StyleSheet.create({
   },
   card: {
     width: '100%',
-    maxWidth: 480,
+    maxWidth: 490,
     borderRadius: 18,
     borderWidth: 1,
     padding: 18,

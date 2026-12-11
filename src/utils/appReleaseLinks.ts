@@ -9,6 +9,11 @@ export interface ReleaseActionUrls {
   iosItmsInstallUrl: string;
   iosDownloadUrl: string;
   iosRawUrl: string;
+  altStoreSourceUrl: string;
+  sideStoreInstallUrl: string;
+  altStoreInstallUrl: string;
+  sideStoreSourceUrl: string;
+  altStoreAddSourceUrl: string;
   androidDirectUrl: string;
   androidRawUrl: string;
   isUnsignedIpa: boolean;
@@ -57,6 +62,11 @@ export function buildReleaseActionUrls(
 
   const iosDownloadUrl = `${cleanBase}/api/releases/${releaseKey}/ios.ipa`;
   const iosRawUrl = release?.iosUrl || `${cleanBase}/api/releases/latest/ios`;
+  const altStoreSourceUrl = `${cleanBase}/api/releases/altstore-source.json`;
+  const sideStoreInstallUrl = `sidestore://install?url=${encodeURIComponent(iosDownloadUrl)}`;
+  const altStoreInstallUrl = `altstore://install?url=${encodeURIComponent(iosDownloadUrl)}`;
+  const sideStoreSourceUrl = `sidestore://source?url=${encodeURIComponent(altStoreSourceUrl)}`;
+  const altStoreAddSourceUrl = `altstore://source?url=${encodeURIComponent(altStoreSourceUrl)}`;
   const androidDirectUrl = `${cleanBase}/api/releases/${releaseKey}/android.apk`;
   const androidRawUrl = release?.androidUrl || `${cleanBase}/api/releases/latest/android`;
 
@@ -65,6 +75,11 @@ export function buildReleaseActionUrls(
     iosItmsInstallUrl,
     iosDownloadUrl,
     iosRawUrl,
+    altStoreSourceUrl,
+    sideStoreInstallUrl,
+    altStoreInstallUrl,
+    sideStoreSourceUrl,
+    altStoreAddSourceUrl,
     androidDirectUrl,
     androidRawUrl,
     isUnsignedIpa: isUnsignedIpaUrl(release?.iosUrl),

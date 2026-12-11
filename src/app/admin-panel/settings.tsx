@@ -2,13 +2,24 @@ import React, { useCallback, useEffect, useState } from 'react';
 import { Alert, Pressable, ScrollView, StyleSheet, Switch, Text, TextInput, View } from 'react-native';
 import { router } from 'expo-router';
 import { ADMIN_THEME, AdminDashboardShell } from '@/components/admin/AdminDashboardShell';
+import { QrCodeSvg } from '@/components/QrCodeSvg';
 import { Chip, PrimaryButton } from '@/components/ui';
+import {
+  buildUpiPaymentUri,
+  DEFAULT_ABOUT_DEVELOPER_CONFIG,
+  parseAboutAndIosFromDeveloperJson,
+} from '@/config/aboutDeveloperConfig';
 import { PAID_PLAN_DEFAULT_HIGHLIGHTS } from '@/config/accessControl';
-import { settingsRepo } from '@/db/repositories/settingsRepo';
+import { parseAdminDeveloperConfig, settingsRepo } from '@/db/repositories/settingsRepo';
 import { cloudApi } from '@/services/cloudApi';
 import { useAppStore } from '@/stores/useAppStore';
 import { applyCentralGlobalSettings, useAuthStore } from '@/stores/useAuthStore';
-import type { AccessPackage, CloudGlobalSettings, StorageArchitecturePreset } from '@/types/models';
+import type {
+  AccessPackage,
+  AdminAboutDeveloperConfig,
+  CloudGlobalSettings,
+  StorageArchitecturePreset,
+} from '@/types/models';
 
 export default function AdminPanelSettingsScreen() {
   const refreshSession = useAuthStore((s) => s.refreshSession);
@@ -18,6 +29,9 @@ export default function AdminPanelSettingsScreen() {
   const [packages, setPackages] = useState<AccessPackage[]>([]);
   const [paidHighlightsText, setPaidHighlightsText] = useState(
     PAID_PLAN_DEFAULT_HIGHLIGHTS.join('\n')
+  );
+  const [aboutForm, setAboutForm] = useState<AdminAboutDeveloperConfig>(
+    DEFAULT_ABOUT_DEVELOPER_CONFIG
   );
   const [timeFormat, setTimeFormat] = useState<'12h' | '24h'>(settings?.timeFormat === '24h' ? '24h' : '12h');
   const [busyMsg, setBusyMsg] = useState<string | null>(null);
@@ -38,6 +52,7 @@ export default function AdminPanelSettingsScreen() {
             ? boot.globalSettings.paidPlanFeatureHighlights
             : PAID_PLAN_DEFAULT_HIGHLIGHTS;
         setPaidHighlightsText(list.join('\n'));
+        setAboutForm(parseAboutAndIosFromDeveloperJson(boot.globalSettings.developerConfigJson).aboutApp);
       }
       setPackages(pRes.packages);
       setTimeFormat(localSettings.timeFormat === '24h' ? '24h' : '12h');
@@ -58,19 +73,26 @@ export default function AdminPanelSettingsScreen() {
         .split('\n')
         .map((s) => s.trim())
         .filter(Boolean);
+      const existingDevCfg = parseAdminDeveloperConfig(globalForm.developerConfigJson);
+      const nextDevJson = JSON.stringify({
+        ...existingDevCfg,
+        aboutApp: aboutForm,
+      });
       await settingsRepo.updateSettings({
         timeFormat,
         keepScreenAwake: globalForm.defaultKeepScreenAwake !== false,
         backgroundAudioEnabled: globalForm.defaultBackgroundAudio !== false,
+        developerConfigJson: nextDevJson,
       });
       const res = await cloudApi.adminUpdateGlobalSettings({
         ...globalForm,
         paidPlanFeatureHighlights: highlights,
+        developerConfigJson: nextDevJson,
       });
       setGlobalForm(res.globalSettings);
       await applyCentralGlobalSettings(res.globalSettings);
       await refreshSession();
-      setBanner('Global configuration & Paid Plan showcase list published.');
+      setBanner('Global config, About Us & Developer Info published.');
     } catch (err) {
       Alert.alert('Error', err instanceof Error ? err.message : 'Save failed');
     } finally {
@@ -232,6 +254,131 @@ export default function AdminPanelSettingsScreen() {
             onPress={handleSaveGlobal}
             style={{ marginTop: 12 }}
           />
+        </View>
+      ) : null}
+
+      {/* About Us, Multi-Tap Developer Reveal & UPI Donate Controls */}
+      {globalForm ? (
+        <View style={styles.card}>
+          <Text style={styles.cardTitle}>About Us &amp; Developer Info Controls</Text>
+          <Text style={styles.cardSub}>
+            Control the Master App Description and which Developer details unlock when tapping the Installed Build Version multiple times in About Us / Settings. Also powers iOS Download credits.
+          </Text>
+
+          <Text style={styles.lbl}>Master App Description</Text>
+          <TextInput
+            value={aboutForm.masterDescription}
+            onChangeText={(v) => setAboutForm((p) => ({ ...p, masterDescription: v }))}
+            multiline
+            placeholder="Sur Sangrah master application description..."
+            style={[styles.input, { minHeight: 88, textAlignVertical: 'top' }]}
+          />
+
+          <Text style={styles.lbl}>Required Taps on Build Version (3–15)</Text>
+          <TextInput
+            value={String(aboutForm.developerTapCount)}
+            onChangeText={(v) =>
+              setAboutForm((p) => ({
+                ...p,
+                developerTapCount: Math.max(3, Math.min(15, Number(v) || 7)),
+              }))
+            }
+            keyboardType="number-pad"
+            style={styles.input}
+          />
+
+          <View style={styles.switchList}>
+            <View style={styles.switchRow}>
+              <Text style={styles.switchLbl}>Allow Multi-Tap Developer Info Reveal</Text>
+              <Switch
+                value={aboutForm.allowDeveloperInfoReveal}
+                onValueChange={(v) => setAboutForm((p) => ({ ...p, allowDeveloperInfoReveal: v }))}
+              />
+            </View>
+            <View style={styles.switchRow}>
+              <Text style={styles.switchLbl}>Show Developer Name</Text>
+              <Switch
+                value={aboutForm.showDeveloperName}
+                onValueChange={(v) => setAboutForm((p) => ({ ...p, showDeveloperName: v }))}
+              />
+            </View>
+            <View style={styles.switchRow}>
+              <Text style={styles.switchLbl}>Show Developer Email</Text>
+              <Switch
+                value={aboutForm.showDeveloperEmail}
+                onValueChange={(v) => setAboutForm((p) => ({ ...p, showDeveloperEmail: v }))}
+              />
+            </View>
+            <View style={styles.switchRow}>
+              <Text style={styles.switchLbl}>Show Donate UPI &amp; QR Code</Text>
+              <Switch
+                value={aboutForm.showDeveloperDonate}
+                onValueChange={(v) => setAboutForm((p) => ({ ...p, showDeveloperDonate: v }))}
+              />
+            </View>
+          </View>
+
+          <Text style={styles.lbl}>Developer Name</Text>
+          <TextInput
+            value={aboutForm.developerName}
+            onChangeText={(v) => setAboutForm((p) => ({ ...p, developerName: v }))}
+            placeholder="RAJESH PATADIYA"
+            style={styles.input}
+          />
+
+          <Text style={styles.lbl}>Developer Email</Text>
+          <TextInput
+            value={aboutForm.developerEmail}
+            onChangeText={(v) => setAboutForm((p) => ({ ...p, developerEmail: v }))}
+            autoCapitalize="none"
+            keyboardType="email-address"
+            placeholder="job.rajeshpatadiya@gmail.com"
+            style={styles.input}
+          />
+
+          <Text style={styles.lbl}>Donate UPI ID (Generates Scannable QR Code)</Text>
+          <TextInput
+            value={aboutForm.donateUpiId}
+            onChangeText={(v) => setAboutForm((p) => ({ ...p, donateUpiId: v }))}
+            autoCapitalize="none"
+            placeholder="7359061343@apl"
+            style={styles.input}
+          />
+
+          <Text style={styles.lbl}>Donate Heading Label</Text>
+          <TextInput
+            value={aboutForm.donateLabel}
+            onChangeText={(v) => setAboutForm((p) => ({ ...p, donateLabel: v }))}
+            placeholder="Support Sur Sangrah Development (UPI)"
+            style={styles.input}
+          />
+
+          {aboutForm.donateUpiId.trim() ? (
+            <View style={{ alignItems: 'center', marginTop: 12, gap: 6 }}>
+              <QrCodeSvg
+                value={buildUpiPaymentUri({
+                  upiId: aboutForm.donateUpiId,
+                  payeeName: aboutForm.developerName || globalForm.appName,
+                })}
+                size={130}
+              />
+              <Text style={{ color: ADMIN_THEME.textSecondary, fontSize: 11.5, fontWeight: '700' }}>
+                Live UPI QR Preview: {aboutForm.donateUpiId}
+              </Text>
+            </View>
+          ) : null}
+
+          <View style={{ flexDirection: 'row', gap: 10, marginTop: 12, flexWrap: 'wrap' }}>
+            <PrimaryButton
+              title="Save About & Developer Controls"
+              icon="checkmark-circle-outline"
+              onPress={handleSaveGlobal}
+              style={{ flex: 1 }}
+            />
+            <Pressable onPress={() => router.push('/about' as never)} style={[styles.quickBtn, { justifyContent: 'center' }]}>
+              <Text style={styles.quickBtnText}>Preview /about →</Text>
+            </Pressable>
+          </View>
         </View>
       ) : null}
 

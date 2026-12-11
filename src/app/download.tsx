@@ -13,11 +13,20 @@ import { Ionicons } from '@expo/vector-icons';
 import { router } from 'expo-router';
 import { BuildActionModal, type BuildTargetPlatform } from '@/components/BuildActionModal';
 import { Card, PrimaryButton, SectionTitle } from '@/components/ui';
+import {
+  DEFAULT_ABOUT_DEVELOPER_CONFIG,
+  DEFAULT_IOS_DISTRIBUTION_CONFIG,
+} from '@/config/aboutDeveloperConfig';
 import { cloudApi, resolveCloudApiBaseUrl } from '@/services/cloudApi';
 import { useTheme } from '@/theme/ThemeProvider';
-import type { CloudAppRelease } from '@/types/models';
+import type {
+  AdminAboutDeveloperConfig,
+  AdminIosDistributionConfig,
+  CloudAppRelease,
+} from '@/types/models';
 import { openExternalUrl } from '@/utils/externalLinks';
 import { formatRelativeDate } from '@/utils/format';
+import { copyTextToClipboardOrShare } from '@/utils/platformFile';
 
 export default function PublicAppDownloadScreen() {
   const { colors } = useTheme();
@@ -26,12 +35,16 @@ export default function PublicAppDownloadScreen() {
   const [releases, setReleases] = useState<CloudAppRelease[]>([]);
   const [actionsUrl, setActionsUrl] = useState('https://github.com/RajeshPatadiya/sur-sangrah/actions');
   const [baseUrl, setBaseUrl] = useState('https://sur-sangrah.patadiya-rajesh2013.workers.dev');
+  const [appName, setAppName] = useState('Sur Sangrah');
+  const [aboutApp, setAboutApp] = useState<AdminAboutDeveloperConfig>(DEFAULT_ABOUT_DEVELOPER_CONFIG);
+  const [iosDistribution, setIosDistribution] = useState<AdminIosDistributionConfig>(DEFAULT_IOS_DISTRIBUTION_CONFIG);
+  const [copyToast, setCopyToast] = useState<string | null>(null);
   const [actionTarget, setActionTarget] = useState<{
     platform: BuildTargetPlatform;
     release: CloudAppRelease | null;
   } | null>(null);
 
-  const webAppVersion = Constants.expoConfig?.version || '1.1.0';
+  const webAppVersion = Constants.expoConfig?.version || '1.1.2';
 
   const load = useCallback(async (forceRefresh = false) => {
     if (forceRefresh) setLoading(true);
@@ -42,6 +55,9 @@ export default function PublicAppDownloadScreen() {
       setLatest(res.latest);
       setReleases(res.releases);
       if (res.actionsUrl) setActionsUrl(res.actionsUrl);
+      if (res.appName) setAppName(res.appName);
+      if (res.aboutApp) setAboutApp(res.aboutApp);
+      if (res.iosDistribution) setIosDistribution(res.iosDistribution);
     } catch {
       // Offline / Worker unavailable fallback
     } finally {
@@ -60,10 +76,15 @@ export default function PublicAppDownloadScreen() {
           <View style={[styles.logoCircle, { backgroundColor: `${colors.primary}20` }]}>
             <Ionicons name="musical-notes" size={34} color={colors.primary} />
           </View>
-          <Text style={[styles.title, { color: colors.text }]}>Download Sur Sangrah App</Text>
+          <Text style={[styles.title, { color: colors.text }]}>{`Download ${appName} App`}</Text>
           <Text style={[styles.subtitle, { color: colors.textSecondary }]}>
-            Official Android APK &amp; iOS IPA installer for Bhajan, Santvani, Raag &amp; Prahar Studio
+            {aboutApp.masterDescription}
           </Text>
+          {aboutApp.allowDeveloperInfoReveal && aboutApp.showDeveloperName && aboutApp.developerName ? (
+            <Text style={{ color: colors.primary, fontSize: 12, fontWeight: '800', marginTop: 2 }}>
+              Published by {aboutApp.developerName}
+            </Text>
+          ) : null}
           <View style={styles.chipRow}>
             <View style={[styles.badge, { backgroundColor: `${colors.primary}18` }]}>
               <Text style={[styles.badgeTxt, { color: colors.primary }]}>
@@ -133,11 +154,48 @@ export default function PublicAppDownloadScreen() {
               </View>
 
               <View style={[styles.guideBox, { backgroundColor: colors.surfaceMuted, borderColor: colors.border }]}>
-                <Text style={[styles.guideTitle, { color: colors.text }]}>Quick Installation Guide</Text>
+                <Text style={[styles.guideTitle, { color: colors.text }]}>Quick Installation Guide (Android &amp; iPhone Anisette)</Text>
                 <Text style={[styles.guideText, { color: colors.textSecondary }]}>
                   • <Text style={{ fontWeight: '700' }}>Android:</Text> Tap Android APK above → Choose Direct Install (or download `.apk`) and allow &ldquo;Install from this source&rdquo; if prompted.{'\n'}
-                  • <Text style={{ fontWeight: '700' }}>iPhone / iPad:</Text> Tap iOS IPA above → Choose Direct Ad-Hoc Install in Safari (when signed Ad-Hoc), or Download `.ipa` for AltStore, SideStore, or Sideloadly.
+                  • <Text style={{ fontWeight: '700' }}>iPhone / iPad (SideStore + Anisette):</Text> Tap iOS IPA → Choose <Text style={{ fontWeight: '700' }}>Install via SideStore (Anisette)</Text> to sign with your free Apple ID without &ldquo;Integrity Not Verified&rdquo;. Anisette Server: <Text selectable style={{ fontWeight: '700', color: colors.primary }}>{iosDistribution.anisetteServerUrl}</Text>
                 </Text>
+                <View style={{ flexDirection: 'row', gap: 8, marginTop: 8, flexWrap: 'wrap' }}>
+                  <Pressable
+                    onPress={async () => {
+                      const m = await copyTextToClipboardOrShare(
+                        iosDistribution.anisetteServerUrl,
+                        'Anisette Server URL'
+                      );
+                      setCopyToast(m === 'copied' ? 'Anisette Server URL copied!' : 'Share sheet opened.');
+                    }}
+                    style={[styles.linkPill, { borderColor: colors.border, backgroundColor: colors.surface }]}
+                  >
+                    <Ionicons name="server-outline" size={14} color={colors.primary} />
+                    <Text style={{ color: colors.primary, fontWeight: '700', fontSize: 12 }}>
+                      Copy Anisette Server URL
+                    </Text>
+                  </Pressable>
+                  {iosDistribution.altStoreSourceEnabled ? (
+                    <Pressable
+                      onPress={async () => {
+                        const src = `${baseUrl.replace(/\/+$/, '')}/api/releases/altstore-source.json`;
+                        const m = await copyTextToClipboardOrShare(src, 'SideStore / AltStore Source URL');
+                        setCopyToast(m === 'copied' ? 'SideStore / AltStore Source URL copied!' : 'Share sheet opened.');
+                      }}
+                      style={[styles.linkPill, { borderColor: colors.border, backgroundColor: colors.surface }]}
+                    >
+                      <Ionicons name="albums-outline" size={14} color={colors.primary} />
+                      <Text style={{ color: colors.primary, fontWeight: '700', fontSize: 12 }}>
+                        Copy SideStore Source JSON
+                      </Text>
+                    </Pressable>
+                  ) : null}
+                </View>
+                {copyToast ? (
+                  <Text style={{ color: colors.success, fontSize: 11.5, fontWeight: '700', marginTop: 6 }}>
+                    {copyToast}
+                  </Text>
+                ) : null}
               </View>
 
               <View style={{ flexDirection: 'row', gap: 10, marginTop: 12, flexWrap: 'wrap' }}>
@@ -147,6 +205,13 @@ export default function PublicAppDownloadScreen() {
                 >
                   <Ionicons name="globe-outline" size={15} color={colors.primary} />
                   <Text style={{ color: colors.primary, fontWeight: '700', fontSize: 12.5 }}>Open Web App</Text>
+                </Pressable>
+                <Pressable
+                  onPress={() => router.push('/about' as never)}
+                  style={[styles.linkPill, { borderColor: colors.border }]}
+                >
+                  <Ionicons name="information-circle-outline" size={15} color={colors.primary} />
+                  <Text style={{ color: colors.primary, fontWeight: '700', fontSize: 12.5 }}>About Us &amp; Build Info</Text>
                 </Pressable>
                 <Pressable
                   onPress={() => void load(true)}
@@ -223,6 +288,8 @@ export default function PublicAppDownloadScreen() {
         platform={actionTarget?.platform ?? 'ios'}
         release={actionTarget?.release ?? latest}
         baseUrl={baseUrl}
+        iosDistribution={iosDistribution}
+        aboutApp={aboutApp}
         onClose={() => setActionTarget(null)}
       />
     </SafeAreaView>

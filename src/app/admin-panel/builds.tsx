@@ -14,17 +14,33 @@ import { Ionicons } from '@expo/vector-icons';
 import { router } from 'expo-router';
 import { ADMIN_THEME, AdminDashboardShell } from '@/components/admin/AdminDashboardShell';
 import { BuildActionModal, type BuildTargetPlatform } from '@/components/BuildActionModal';
+import {
+  DEFAULT_ABOUT_DEVELOPER_CONFIG,
+  DEFAULT_IOS_DISTRIBUTION_CONFIG,
+  parseAboutAndIosFromDeveloperJson,
+} from '@/config/aboutDeveloperConfig';
+import { parseAdminDeveloperConfig } from '@/db/repositories/settingsRepo';
 import { cloudApi, resolveCloudApiBaseUrl } from '@/services/cloudApi';
-import type { CloudAppRelease } from '@/types/models';
+import { applyCentralGlobalSettings, useAuthStore } from '@/stores/useAuthStore';
+import type {
+  AdminAboutDeveloperConfig,
+  AdminIosDistributionConfig,
+  CloudAppRelease,
+  CloudGlobalSettings,
+} from '@/types/models';
 import { confirmAction, showNotice } from '@/utils/confirmDialog';
 import { openExternalUrl } from '@/utils/externalLinks';
 import { formatRelativeDate } from '@/utils/format';
 import { copyTextToClipboardOrShare } from '@/utils/platformFile';
 
 export default function AdminPanelBuildsScreen() {
+  const refreshSession = useAuthStore((s) => s.refreshSession);
   const [releases, setReleases] = useState<CloudAppRelease[]>([]);
   const [actionsUrl, setActionsUrl] = useState('https://github.com/RajeshPatadiya/sur-sangrah/actions');
   const [publicBaseUrl, setPublicBaseUrl] = useState('https://sur-sangrah.patadiya-rajesh2013.workers.dev');
+  const [globalSettings, setGlobalSettings] = useState<CloudGlobalSettings | null>(null);
+  const [iosDist, setIosDist] = useState<AdminIosDistributionConfig>(DEFAULT_IOS_DISTRIBUTION_CONFIG);
+  const [aboutApp, setAboutApp] = useState<AdminAboutDeveloperConfig>(DEFAULT_ABOUT_DEVELOPER_CONFIG);
   const [busyMsg, setBusyMsg] = useState<string | null>(null);
   const [banner, setBanner] = useState<string | null>(null);
   const [editModal, setEditModal] = useState<Partial<CloudAppRelease> | null>(null);
@@ -33,18 +49,27 @@ export default function AdminPanelBuildsScreen() {
     release: CloudAppRelease;
   } | null>(null);
 
-  const currentVersion = Constants.expoConfig?.version || '1.1.0';
+  const currentVersion = Constants.expoConfig?.version || '1.1.2';
   const currentBuildNum =
     Constants.expoConfig?.ios?.buildNumber ||
-    String(Constants.expoConfig?.android?.versionCode || 2);
+    String(Constants.expoConfig?.android?.versionCode || 4);
 
   const load = useCallback(async () => {
     try {
       const base = await resolveCloudApiBaseUrl();
       setPublicBaseUrl(base);
-      const res = await cloudApi.adminListReleases();
+      const [res, boot] = await Promise.all([
+        cloudApi.adminListReleases(),
+        cloudApi.bootstrap().catch(() => null),
+      ]);
       setReleases(res.releases);
       setActionsUrl(res.actionsUrl);
+      if (boot?.globalSettings) {
+        setGlobalSettings(boot.globalSettings);
+        const parsed = parseAboutAndIosFromDeveloperJson(boot.globalSettings.developerConfigJson);
+        setIosDist(parsed.iosDistribution);
+        setAboutApp(parsed.aboutApp);
+      }
     } catch (err) {
       setBanner(err instanceof Error ? err.message : 'Unable to load app releases.');
     }
@@ -114,7 +139,35 @@ export default function AdminPanelBuildsScreen() {
     setBanner(`Removed build v${rel.version} from D1 registry.`);
   };
 
+  const handleSaveIosDistribution = async () => {
+    if (!globalSettings) {
+      showNotice('Cloud Config Not Ready', 'Refresh once to load central global settings.');
+      return;
+    }
+    setBusyMsg('Saving iOS Anisette & SideStore distribution settings...');
+    try {
+      const existingDev = parseAdminDeveloperConfig(globalSettings.developerConfigJson);
+      const nextDevJson = JSON.stringify({
+        ...existingDev,
+        iosDistribution: iosDist,
+      });
+      const res = await cloudApi.adminUpdateGlobalSettings({
+        ...globalSettings,
+        developerConfigJson: nextDevJson,
+      });
+      setGlobalSettings(res.globalSettings);
+      await applyCentralGlobalSettings(res.globalSettings);
+      await refreshSession();
+      setBanner('iOS Anisette server & SideStore repo settings saved to Cloud D1.');
+    } catch (err) {
+      showNotice('Save Failed', err instanceof Error ? err.message : 'Unable to save Anisette config.');
+    } finally {
+      setBusyMsg(null);
+    }
+  };
+
   const publicDownloadUrl = `${publicBaseUrl}/download`;
+  const altStoreSourceUrl = `${publicBaseUrl}/api/releases/altstore-source.json`;
   const latestAndroidUrl = `${publicBaseUrl}/api/releases/latest/android`;
   const latestIosUrl = `${publicBaseUrl}/api/releases/latest/ios`;
 
@@ -159,6 +212,61 @@ export default function AdminPanelBuildsScreen() {
         <Text style={styles.directHint}>
           Direct Always-Latest Redirects: Android: {latestAndroidUrl} • iOS: {latestIosUrl}
         </Text>
+      </View>
+
+      {/* iOS Anisette & SideStore / AltStore Configuration */}
+      <View style={styles.card}>
+        <Text style={styles.cardTitle}>iOS Direct Install (Anisette &amp; SideStore / AltStore)</Text>
+        <Text style={styles.cardSub}>
+          Unsigned or free-account IPAs trigger &ldquo;Integrity Not Verified&rdquo; in Apple&apos;s itms-services:// OTA. SideStore + Anisette signs IPAs with a user&apos;s free Apple ID directly on iPhone (uses Developer credits from Admin Settings).
+        </Text>
+
+        <Text style={styles.lbl}>Anisette v3 Server URL</Text>
+        <TextInput
+          value={iosDist.anisetteServerUrl}
+          onChangeText={(v) => setIosDist((p) => ({ ...p, anisetteServerUrl: v }))}
+          autoCapitalize="none"
+          placeholder="https://ani.sidestore.io"
+          style={styles.input}
+        />
+
+        <View style={[styles.rowBetween, { marginTop: 10 }]}>
+          <Text style={{ fontWeight: '700', color: ADMIN_THEME.textPrimary, fontSize: 13 }}>
+            Enable Public SideStore / AltStore Repo Feed
+          </Text>
+          <Switch
+            value={iosDist.altStoreSourceEnabled}
+            onValueChange={(v) => setIosDist((p) => ({ ...p, altStoreSourceEnabled: v }))}
+          />
+        </View>
+
+        <View style={[styles.urlBox, { marginTop: 10 }]}>
+          <Text style={{ color: ADMIN_THEME.textMuted, fontSize: 10.5, fontWeight: '800' }}>
+            SIDESTORE / ALTSTORE SOURCE JSON (Developer Credit: {aboutApp.developerName || 'Sur Sangrah'})
+          </Text>
+          <Text selectable style={[styles.urlText, { marginTop: 2 }]}>{altStoreSourceUrl}</Text>
+        </View>
+
+        <View style={styles.btnRow}>
+          <Pressable onPress={() => void handleSaveIosDistribution()} style={[styles.btn, styles.btnPrimary]}>
+            <Ionicons name="save-outline" size={15} color="#FFF" />
+            <Text style={styles.btnPrimaryText}>Save Anisette Config</Text>
+          </Pressable>
+          <Pressable
+            onPress={async () => {
+              const mode = await copyTextToClipboardOrShare(altStoreSourceUrl, 'SideStore Source URL');
+              setBanner(mode === 'copied' ? 'SideStore / AltStore Source URL copied!' : 'Share sheet opened.');
+            }}
+            style={styles.btn}
+          >
+            <Ionicons name="copy-outline" size={15} color={ADMIN_THEME.accent} />
+            <Text style={styles.btnText}>Copy Source JSON URL</Text>
+          </Pressable>
+          <Pressable onPress={() => router.push('/admin-panel/settings' as never)} style={styles.btn}>
+            <Ionicons name="person-outline" size={15} color={ADMIN_THEME.accent} />
+            <Text style={styles.btnText}>Edit Developer Info</Text>
+          </Pressable>
+        </View>
       </View>
 
       {/* Sync & Add Controls */}
@@ -384,6 +492,8 @@ export default function AdminPanelBuildsScreen() {
         platform={actionTarget?.platform ?? 'ios'}
         release={actionTarget?.release ?? null}
         baseUrl={publicBaseUrl}
+        iosDistribution={iosDist}
+        aboutApp={aboutApp}
         onClose={() => setActionTarget(null)}
       />
     </AdminDashboardShell>

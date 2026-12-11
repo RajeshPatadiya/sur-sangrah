@@ -3,9 +3,9 @@ import { Alert, ScrollView, StyleSheet, Switch, Text, TextInput, View } from 're
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { router } from 'expo-router';
+import { AboutDeveloperRevealCard } from '@/components/AboutDeveloperRevealCard';
 import { setAppPin } from '@/components/PinLockGate';
 import { AppHeader, Card, Chip, PrimaryButton, SectionTitle } from '@/components/ui';
-import { APP_CONFIG } from '@/config/appConfig';
 import { settingsRepo } from '@/db/repositories/settingsRepo';
 import { audioPlayerService } from '@/services/audioPlayerService';
 import {
@@ -348,14 +348,13 @@ export default function SettingsScreen() {
         </Card>
 
         {/* About */}
-        <SectionTitle title="About" />
-        <Card>
-          <Text style={{ color: colors.text, fontWeight: '700' }}>
-            {settings?.appName || APP_CONFIG.defaultAppName} v{APP_CONFIG.appVersion} (Build {APP_CONFIG.buildVersion})
-          </Text>
-          <Text style={{ color: colors.textSecondary, fontSize: 12, marginTop: 6, lineHeight: 18 }}>
-            Offline-first personal music ecosystem. Google Drive permissions (`drive.file` & `drive.metadata.readonly`) are requested solely to store and synchronize your Sur Sangrah folders, PDFs, audio, posters, and backups. OAuth tokens are stored exclusively in device SecureStore.
-          </Text>
+        <SectionTitle title="About & Installed Build" />
+        <AboutDeveloperRevealCard />
+        <Card onPress={() => router.push('/about' as never)}>
+          <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
+            <Text style={{ color: colors.primary, fontWeight: '700' }}>Open Full About Us Screen</Text>
+            <Ionicons name="chevron-forward" size={18} color={colors.textMuted} />
+          </View>
         </Card>
       </ScrollView>
     </SafeAreaView>

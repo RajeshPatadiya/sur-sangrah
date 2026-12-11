@@ -77,6 +77,27 @@ export interface CustomThemeOverrides {
   allowUserThemeSwitch?: boolean;
 }
 
+export interface AdminAboutDeveloperConfig {
+  masterDescription: string;
+  developerTapCount: number;
+  allowDeveloperInfoReveal: boolean;
+  showDeveloperName: boolean;
+  showDeveloperEmail: boolean;
+  showDeveloperDonate: boolean;
+  developerName: string;
+  developerEmail: string;
+  donateUpiId: string;
+  donateLabel: string;
+  donateNote?: string;
+}
+
+export interface AdminIosDistributionConfig {
+  anisetteServerUrl: string;
+  altStoreSourceEnabled: boolean;
+  preferredSideloadApp: 'sidestore' | 'altstore';
+  directOtaHint: string;
+}
+
 export interface AdminDeveloperConfig {
   enabledIntegrations: {
     googleDrive: boolean;
@@ -104,6 +125,8 @@ export interface AdminDeveloperConfig {
     enableBackgroundAudio: boolean;
     enableKeepScreenAwake: boolean;
   };
+  aboutApp?: AdminAboutDeveloperConfig;
+  iosDistribution?: AdminIosDistributionConfig;
 }
 
 export type MediaStorageBackend = 'local_only' | 'google_drive';

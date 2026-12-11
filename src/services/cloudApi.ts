@@ -5,6 +5,8 @@ import { SECURE_KEY_CLOUD_AUTH_TOKEN } from '@/services/storageBackends/centralC
 import type { RemoteRecordEnvelope } from '@/services/storageBackends/types';
 import type {
   AccessPackage,
+  AdminAboutDeveloperConfig,
+  AdminIosDistributionConfig,
   CloudAppRelease,
   CloudAuthSession,
   CloudGlobalSettings,
@@ -305,10 +307,14 @@ export const cloudApi = {
 
   listPublicReleases(refresh = false): Promise<{
     ok: boolean;
+    appName?: string;
     githubRepo: string;
     actionsUrl: string;
     releasesPageUrl: string;
     downloadPageUrl: string;
+    altStoreSourceUrl?: string;
+    aboutApp?: AdminAboutDeveloperConfig;
+    iosDistribution?: AdminIosDistributionConfig;
     latest: CloudAppRelease | null;
     releases: CloudAppRelease[];
   }> {

@@ -1,4 +1,11 @@
-import type { CloudAppRelease, CloudUser, EffectivePermissions } from '../src/types/models';
+import { buildPublicSafeAboutPayload } from '../src/config/aboutDeveloperConfig';
+import type {
+  AdminAboutDeveloperConfig,
+  AdminIosDistributionConfig,
+  CloudAppRelease,
+  CloudUser,
+  EffectivePermissions,
+} from '../src/types/models';
 import { generateId } from './crypto';
 import type { D1DatabaseLike } from './types';
 
@@ -294,6 +301,23 @@ export async function syncReleasesFromGithub(
   };
 }
 
+async function readPublicAboutAndIosConfig(db: D1DatabaseLike): Promise<{
+  appName: string;
+  aboutApp: AdminAboutDeveloperConfig;
+  iosDistribution: AdminIosDistributionConfig;
+}> {
+  const row = await db
+    .prepare(`SELECT app_name, developer_config_json FROM cloud_global_settings WHERE id = 'global' LIMIT 1`)
+    .first<{ app_name?: string; developer_config_json?: string }>()
+    .catch(() => null);
+  const { aboutApp, iosDistribution } = buildPublicSafeAboutPayload(row?.developer_config_json);
+  return {
+    appName: (row?.app_name || 'Sur Sangrah').trim() || 'Sur Sangrah',
+    aboutApp,
+    iosDistribution,
+  };
+}
+
 export async function handleReleaseRequest(args: {
   request: Request;
   db: D1DatabaseLike;
@@ -315,14 +339,57 @@ export async function handleReleaseRequest(args: {
       if (synced) releases = synced.releases;
     }
     const latest = releases.find((r) => r.isLatest) ?? releases[0] ?? null;
+    const cfg = await readPublicAboutAndIosConfig(db);
     return json({
       ok: true,
+      appName: cfg.appName,
       githubRepo: GITHUB_REPO_SLUG,
       actionsUrl: GITHUB_ACTIONS_URL,
       releasesPageUrl: GITHUB_RELEASES_URL,
       downloadPageUrl: `${reqUrl.origin}/download`,
+      altStoreSourceUrl: `${reqUrl.origin}/api/releases/altstore-source.json`,
+      aboutApp: cfg.aboutApp,
+      iosDistribution: cfg.iosDistribution,
       latest,
       releases,
+    });
+  }
+
+  if (request.method === 'GET' && path === '/api/releases/altstore-source.json') {
+    let releases = await listAppReleases(db);
+    if (releases.length === 0) {
+      const synced = await syncReleasesFromGithub(db, null).catch(() => null);
+      if (synced) releases = synced.releases;
+    }
+    const cfg = await readPublicAboutAndIosConfig(db);
+    const iosVersions = releases
+      .filter((r) => Boolean(r.iosUrl))
+      .map((r) => ({
+        version: r.version,
+        buildVersion: String(r.buildNumber || 1),
+        date: r.createdAt,
+        localizedDescription: (r.changelog || r.commitMessage || `${cfg.appName} v${r.version}`).trim(),
+        downloadURL: `${reqUrl.origin}/api/releases/${encodeURIComponent(r.id)}/ios.ipa`,
+      }));
+    const devCredit = cfg.aboutApp.developerName || cfg.appName;
+    return json({
+      name: `${cfg.appName} Official Source`,
+      subtitle: 'Devotional & Classical Music Studio',
+      description: cfg.aboutApp.masterDescription,
+      website: `${reqUrl.origin}/download`,
+      sourceURL: `${reqUrl.origin}/api/releases/altstore-source.json`,
+      apps: [
+        {
+          name: cfg.appName,
+          bundleIdentifier: IOS_BUNDLE_IDENTIFIER,
+          developerName: devCredit,
+          subtitle: 'Bhajan, Santvani, Raag, Tuner & Poster Studio',
+          localizedDescription: cfg.aboutApp.masterDescription,
+          tintColor: '#D97706',
+          category: 'music',
+          versions: iosVersions,
+        },
+      ],
     });
   }
 

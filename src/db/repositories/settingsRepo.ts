@@ -1,3 +1,8 @@
+import {
+  DEFAULT_ABOUT_DEVELOPER_CONFIG,
+  DEFAULT_IOS_DISTRIBUTION_CONFIG,
+  parseAboutAndIosFromDeveloperJson,
+} from '@/config/aboutDeveloperConfig';
 import { APP_CONFIG, DEFAULT_CLOUD_BASE_URL, DEFAULT_DRIVE_STRUCTURE } from '@/config/appConfig';
 import { getDatabase } from '@/db/client';
 import { SEED_IDS } from '@/db/seed';
@@ -33,10 +38,13 @@ export const DEFAULT_ADMIN_DEVELOPER_CONFIG: AdminDeveloperConfig = {
     enableBackgroundAudio: true,
     enableKeepScreenAwake: true,
   },
+  aboutApp: DEFAULT_ABOUT_DEVELOPER_CONFIG,
+  iosDistribution: DEFAULT_IOS_DISTRIBUTION_CONFIG,
 };
 
 export function parseAdminDeveloperConfig(raw?: string | null): AdminDeveloperConfig {
   const parsed = safeJsonParse<Partial<AdminDeveloperConfig>>(raw, {});
+  const { aboutApp, iosDistribution } = parseAboutAndIosFromDeveloperJson(raw);
   return {
     enabledIntegrations: {
       ...DEFAULT_ADMIN_DEVELOPER_CONFIG.enabledIntegrations,
@@ -50,6 +58,8 @@ export function parseAdminDeveloperConfig(raw?: string | null): AdminDeveloperCo
       ...DEFAULT_ADMIN_DEVELOPER_CONFIG.featureFlags,
       ...(parsed?.featureFlags || {}),
     },
+    aboutApp,
+    iosDistribution,
   };
 }
 
